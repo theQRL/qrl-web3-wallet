@@ -459,6 +459,61 @@ describe("TokenTransfer", () => {
     );
   });
 
+  it.each([false, true])(
+    "sends to the address without the spaces around a pasted one (QRC20: %s)",
+    async (isQrc20Token) => {
+      const signNativeToken = vi.fn<any>().mockResolvedValue(successSignResult);
+      const signQrc20Token = vi.fn<any>().mockResolvedValue(successSignResult);
+      const addTransaction = vi.fn<any>().mockResolvedValue(undefined);
+      renderComponentWithState(
+        {
+          tokenDetails: {
+            isQrc20Token,
+            tokenContractAddress: QRL_EXAMPLE_ADDRESS,
+            tokenDecimals: 18,
+            tokenImage: "",
+            tokenBalance: "100.0",
+            tokenName: "Test Token",
+            tokenSymbol: isQrc20Token ? "TST" : "QRL",
+          },
+        },
+        mockedStore({
+          qrlStore: {
+            signNativeToken,
+            signQrc20Token,
+            sendRawTransaction: vi.fn<any>().mockResolvedValue(undefined),
+          },
+          transactionHistoryStore: { addTransaction },
+        }),
+      );
+
+      const user = userEvent.setup();
+      await user.click(
+        screen.getByRole("textbox", { name: "receiverAddress" }),
+      );
+      await user.paste(`  ${QRL_EXAMPLE_ADDRESS} `);
+      await user.type(
+        screen.getByRole("spinbutton", { name: "amount" }),
+        "2.5",
+      );
+      const sendButton = screen.getByRole("button", {
+        name: isQrc20Token ? "Send TST" : "Send QRL",
+      });
+      await waitFor(() => expect(sendButton).toBeEnabled());
+      await act(async () => {
+        await user.click(sendButton);
+      });
+
+      const sign = isQrc20Token ? signQrc20Token : signNativeToken;
+      expect(sign).toHaveBeenCalledTimes(1);
+      expect(sign.mock.calls[0][1]).toBe(QRL_EXAMPLE_ADDRESS);
+      expect(addTransaction).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ to: QRL_EXAMPLE_ADDRESS }),
+      );
+    },
+  );
+
   it("should navigate home when cancel button is clicked", async () => {
     renderComponent();
 

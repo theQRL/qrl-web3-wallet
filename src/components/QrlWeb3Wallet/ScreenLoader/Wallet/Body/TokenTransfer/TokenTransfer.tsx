@@ -286,12 +286,13 @@ const TokenTransfer = observer(() => {
   async function onSubmit(formData: z.infer<typeof FormSchema>) {
     if (balanceError || isBalanceUnavailable) return;
     try {
+      formData = {
+        ...formData,
+        receiverAddress: formData.receiverAddress.trim(),
+      };
       // Send to the address that was resolved from the name now in the field.
       if (isQrnsName(formData.receiverAddress)) {
-        if (
-          !resolvedAddress ||
-          resolvedName !== formData.receiverAddress.trim()
-        ) {
+        if (!resolvedAddress || resolvedName !== formData.receiverAddress) {
           return;
         }
         formData = { ...formData, receiverAddress: resolvedAddress };
