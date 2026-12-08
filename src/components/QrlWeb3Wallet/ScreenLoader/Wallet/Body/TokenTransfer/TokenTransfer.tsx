@@ -179,10 +179,10 @@ const TokenTransfer = observer(() => {
         txData,
         common,
       );
-      const transactionHash = utils.keccak512(signedRawTxHex);
+      const transactionHash = utils.sha3(signedRawTxHex);
 
       result = {
-        transactionHash,
+        transactionHash: transactionHash?.toString(),
         rawTransaction: signedRawTxHex,
         error: "",
         nonce: Number(nonce),
@@ -263,10 +263,10 @@ const TokenTransfer = observer(() => {
         txData,
         common,
       );
-      const transactionHash = utils.keccak512(signedRawTxHex);
+      const transactionHash = utils.sha3(signedRawTxHex);
 
       result = {
-        transactionHash,
+        transactionHash: transactionHash?.toString(),
         rawTransaction: signedRawTxHex,
         error: "",
         nonce: Number(nonce),
@@ -537,17 +537,17 @@ const TokenTransfer = observer(() => {
 
     if (isQrc20Token) {
       const tokenBal = parseBalanceValue(tokenBalance);
-      if (sendAmount.isGreaterThan(tokenBal)) {
+      if (sendAmount.greaterThan(tokenBal)) {
         setBalanceError(t("transfer.errorInsufficientToken", { tokenSymbol }));
         return;
       }
-      if (gasFee.isGreaterThan(nativeBalance)) {
+      if (gasFee.greaterThan(nativeBalance)) {
         setBalanceError(t("transfer.errorInsufficientGas"));
         return;
       }
     } else {
       const totalCost = sendAmount.plus(gasFee);
-      if (totalCost.isGreaterThan(nativeBalance)) {
+      if (totalCost.greaterThan(nativeBalance)) {
         setBalanceError(t("transfer.errorInsufficientBalance"));
         return;
       }
@@ -566,9 +566,7 @@ const TokenTransfer = observer(() => {
   ]);
 
   const watchedReceiver = watch("receiverAddress");
-  const resolveTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
-    undefined,
-  );
+  const resolveTimerRef = useRef<ReturnType<typeof setTimeout>>();
   useEffect(() => {
     clearTimeout(resolveTimerRef.current);
 

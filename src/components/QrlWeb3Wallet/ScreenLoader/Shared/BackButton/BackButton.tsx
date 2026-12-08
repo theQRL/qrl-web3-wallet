@@ -15,9 +15,9 @@ const BackButton = ({ navigationRoute }: BackButtonProps) => {
     <div
       data-testid="backButtonTestId"
       className="flex w-min cursor-pointer items-center gap-2 pb-4 transition-all hover:-ml-1 hover:text-secondary"
-      onClick={() => {
-        void (navigationRoute ? navigate(navigationRoute) : navigate(-1));
-      }}
+      onClick={() =>
+        navigationRoute ? navigate(navigationRoute) : navigate(-1)
+      }
     >
       <MoveLeft />
       <Label className="cursor-pointer text-lg">{t('common.back')}</Label>

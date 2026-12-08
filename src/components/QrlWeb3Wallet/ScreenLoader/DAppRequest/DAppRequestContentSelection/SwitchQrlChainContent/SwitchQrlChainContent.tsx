@@ -34,10 +34,7 @@ const SwitchQrlChainContent = observer(() => {
         addToResponseData({ result: true });
       }
     };
-    setOnPermissionCallBack(
-      onPermissionCallBack,
-      dAppRequestData?.requestId,
-    );
+    setOnPermissionCallBack(onPermissionCallBack);
     await onPermission(true);
   };
 

@@ -154,10 +154,10 @@ const NFTTransfer = observer(() => {
         txData,
         common,
       );
-      const transactionHash = utils.keccak512(signedRawTxHex);
+      const transactionHash = utils.sha3(signedRawTxHex);
 
       result = {
-        transactionHash,
+        transactionHash: transactionHash?.toString(),
         rawTransaction: signedRawTxHex,
         error: "",
         nonce: Number(nonce),
@@ -282,7 +282,7 @@ const NFTTransfer = observer(() => {
         },
       );
 
-      void navigate(ROUTES.TRANSACTION_HISTORY);
+      navigate(ROUTES.TRANSACTION_HISTORY);
     } catch (error) {
       control.setError("receiverAddress", {
         message: t("transfer.errorOccurred", { error }),
@@ -291,9 +291,7 @@ const NFTTransfer = observer(() => {
   }
 
   const watchedReceiver = watch("receiverAddress");
-  const resolveTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
-    undefined,
-  );
+  const resolveTimerRef = useRef<ReturnType<typeof setTimeout>>();
   useEffect(() => {
     clearTimeout(resolveTimerRef.current);
 

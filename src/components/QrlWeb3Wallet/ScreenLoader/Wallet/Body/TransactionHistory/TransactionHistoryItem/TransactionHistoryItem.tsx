@@ -70,7 +70,7 @@ const TransactionHistoryItem = observer(({
     action: "speed-up" | "cancel",
   ) => {
     e.preventDefault();
-    void navigate(ROUTES.TRANSACTION_DETAIL, {
+    navigate(ROUTES.TRANSACTION_DETAIL, {
       state: { transaction, action },
     });
   };

@@ -52,17 +52,17 @@ export const GasFeeSelector = observer(
 
     const TIERS: TierConfig[] = useMemo(() => [
       {
-        value: "low",
+        value: "low" as GasTier,
         label: t('gasFee.tierLow'),
         description: t('gasFee.tierLowDescription'),
       },
       {
-        value: "market",
+        value: "market" as GasTier,
         label: t('gasFee.tierMarket'),
         description: t('gasFee.tierMarketDescription'),
       },
       {
-        value: "aggressive",
+        value: "aggressive" as GasTier,
         label: t('gasFee.tierAggressive'),
         description: t('gasFee.tierAggressiveDescription'),
       },

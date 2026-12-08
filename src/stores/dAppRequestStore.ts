@@ -67,22 +67,12 @@ class DAppRequestStore {
     try {
       browser.storage.onChanged.addListener((changes, areaName) => {
         if (areaName === "session" && "DAPPS" in changes) {
-          // Removing the request we just answered is cleanup, not a new
-          // request: keep `hasCompleted` so the approval screen still closes.
-          const nextValue: unknown = changes.DAPPS.newValue;
-          const hasNextRequest =
-            typeof nextValue === "object" &&
-            nextValue !== null &&
-            "DAPPS_REQUEST_DATA" in nextValue &&
-            !!nextValue.DAPPS_REQUEST_DATA;
-          const keepCompleted =
-            !hasNextRequest && this.approvalProcessingStatus.hasCompleted;
           this.responseData = {};
           this.canProceed = false;
           this.approvalProcessingStatus = {
             isProcessing: false,
             hasApproved: false,
-            hasCompleted: keepCompleted,
+            hasCompleted: false,
           };
           // The pending request has changed, so the handler registered for the
           // previous one is stale. Drop it: the incoming request's approval
@@ -185,17 +175,13 @@ class DAppRequestStore {
     this.canProceed = decision;
   }
 
-  setOnPermissionCallBack(
-    callBack: (hasApproved: boolean) => Promise<void>,
-    requestId?: string,
-  ) {
+  setOnPermissionCallBack(callBack: (hasApproved: boolean) => Promise<void>) {
     this.onPermissionCallBack = callBack;
-    // Bind the handler to the request its closure captured, as the caller
-    // states it, never to whatever request is on screen at the time of the
-    // call: a registration from an effect or a click can run after the
-    // pending request has changed. An omitted id binds undefined, which
-    // `onPermission` treats as a mismatch and refuses to approve.
-    this.onPermissionCallBackRequestId = requestId;
+    // Bind the handler to the request that is on screen as it registers. Every
+    // approval component registers from a render (or a click) in which
+    // `dAppRequestData` is the request its closure captured, so this is the
+    // request the handler is safe to act on — and only that one.
+    this.onPermissionCallBackRequestId = this.dAppRequestData?.requestId;
   }
 
   clearOnPermissionCallBack() {
@@ -256,14 +242,7 @@ class DAppRequestStore {
         error,
       );
     } finally {
-      // The user answered this request, so tell the approval screen it is
-      // done even if cleanup has already removed the stored request. Only a
-      // different request having taken its place stops this, so that the
-      // replacement's screen is not closed under the user.
-      const replacedByAnotherRequest =
-        this.dAppRequestData !== undefined &&
-        this.dAppRequestData.requestId !== requestId;
-      if (!replacedByAnotherRequest) {
+      if (this.dAppRequestData?.requestId === requestId) {
         this.setApprovalProcessingStatus({
           isProcessing: false,
           hasCompleted: true,

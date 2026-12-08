@@ -100,10 +100,7 @@ const QrlSendTransactionForContent = observer(
             }
           }
         };
-        setOnPermissionCallBack(
-          onPermissionCallBack,
-          dAppRequestData?.requestId,
-        );
+        setOnPermissionCallBack(onPermissionCallBack);
       }
       }, [isConnected, transactionType, dAppRequestData]);
 

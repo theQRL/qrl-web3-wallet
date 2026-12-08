@@ -158,7 +158,6 @@ const mockedStoreValues: StoreType = {
     setCanProceed: (_decision: boolean) => {},
     setOnPermissionCallBack: (
       _callBack: (hasApproved: boolean) => Promise<void>,
-      _requestId?: string,
     ) => {},
     setApprovalProcessingStatus: async (_status: {
       isProcessing?: boolean;

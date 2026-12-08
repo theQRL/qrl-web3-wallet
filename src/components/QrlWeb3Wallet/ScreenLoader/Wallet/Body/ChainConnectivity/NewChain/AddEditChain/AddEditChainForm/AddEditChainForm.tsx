@@ -158,13 +158,13 @@ const AddEditChainForm = observer(({ chainToEdit }: AddEditChainFormType) => {
       return;
     }
     await StorageUtil.setAllBlockChains(updatedChainList);
-    void navigate(ROUTES.CHAIN_CONNECTIVITY);
+    navigate(ROUTES.CHAIN_CONNECTIVITY);
   };
 
   const editBlockchain = async (blockchainData: BlockchainDataType) => {
     const { updatedChainList } = await editChain(blockchainData);
     await StorageUtil.setAllBlockChains(updatedChainList);
-    void navigate(ROUTES.CHAIN_CONNECTIVITY);
+    navigate(ROUTES.CHAIN_CONNECTIVITY);
     await initializeBlockchain();
   };
 
@@ -353,7 +353,7 @@ const AddEditChainForm = observer(({ chainToEdit }: AddEditChainFormType) => {
               type="button"
               variant="outline"
               onClick={() => {
-                void navigate(ROUTES.CHAIN_CONNECTIVITY);
+                navigate(ROUTES.CHAIN_CONNECTIVITY);
               }}
             >
               <X className="mr-2 h-4 w-4" />

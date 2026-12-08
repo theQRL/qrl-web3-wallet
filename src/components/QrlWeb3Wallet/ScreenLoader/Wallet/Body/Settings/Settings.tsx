@@ -44,9 +44,7 @@ const Settings = () => {
                 className={`flex cursor-pointer items-center justify-between px-6 py-3 transition-colors hover:bg-accent ${
                   index < MENU_ITEMS.length - 1 ? "border-b" : ""
                 }`}
-                onClick={() => {
-                  void navigate(item.route);
-                }}
+                onClick={() => navigate(item.route)}
               >
                 <div className="flex items-center gap-3">
                   <item.icon className="h-4 w-4 text-muted-foreground" />

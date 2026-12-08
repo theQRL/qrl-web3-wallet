@@ -58,7 +58,7 @@ const TokenListItem = observer(
     const [hideDialogOpen, setHideDialogOpen] = useState(false);
 
     const onSend = () => {
-      void navigate(ROUTES.TOKEN_TRANSFER, {
+      navigate(ROUTES.TOKEN_TRANSFER, {
         state: {
           tokenDetails: {
             isQrc20Token,

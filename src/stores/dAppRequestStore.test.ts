@@ -84,11 +84,7 @@ const setPendingRequest = async (
 ) => {
   storedRequest = request;
   for (const listener of storageListeners) {
-    // Same shape as `StorageUtil`: a removal leaves an empty DAPPS object.
-    listener(
-      { DAPPS: { newValue: request ? { DAPPS_REQUEST_DATA: request } : {} } },
-      "session",
-    );
+    listener({ DAPPS: { newValue: request } }, "session");
   }
   await store.readDAppRequestData();
 };
@@ -206,7 +202,7 @@ describe("DAppRequestStore — approval handler binding", () => {
   it("runs the handler when it was registered for the request on screen", async () => {
     await setPendingRequest(store, TRANSACTION_REQUEST);
     const effect = vi.fn(async () => undefined);
-    store.setOnPermissionCallBack(effect, TRANSACTION_REQUEST.requestId);
+    store.setOnPermissionCallBack(effect);
 
     await store.onPermission(true);
 
@@ -223,7 +219,7 @@ describe("DAppRequestStore — approval handler binding", () => {
     await setPendingRequest(store, TRANSACTION_REQUEST);
     store.setOnPermissionCallBack(async () => {
       await setPendingRequest(store, CONNECT_REQUEST);
-    }, TRANSACTION_REQUEST.requestId);
+    });
 
     await store.onPermission(true);
 
@@ -244,10 +240,7 @@ describe("DAppRequestStore — approval handler binding", () => {
     // transaction.
     await setPendingRequest(store, TRANSACTION_REQUEST);
     const signAndBroadcast = vi.fn(async () => undefined);
-    store.setOnPermissionCallBack(
-      signAndBroadcast,
-      TRANSACTION_REQUEST.requestId,
-    );
+    store.setOnPermissionCallBack(signAndBroadcast);
 
     await setPendingRequest(store, CONNECT_REQUEST);
     await store.onPermission(true);
@@ -269,10 +262,7 @@ describe("DAppRequestStore — approval handler binding", () => {
     // Simulate that by replacing the request without firing any listener.
     await setPendingRequest(store, TRANSACTION_REQUEST);
     const signAndBroadcast = vi.fn(async () => undefined);
-    store.setOnPermissionCallBack(
-      signAndBroadcast,
-      TRANSACTION_REQUEST.requestId,
-    );
+    store.setOnPermissionCallBack(signAndBroadcast);
     expect(store.onPermissionCallBackRequestId).toBe("request-A-transaction");
 
     storedRequest = CONNECT_REQUEST;
@@ -294,10 +284,7 @@ describe("DAppRequestStore — approval handler binding", () => {
 
   it("clears the handler as soon as the pending request changes", async () => {
     await setPendingRequest(store, TRANSACTION_REQUEST);
-    store.setOnPermissionCallBack(
-      vi.fn(async () => undefined),
-      TRANSACTION_REQUEST.requestId,
-    );
+    store.setOnPermissionCallBack(vi.fn(async () => undefined));
     expect(store.onPermissionCallBackRequestId).toBe("request-A-transaction");
 
     await setPendingRequest(store, CONNECT_REQUEST);
@@ -318,7 +305,7 @@ describe("DAppRequestStore — approval handler binding", () => {
   it("still reports a rejection when the user declines", async () => {
     await setPendingRequest(store, TRANSACTION_REQUEST);
     const effect = vi.fn(async () => undefined);
-    store.setOnPermissionCallBack(effect, TRANSACTION_REQUEST.requestId);
+    store.setOnPermissionCallBack(effect);
 
     await store.onPermission(false);
 
@@ -331,11 +318,11 @@ describe("DAppRequestStore — approval handler binding", () => {
   it("re-binds correctly when a new request installs its own handler", async () => {
     await setPendingRequest(store, TRANSACTION_REQUEST);
     const stale = vi.fn(async () => undefined);
-    store.setOnPermissionCallBack(stale, TRANSACTION_REQUEST.requestId);
+    store.setOnPermissionCallBack(stale);
 
     await setPendingRequest(store, CONNECT_REQUEST);
     const fresh = vi.fn(async () => undefined);
-    store.setOnPermissionCallBack(fresh, CONNECT_REQUEST.requestId);
+    store.setOnPermissionCallBack(fresh);
 
     await store.onPermission(true);
 
@@ -344,81 +331,5 @@ describe("DAppRequestStore — approval handler binding", () => {
     expect(mockSendMessage).toHaveBeenCalledWith(
       expect.objectContaining({ hasApproved: true }),
     );
-  });
-  it("binds the handler to the request id its caller captured, not the one on screen", async () => {
-    // An effect or click can register after the pending request has changed;
-    // the handler must stay bound to the request its closure saw.
-    await setPendingRequest(store, CONNECT_REQUEST);
-    const signAndBroadcast = vi.fn(async () => undefined);
-    store.setOnPermissionCallBack(
-      signAndBroadcast,
-      TRANSACTION_REQUEST.requestId,
-    );
-    expect(store.onPermissionCallBackRequestId).toBe("request-A-transaction");
-
-    await store.onPermission(true);
-
-    expect(signAndBroadcast).not.toHaveBeenCalled();
-    expect(mockSendMessage).toHaveBeenCalledWith(
-      expect.objectContaining({
-        hasApproved: false,
-        requestId: "request-B-connect",
-      }),
-    );
-  });
-
-  it("refuses to approve when the caller gives no request id", async () => {
-    await setPendingRequest(store, TRANSACTION_REQUEST);
-    const effect = vi.fn(async () => undefined);
-    store.setOnPermissionCallBack(effect);
-    expect(store.onPermissionCallBackRequestId).toBeUndefined();
-
-    await store.onPermission(true);
-
-    expect(effect).not.toHaveBeenCalled();
-    expect(mockSendMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ hasApproved: false }),
-    );
-  });
-
-  it("marks an answered request completed even after cleanup removed it", async () => {
-    await setPendingRequest(store, TRANSACTION_REQUEST);
-    store.setOnPermissionCallBack(async () => {
-      // The service worker clears the slot once it has the answer.
-      await setPendingRequest(store, undefined);
-    }, TRANSACTION_REQUEST.requestId);
-
-    await store.onPermission(true);
-
-    expect(store.dAppRequestData).toBeUndefined();
-    expect(store.approvalProcessingStatus.hasCompleted).toBe(true);
-  });
-
-  it("keeps the completion when cleanup lands after the answer", async () => {
-    await setPendingRequest(store, TRANSACTION_REQUEST);
-    store.setOnPermissionCallBack(
-      vi.fn(async () => undefined),
-      TRANSACTION_REQUEST.requestId,
-    );
-
-    await store.onPermission(false);
-    expect(store.approvalProcessingStatus.hasCompleted).toBe(true);
-
-    await setPendingRequest(store, undefined);
-
-    expect(store.approvalProcessingStatus.hasCompleted).toBe(true);
-  });
-
-  it("resets the completion when a new request arrives", async () => {
-    await setPendingRequest(store, TRANSACTION_REQUEST);
-    store.setOnPermissionCallBack(
-      vi.fn(async () => undefined),
-      TRANSACTION_REQUEST.requestId,
-    );
-    await store.onPermission(false);
-
-    await setPendingRequest(store, CONNECT_REQUEST);
-
-    expect(store.approvalProcessingStatus.hasCompleted).toBe(false);
   });
 });

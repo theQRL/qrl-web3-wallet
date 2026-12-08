@@ -30,9 +30,6 @@ const checkRequestCanProceed = async (req: JsonRpcRequest<JsonRpcRequest>) => {
 const getUnrestrictedMethodResult = async (
   req: JsonRpcRequest<JsonRpcRequest>,
 ) => {
-  // typescript-eslint misreads this cast as a no-op; it adds frameId, which
-  // the upstream senderData type lacks.
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
   const sender = req.senderData as ExtendedSenderData | undefined;
   if (sender?.tabId === undefined) {
     throw new Error("The wallet could not identify the requesting tab.");

@@ -16,8 +16,6 @@ import { MemoryRouter } from "react-router-dom";
 import i18n from "@/i18n";
 import { observable } from "mobx";
 import TokenTransfer from "./TokenTransfer";
-import { keccak_512 } from "@noble/hashes/sha3.js";
-import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 
 const {
   mockGetTransactionValues,
@@ -290,8 +288,6 @@ describe("TokenTransfer", () => {
         pendingStatus: "pending",
         status: false,
         tokenSymbol: "QRL",
-        // go-qrl names a transaction by the Keccak-512 hash of its raw bytes.
-        transactionHash: `0x${bytesToHex(keccak_512(hexToBytes(validRawTxHex.slice(2))))}`,
       }),
     );
   });

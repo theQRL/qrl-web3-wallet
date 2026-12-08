@@ -126,7 +126,7 @@ export async function initializePhishingDetector(): Promise<void> {
   // Remote fetch and persistent cache both failed. Fall back to the
   // bundled snapshot so a baseline blocklist is always available, then
   // schedule a retry to refresh against the live upstream.
-  detectorInstance = createDetector(bundledPhishingConfig);
+  detectorInstance = createDetector(bundledPhishingConfig as PhishingConfig);
   detectorStatus = "stale-fallback";
   scheduleRetry();
 }
