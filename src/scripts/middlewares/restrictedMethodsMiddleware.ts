@@ -173,6 +173,9 @@ const getRestrictedMethodResult = async (
   // Phishing is checked against both the requesting frame origin AND the
   // parent tab origin. A phishing top-level page hosting a connected dApp's
   // iframe is a real attack vector that frame-origin-only checking misses.
+  // typescript-eslint misreads this cast as a no-op; it adds mainFrameOrigin,
+  // which the upstream senderData type lacks.
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
   const senderData = req.senderData as
     | {
         url?: string;

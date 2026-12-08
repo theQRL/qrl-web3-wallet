@@ -49,7 +49,7 @@ const ActiveBrowserTab = observer(() => {
   const disconnect = async () => {
     setDisconnectDialogOpen(false);
     await disconnectFromCurrentTab();
-    navigate(ROUTES.HOME);
+    void navigate(ROUTES.HOME);
   };
 
   return (

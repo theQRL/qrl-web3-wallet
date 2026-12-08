@@ -324,6 +324,10 @@ export default {
     "src/stores/qrlStore.ts",
     "src/utilities/storageUtil.ts",
   ],
+  "@typescript-eslint/no-unsafe-class-instance-assignment": [
+    "src/__mocks__/mockedStore.ts",
+    "src/services/ledger/ledgerTransport.ts",
+  ],
   "@typescript-eslint/no-unsafe-assignment": [
     "src/components/QrlWeb3Wallet/ScreenLoader/DAppRequest/DAppRequestContentSelection/PermissionRequiredContent/DAppRequestWebsite/DAppRequestFeature/QrlSendTransaction/QrlSendTransaction.tsx",
     "src/components/QrlWeb3Wallet/ScreenLoader/DAppRequest/DAppRequestContentSelection/PermissionRequiredContent/DAppRequestWebsite/DAppRequestFeature/QrlSendTransaction/QrlSendTransactionForContent/QrlSendTransactionForContent.tsx",

@@ -119,8 +119,8 @@ const NFTDetail = () => {
             <Button
               className="w-full"
               type="button"
-              onClick={() =>
-                navigate(ROUTES.NFT_TRANSFER, {
+              onClick={() => {
+                void navigate(ROUTES.NFT_TRANSFER, {
                   state: {
                     contractAddress,
                     tokenId,
@@ -128,8 +128,8 @@ const NFTDetail = () => {
                     imageUrl,
                     nftName: metadata?.name ?? "",
                   },
-                })
-              }
+                });
+              }}
             >
               <Send className="mr-2 h-4 w-4" />
               {t("nft.sendNftButton")}

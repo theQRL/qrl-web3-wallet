@@ -352,7 +352,7 @@ describe("restrictedMethodsMiddleware signing", () => {
             qrl_getBlockByNumber: {
               baseFeePerGas: "0x3b9aca00",
               number: "0x10",
-              hash: `0x${"11".repeat(32)}`,
+              hash: `0x${"11".repeat(64)}`,
               transactions: [],
             },
           };
@@ -376,7 +376,7 @@ describe("restrictedMethodsMiddleware signing", () => {
         .catch(() => undefined);
       const [fromLibrary] = sent as Record<string, unknown>[];
       // The library names the call data `input` and sends no `data`.
-      expect(fromLibrary.input).toMatch(/^0xf340fa01/);
+      expect(fromLibrary.input).toMatch(/^0x3a72a5d1/);
       expect(fromLibrary.data).toBeUndefined();
 
       const engine = new JsonRpcEngine();

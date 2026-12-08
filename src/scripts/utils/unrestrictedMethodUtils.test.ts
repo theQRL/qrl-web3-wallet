@@ -127,14 +127,14 @@ describe("dApp qrl_syncing", () => {
 });
 
 describe("a transaction by its position in a block", () => {
-  const blockHash = `0x${"11".repeat(32)}`;
+  const blockHash = `0x${"11".repeat(64)}`;
   const transaction = {
     blockHash,
     blockNumber: "0x10",
     chainId: "0x301825",
     from,
     gas: "0x5208",
-    hash: `0x${"22".repeat(32)}`,
+    hash: `0x${"22".repeat(64)}`,
     input: "0x",
     maxFeePerGas: "0x3b9aca00",
     maxPriorityFeePerGas: "0x1",

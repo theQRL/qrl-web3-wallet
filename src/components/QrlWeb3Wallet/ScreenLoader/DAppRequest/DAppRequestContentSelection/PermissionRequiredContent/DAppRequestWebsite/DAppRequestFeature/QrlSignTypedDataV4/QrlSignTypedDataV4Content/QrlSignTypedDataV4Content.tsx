@@ -211,7 +211,10 @@ const QrlSignTypedDataV4Content = observer(() => {
           signTypedDataV4();
         }
       };
-      setOnPermissionCallBack(onPermissionCallBack);
+      setOnPermissionCallBack(
+        onPermissionCallBack,
+        dAppRequestData?.requestId,
+      );
     }
   }, [isConnected, dAppRequestData]);
 

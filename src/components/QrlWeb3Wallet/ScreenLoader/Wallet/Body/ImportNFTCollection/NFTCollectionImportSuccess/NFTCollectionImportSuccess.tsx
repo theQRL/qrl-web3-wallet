@@ -49,7 +49,7 @@ const NFTCollectionImportSuccess = observer(
         standard: "QRC721",
         image: "",
       });
-      navigate(ROUTES.HOME);
+      void navigate(ROUTES.HOME);
     };
 
     return (

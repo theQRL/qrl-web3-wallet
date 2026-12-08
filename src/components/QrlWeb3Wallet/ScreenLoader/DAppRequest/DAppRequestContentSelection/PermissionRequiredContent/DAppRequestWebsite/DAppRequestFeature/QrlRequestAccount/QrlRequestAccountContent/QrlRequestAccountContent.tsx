@@ -63,7 +63,10 @@ const QrlRequestAccountContent = observer(() => {
   // that installed no handler, so whatever the previous request had installed
   // stayed live and was executed by the user's click on *this* prompt.
   useEffect(() => {
-    setOnPermissionCallBack(() => Promise.resolve());
+    setOnPermissionCallBack(
+      () => Promise.resolve(),
+      dAppRequestStore.dAppRequestData?.requestId,
+    );
   }, [setOnPermissionCallBack, dAppRequestStore.dAppRequestData]);
 
   const onAccountSelection = (selectedAccount: string, checked: boolean) => {
