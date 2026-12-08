@@ -18,8 +18,11 @@ vi.mock(
   "@/components/QrlWeb3Wallet/ScreenLoader/Wallet/Header/ChainBadge/ChainBadge",
   () => ({ default: () => <div>Mocked Chain Badge</div> }),
 );
+// Mock the badge Header loads, as for the others: the real one imports the
+// router and its routes, which can outlast waitFor's default 1s on a busy
+// runner. DAppBadge has its own tests.
 vi.mock(
-  "@/components/QrlWeb3Wallet/ScreenLoader/Wallet/Header/DAppBadge/DAppBadgeIcon/DAppBadgeIcon",
+  "@/components/QrlWeb3Wallet/ScreenLoader/Wallet/Header/DAppBadge/DAppBadge",
   () => ({ default: () => <div>Mocked DApp Badge</div> }),
 );
 
