@@ -8,10 +8,7 @@
 
 import { decrypt } from "@theqrl/web3-qrl-accounts";
 import { getMnemonicFromHexSeed } from "@/functions/getMnemonicFromHexSeed";
-import {
-  RECOMMENDED_KEYSTORE_KDF_PARAMS,
-  shouldUpgradeKeystoreParams,
-} from "@/scripts/lockManager/keystoreParams";
+import { shouldUpgradeKeystoreParams } from "@/scripts/lockManager/keystoreParams";
 import type { KeyStore } from "@theqrl/web3";
 import { encryptVerified } from "./encryptVerified";
 
@@ -69,8 +66,6 @@ self.onmessage = async (event: MessageEvent<UnlockWorkerRequest>) => {
         }
       }
     }
-    // Reference the constant so tree-shaking does not drop the import.
-    void RECOMMENDED_KEYSTORE_KDF_PARAMS;
     self.postMessage({
       success: true,
       keys,

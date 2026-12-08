@@ -33,7 +33,7 @@ const EditDAppConnectedAccounts = observer(() => {
 
   useEffect(() => {
     if (!hasState) {
-      navigate(ROUTES.DAPP_CONNECTIVITY);
+      void navigate(ROUTES.DAPP_CONNECTIVITY);
     }
   }, [hasState]);
 
@@ -57,7 +57,7 @@ const EditDAppConnectedAccounts = observer(() => {
       accounts: selectedAccounts,
       blockchains: currentTabData?.connectedBlockchains ?? [],
     });
-    navigate(ROUTES.DAPP_CONNECTIVITY);
+    void navigate(ROUTES.DAPP_CONNECTIVITY);
   };
 
   return (
@@ -86,7 +86,7 @@ const EditDAppConnectedAccounts = observer(() => {
               variant="outline"
               aria-label={t('common.cancel')}
               onClick={() => {
-                navigate(ROUTES.DAPP_CONNECTIVITY);
+                void navigate(ROUTES.DAPP_CONNECTIVITY);
               }}
             >
               <X className="mr-2 h-4 w-4" />

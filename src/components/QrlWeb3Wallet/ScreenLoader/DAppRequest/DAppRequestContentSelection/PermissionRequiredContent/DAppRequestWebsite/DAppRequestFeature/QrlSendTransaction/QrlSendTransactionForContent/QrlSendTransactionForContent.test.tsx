@@ -1176,7 +1176,7 @@ describe("QrlSendTransactionForContent", () => {
             return {
               baseFeePerGas: "0x3b9aca00",
               number: "0x10",
-              hash: `0x${"11".repeat(32)}`,
+              hash: `0x${"11".repeat(64)}`,
               transactions: [],
             };
           throw new Error(`unexpected ${method}`);
@@ -1206,7 +1206,7 @@ describe("QrlSendTransactionForContent", () => {
       const contract = `Q${"ef".repeat(64)}`;
       const fromLibrary = await contractCallFromLibrary(account.address, contract);
       // The library names the call data `input`, sends no `data` and no type.
-      expect(fromLibrary.input).toMatch(/^0xf340fa01/);
+      expect(fromLibrary.input).toMatch(/^0x3a72a5d1/);
       expect(fromLibrary.data).toBeUndefined();
       expect(fromLibrary.type).toBeUndefined();
       const mockSendSignedTransaction = vi.fn<any>().mockReturnValue(createMockPromiEvent({

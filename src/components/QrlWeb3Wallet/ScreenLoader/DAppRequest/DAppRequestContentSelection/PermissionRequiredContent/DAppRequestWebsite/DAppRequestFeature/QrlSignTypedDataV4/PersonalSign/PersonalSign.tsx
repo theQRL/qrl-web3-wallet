@@ -62,7 +62,10 @@ const PersonalSign = observer(() => {
           await personalSign();
         }
       };
-      setOnPermissionCallBack(onPermissionCallBack);
+      setOnPermissionCallBack(
+        onPermissionCallBack,
+        dAppRequestData?.requestId,
+      );
     }
   }, [isConnected, dAppRequestData]);
 

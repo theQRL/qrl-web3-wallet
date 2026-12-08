@@ -384,7 +384,7 @@ class LockStore {
       // Keys are persisted — SW will pick them up on next unlock.
     }
 
-    this.cachedKeys = result.newKeys as DecryptedKeyType[];
+    this.cachedKeys = result.newKeys;
     return true;
   }
 

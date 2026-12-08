@@ -26,9 +26,7 @@ export const shouldUpgradeKeystoreParams = (keystore: unknown): boolean => {
   // foreign inputs get evaluated too.
   const outer = keystore as { crypto?: unknown };
   const k: KdfParamsLike =
-    outer.crypto && typeof outer.crypto === "object"
-      ? (outer.crypto as KdfParamsLike)
-      : (keystore as KdfParamsLike);
+    outer.crypto && typeof outer.crypto === "object" ? outer.crypto : keystore;
   if (k.kdf && k.kdf !== "argon2id") {
     // Anything that is not argon2id (e.g. legacy scrypt) should be upgraded.
     return true;
