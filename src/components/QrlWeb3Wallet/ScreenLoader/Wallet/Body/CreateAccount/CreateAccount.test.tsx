@@ -33,9 +33,9 @@ vi.mock(
           <div>
             <h3>Keep this safe</h3>
             <p>
-              {"Don't"} lose this mnemonic phrases. Download it right now. You may
-              need this someday to import or recover your new account Q20504 ...
-              C80A1
+              {"Don't"} lose these mnemonic phrases. Download them right now. You
+              may need them someday to import or recover your new account Q20504
+              ... C80A1
             </p>
             <button onClick={() => {}}>Download</button>
             <button onClick={() => setShowConfirm(true)}>Continue</button>
@@ -291,7 +291,7 @@ describe("CreateAccount", () => {
       "Keep this safe",
     );
     expect(screen.getByRole("paragraph")).toHaveTextContent(
-      "Don't lose this mnemonic phrases. Download it right now. You may need this someday to import or recover your new account Q20504 ... C80A1",
+      "Don't lose these mnemonic phrases. Download them right now. You may need them someday to import or recover your new account Q20504 ... C80A1",
     );
     const downloadButton = screen.getByRole("button", { name: "Download" });
     const continueButton = screen.getByRole("button", { name: "Continue" });

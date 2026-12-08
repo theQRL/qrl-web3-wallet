@@ -517,12 +517,12 @@ describe("ledgerApdu", () => {
 
   describe("parseAppName", () => {
     it("should parse app name correctly", () => {
-      const nameBytes = Buffer.from("QRL Zond", "ascii");
+      const nameBytes = Buffer.from("QRL v2.0", "ascii");
       const response = Buffer.concat([nameBytes, Buffer.from([0x90, 0x00])]);
 
       const name = parseAppName(response);
 
-      expect(name).toBe("QRL Zond");
+      expect(name).toBe("QRL v2.0");
     });
 
     it("should handle empty app name", () => {

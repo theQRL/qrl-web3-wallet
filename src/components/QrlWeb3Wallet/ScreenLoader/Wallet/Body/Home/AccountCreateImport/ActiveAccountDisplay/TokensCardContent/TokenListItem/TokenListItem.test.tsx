@@ -116,7 +116,7 @@ describe("TokenListItem", () => {
     await userEvent.click(hideButton);
     expect(screen.getByText("Hide")).toBeInTheDocument();
     expect(
-      screen.getByText("Do you want to hide 'TST' from wallet?"),
+      screen.getByText("Do you want to hide 'TST' from the wallet?"),
     ).toBeInTheDocument();
     const noButton = screen.getByRole("button", { name: "Cancel Hide" });
     expect(noButton).toBeInTheDocument();

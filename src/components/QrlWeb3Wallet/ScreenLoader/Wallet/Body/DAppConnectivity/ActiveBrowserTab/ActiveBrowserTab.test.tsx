@@ -86,7 +86,7 @@ describe("ActiveBrowserTab", () => {
     expect(screen.getByText("Disconnect")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Do you want to disconnect 'testUrlOrigin' from wallet?",
+        "Do you want to disconnect 'testUrlOrigin' from the wallet?",
       ),
     ).toBeInTheDocument();
     await userEvent.click(yesButton);

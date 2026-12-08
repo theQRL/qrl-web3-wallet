@@ -504,11 +504,11 @@
   "nft.sendingNft": "Enviando NFT...",
 
   "ledger.connectTitle": "Conectar Dispositivo Ledger",
-  "ledger.connectDescription": "Conecta tu dispositivo Ledger y abre la aplicación QRL Zond para importar cuentas.",
+  "ledger.connectDescription": "Conecta tu dispositivo Ledger y abre la aplicación QRL v2.0 para importar cuentas.",
   "ledger.beforeConnecting": "Antes de conectar:",
   "ledger.stepUsb": "Conecta tu dispositivo Ledger por USB",
   "ledger.stepPin": "Desbloquea tu dispositivo con tu PIN",
-  "ledger.stepApp": "Abre la aplicación QRL Zond en tu dispositivo",
+  "ledger.stepApp": "Abre la aplicación QRL v2.0 en tu dispositivo",
   "ledger.connecting": "Conectando...",
   "ledger.connectButton": "Conectar Ledger",
   "ledger.selectTitle": "Seleccionar Cuentas",

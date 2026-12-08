@@ -20,9 +20,9 @@
  * └─────────────────────────────────────────────────────────────────┘
  *
  * IMPLEMENTATION BASED ON SPECIFICATION:
- * ~/zond-testnetv1/ledger-app-zond/APP_SPECIFICATION.md
+ * APP_SPECIFICATION.md in the ledger-app-qrl-v2 repository
  *
- * AVAILABLE OPERATIONS IN LEDGER ZOND APP:
+ * AVAILABLE OPERATIONS IN LEDGER QRL V2.0 APP:
  * - GET_VERSION (0x03) - get app version
  * - GET_APP_NAME (0x04) - get app name
  * - GET_PUBLIC_KEY (0x05) - get address for BIP-44 path
@@ -141,12 +141,12 @@ class LedgerService {
    *
    * FLOW:
    * 1. Establish WebHID connection (requires user gesture!)
-   * 2. Send GET_VERSION to confirm QRL Zond app is open
+   * 2. Send GET_VERSION to confirm QRL v2.0 app is open
    * 3. If CLA not supported → wrong app is open
    * 4. Return device information
    *
    * WHY GET_VERSION FIRST:
-   * - Verifies that QRL Zond app is open
+   * - Verifies that QRL v2.0 app is open
    * - Allows checking version (important for compatibility)
    * - Fast operation without displaying on Ledger screen
    *
@@ -208,7 +208,7 @@ class LedgerService {
    * - Display name to user
    * - Debugging
    *
-   * @returns App name (e.g., "QRL Zond")
+   * @returns App name (e.g., "QRL v2.0")
    */
   async getAppName(): Promise<string> {
     const response = await ledgerTransport.send(

@@ -203,7 +203,7 @@ describe("SettingsSecurity", () => {
       await userEvent.type(screen.getByLabelText("Confirm new password"), "different123");
 
       await waitFor(() => {
-        expect(screen.getByText("Passwords doesn't match")).toBeInTheDocument();
+        expect(screen.getByText("Passwords don't match")).toBeInTheDocument();
       });
     });
 

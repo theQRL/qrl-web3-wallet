@@ -25,7 +25,7 @@ vi.mock("./ledgerApdu", () => ({
     publicKey: "0x" + "cc".repeat(100),
   })),
   parseAppVersion: vi.fn<any>(() => "1.2.3"),
-  parseAppName: vi.fn<any>(() => "QRL Zond"),
+  parseAppName: vi.fn<any>(() => "QRL v2.0"),
   checkStatusWord: vi.fn<any>(),
   extractResponseData: vi.fn<any>((response: Buffer) =>
     response.subarray(0, response.length - 2)
@@ -76,7 +76,7 @@ describe("LedgerService", () => {
         publicKey: "0x" + "cc".repeat(100),
       })),
       parseAppVersion: vi.fn<any>(() => "1.2.3"),
-      parseAppName: vi.fn<any>(() => "QRL Zond"),
+      parseAppName: vi.fn<any>(() => "QRL v2.0"),
       checkStatusWord: vi.fn<any>(),
       extractResponseData: vi.fn<any>((response: Buffer) =>
         response.subarray(0, response.length - 2)
@@ -192,7 +192,7 @@ describe("LedgerService", () => {
         LEDGER_CONFIG.P1.START,
         LEDGER_CONFIG.P2.LAST
       );
-      expect(name).toBe("QRL Zond");
+      expect(name).toBe("QRL v2.0");
     });
   });
 
