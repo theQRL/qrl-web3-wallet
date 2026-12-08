@@ -188,35 +188,43 @@ describe("CreateAccount", () => {
     });
   });
 
-  it("should show an activation error and allow a retry when the account cannot be made active", async () => {
-    let activations = 0;
+  it("should retry activating the stored account, not create another, after activation fails", async () => {
+    const activated: string[] = [];
+    const encrypted: string[] = [];
+    let created = 0;
+    let failActivation = true;
     renderComponent(
       mockedStore({
         lockStore: {
           getWalletPassword: async () => "password",
-          encryptAccount: async () => {},
+          encryptAccount: async (acc: { address: string }) => {
+            encrypted.push(acc.address);
+          },
         },
         qrlStore: {
-          setActiveAccount: async () => {
-            activations += 1;
-            throw new Error("storage write failed");
+          setActiveAccount: async (address?: string) => {
+            activated.push(String(address));
+            if (failActivation) throw new Error("storage write failed");
           },
           qrlInstance: {
             accounts: {
-              create: () => ({
-                address: "Q205046e6A6E159eD6ACedE46A36CAD6D449C80A1",
-                seed: "",
-                sign: () => ({ messageHash: "", signature: "", message: "" }),
-                signTransaction: async () => ({
-                  messageHash: "",
-                  rawTransaction: "",
-                  signature: "",
-                  transactionHash: "",
-                }),
-                encrypt: async () => {
-                  throw new Error("Not implemented");
-                },
-              }),
+              create: () => {
+                created += 1;
+                return {
+                  address: `QACCOUNT${String(created)}`,
+                  seed: "",
+                  sign: () => ({ messageHash: "", signature: "", message: "" }),
+                  signTransaction: async () => ({
+                    messageHash: "",
+                    rawTransaction: "",
+                    signature: "",
+                    transactionHash: "",
+                  }),
+                  encrypt: async () => {
+                    throw new Error("Not implemented");
+                  },
+                };
+              },
             },
           },
         },
@@ -233,7 +241,16 @@ describe("CreateAccount", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText("Keep this safe")).not.toBeInTheDocument();
     await waitFor(() => expect(createButton).toBeEnabled());
-    expect(activations).toBe(1);
+
+    // Trying again finishes the stored account: no new account is created
+    // or stored, and the same address is activated.
+    failActivation = false;
+    await userEvent.click(createButton);
+
+    expect(await screen.findByText("Keep this safe")).toBeInTheDocument();
+    expect(created).toBe(1);
+    expect(encrypted).toEqual(["QACCOUNT1"]);
+    expect(activated).toEqual(["QACCOUNT1", "QACCOUNT1"]);
   });
 
   it("should render the mnemonic display component once the account is created", async () => {
