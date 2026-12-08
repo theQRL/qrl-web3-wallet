@@ -1,0 +1,124 @@
+name: Release artifact
+
+# Builds the Chrome extension zip for a released tag, attests its provenance and
+# uploads it to the tag's GitHub Release.
+#
+# `release.yml` dispatches this workflow on the tag semantic-release created
+# (`gh workflow run release-artifact.yml --ref v<version>`). Running as a
+# workflow run *for the tag* is what makes the provenance name the released
+# commit: the attestation records the run's ref and commit, so a build inside
+# the `main` push that cut the release would name the commit before the
+# release commit instead.
+#
+# A tag-push trigger cannot be used: semantic-release's release commit carries
+# `[skip ci]`, which GitHub honours for tag pushes too. A `release` trigger
+# cannot be used either: the release is created with GITHUB_TOKEN, whose events
+# start no workflows. `workflow_dispatch` is one of the exceptions.
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-upload:
+    name: Build extension + upload to release
+    runs-on: ubuntu-latest
+    # Only a release tag. Anyone who can dispatch could pick another ref, so the
+    # steps below also check the tag against main and its GitHub Release.
+    if: github.repository == 'theQRL/qrl-web3-wallet' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    permissions:
+      contents: write # upload the Chrome extension zip to the GitHub Release
+      id-token: write # OIDC token for build-provenance attestation
+      attestations: write # write the provenance attestation
+    steps:
+      - name: Check out the released tag
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e  # v6
+        with:
+          node-version: '22.x'
+          cache: 'npm'
+
+      - name: Verify the tag is a published release of main
+        id: verify
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          if [ "$PKG_VERSION" != "$VERSION" ]; then
+            echo "::error::package.json version ($PKG_VERSION) does not match tag ($TAG)"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::$TAG is not on main"
+            exit 1
+          fi
+          if ! gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" > /dev/null; then
+            echo "::error::no GitHub Release exists for $TAG"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies
+        # See CIPH-QRLW326-11 — the released artifact must be built from the
+        # pinned tree, not a freshly-resolved one.
+        run: npm ci --no-audit --no-fund
+
+      # CIPH-QRLW326-10: the release path used to run no lint or test step and had
+      # no dependency on ci.yml, so a red tree could ship. Gate here rather than
+      # relying on a parallel workflow nobody waits for.
+      - name: Lint
+        run: npm run lint
+
+      - name: Test
+        run: npm test
+
+      - name: Build extension
+        run: npm run build
+
+      - name: Package zip
+        env:
+          VERSION: ${{ steps.verify.outputs.version }}
+        run: |
+          mkdir -p "qrl-web3-wallet-chrome-v${VERSION}"
+          cp -r Extension/* "qrl-web3-wallet-chrome-v${VERSION}/"
+          zip -r "qrl-web3-wallet-chrome-v${VERSION}.zip" "qrl-web3-wallet-chrome-v${VERSION}"
+          ls -la "qrl-web3-wallet-chrome-v${VERSION}.zip"
+          # Publish a checksum alongside the artifact so a swapped asset is
+          # detectable. CIPH-QRLW326-13.
+          sha256sum "qrl-web3-wallet-chrome-v${VERSION}.zip" \
+            > "qrl-web3-wallet-chrome-v${VERSION}.zip.sha256"
+          cat "qrl-web3-wallet-chrome-v${VERSION}.zip.sha256"
+
+      # Build provenance for the artifact. Because this run is for the released
+      # tag, the attestation names the tag and the release commit it points at:
+      #   gh attestation verify <zip> --repo theQRL/qrl-web3-wallet
+      # CIPH-QRLW326-13.
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@96278af6caaf10aea03fd8d33a09a777ca52d62f  # v3.2.0
+        with:
+          subject-path: qrl-web3-wallet-chrome-v${{ steps.verify.outputs.version }}.zip
+
+      - name: Upload zip to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.verify.outputs.version }}
+        run: |
+          # No --clobber: replacing an already-published asset should be a
+          # deliberate act, not a routine one. CIPH-QRLW326-13.
+          gh release upload "v${VERSION}" \
+            "qrl-web3-wallet-chrome-v${VERSION}.zip" \
+            "qrl-web3-wallet-chrome-v${VERSION}.zip.sha256" \
+            --repo "${GITHUB_REPOSITORY}"

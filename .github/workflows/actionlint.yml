@@ -36,7 +36,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read # checkout repository
-      security-events: write # upload SARIF to GitHub Advanced Security
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -48,3 +47,9 @@ jobs:
         with:
           persona: pedantic
           config: .github/zizmor.yml
+          # With advanced-security on (the action's default) zizmor writes
+          # SARIF for the Security tab and exits 0 whatever it finds, so the
+          # job never fails. Turn it off so any finding fails the build, as
+          # .github/zizmor.yml says, and show findings inline on PRs instead.
+          advanced-security: false
+          annotations: true

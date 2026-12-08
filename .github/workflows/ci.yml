@@ -3,8 +3,8 @@ name: CI
 # Lint, test, and build qrl-web3-wallet on push/PR.
 #
 # Release artifacts (the Chrome extension .zip) are produced separately by
-# `build.yaml`, which fires on `release: created` and uploads to the GitHub
-# Release. semantic-release in `release.yml` triggers that flow.
+# `release-artifact.yml`, which `release.yml` dispatches on each new release
+# tag; it uploads the zip to the GitHub Release.
 
 on:
   push:
