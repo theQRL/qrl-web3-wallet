@@ -188,6 +188,54 @@ describe("CreateAccount", () => {
     });
   });
 
+  it("should show an activation error and allow a retry when the account cannot be made active", async () => {
+    let activations = 0;
+    renderComponent(
+      mockedStore({
+        lockStore: {
+          getWalletPassword: async () => "password",
+          encryptAccount: async () => {},
+        },
+        qrlStore: {
+          setActiveAccount: async () => {
+            activations += 1;
+            throw new Error("storage write failed");
+          },
+          qrlInstance: {
+            accounts: {
+              create: () => ({
+                address: "Q205046e6A6E159eD6ACedE46A36CAD6D449C80A1",
+                seed: "",
+                sign: () => ({ messageHash: "", signature: "", message: "" }),
+                signTransaction: async () => ({
+                  messageHash: "",
+                  rawTransaction: "",
+                  signature: "",
+                  transactionHash: "",
+                }),
+                encrypt: async () => {
+                  throw new Error("Not implemented");
+                },
+              }),
+            },
+          },
+        },
+      }),
+    );
+    const createButton = screen.getByRole("button", { name: "Create account" });
+
+    await userEvent.click(createButton);
+
+    expect(
+      await screen.findByText(
+        "The account was saved, but it could not be made the active account. Please try again.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Keep this safe")).not.toBeInTheDocument();
+    await waitFor(() => expect(createButton).toBeEnabled());
+    expect(activations).toBe(1);
+  });
+
   it("should render the mnemonic display component once the account is created", async () => {
     renderComponent(
       mockedStore({

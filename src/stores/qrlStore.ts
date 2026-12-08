@@ -807,6 +807,10 @@ class QrlStore {
     let result: {
       transactionHash?: string;
       rawTransaction?: string;
+      // The fees the replacement was signed with, in planck: its history
+      // entry keeps them, so a later replacement bumps from these.
+      maxFeePerGas?: string;
+      maxPriorityFeePerGas?: string;
       error: string;
     } = { error: "" };
 
@@ -885,6 +889,8 @@ class QrlStore {
       result = {
         transactionHash: signedTransaction.transactionHash?.toString(),
         rawTransaction: signedTransaction.rawTransaction?.toString(),
+        maxFeePerGas: finalMaxFee.toString(),
+        maxPriorityFeePerGas: finalPriorityFee.toString(),
         error: "",
       };
     } catch (error) {

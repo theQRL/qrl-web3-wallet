@@ -48,6 +48,11 @@ const wireCases: [string, Record<string, unknown>, Record<string, unknown>][] =
     ["a decimal string value", { to, value: "1000" }, { to, value: "0x3e8" }],
     ["a numeric gas", { to, gas: 21000 }, { to, gas: "0x5208" }],
     ["gasLimit only", { to, gasLimit: "0x5208" }, { to, gas: "0x5208" }],
+    [
+      "gas with a null gasLimit",
+      { from, to, gas: "0x5208", gasLimit: null },
+      { from, to, gas: "0x5208" },
+    ],
   ];
 
 describe.each(wireCases)("dApp request with %s", (_label, request, wire) => {

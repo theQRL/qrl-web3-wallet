@@ -93,6 +93,7 @@
   "account.copy": "Copiar",
   "account.done": "Listo",
   "account.passwordUnavailable": "Su sesión desbloqueada expiró. No se guardó nada. Desbloquee la billetera de nuevo y reinténtelo.",
+  "account.activationFailed": "La cuenta se guardó, pero no se pudo establecer como cuenta activa. Inténtalo de nuevo.",
 
   "transfer.activeAccount": "Cuenta activa",
   "transfer.makeTransaction": "Realizar una transacción",
@@ -420,6 +421,8 @@
   "settings.security.changingPassword": "Cambiando contraseña...",
   "settings.security.passwordChanged": "Contraseña cambiada con éxito",
   "settings.security.incorrectPassword": "La contraseña actual es incorrecta",
+  "settings.security.changePasswordInterrupted": "La billetera cambió mientras se cambiaba la contraseña, por lo que la contraseña no se cambió. Inténtalo de nuevo.",
+  "settings.security.changePasswordFailed": "No se pudo cambiar la contraseña. Inténtalo de nuevo.",
   "settings.security.notificationsLabel": "Notificaciones de transacciones",
   "settings.security.notificationsDescription": "Mostrar una notificación del navegador cuando una transacción se confirma o falla.",
   "settings.security.phishingDetectionLabel": "Detección de phishing",

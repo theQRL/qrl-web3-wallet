@@ -38,7 +38,7 @@ Building from source produces the same `Extension/` folder that's published on t
 
 ### Prerequisites
 
-- Node.js 22.12 or later ([nvm](https://github.com/nvm-sh/nvm) or [fnm](https://github.com/Schniz/fnm) recommended)
+- Node.js 22.22.2 or later on the 22 line, 24.15 or later on the 24 line, or 26 and later ([nvm](https://github.com/nvm-sh/nvm) or [fnm](https://github.com/Schniz/fnm) recommended)
 - npm
 - git
 

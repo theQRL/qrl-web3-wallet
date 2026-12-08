@@ -560,6 +560,12 @@ describe("LockStore – readLockState timestamp check", () => {
       vi.useFakeTimers();
       try {
         mockSendMessage.mockClear();
+        mockSendMessage.mockImplementation(((message: any) =>
+          Promise.resolve(
+            message?.name === "LOCK_MANAGER_REPLACE_KEYSTORES"
+              ? { replaced: true }
+              : {},
+          )) as any);
 
         const changing = store.changePassword("old", "new");
         await vi.advanceTimersByTimeAsync(0);
@@ -585,7 +591,46 @@ describe("LockStore – readLockState timestamp check", () => {
         await vi.advanceTimersByTimeAsync(120_000);
         expect(activityPings()).toBe(afterTheChange);
       } finally {
+        mockSendMessage.mockImplementation(() => Promise.resolve({} as any));
         vi.useRealTimers();
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it("should replace only the keystores it read, and keep the old password when the service worker refuses", async () => {
+      const store = await createLockStore();
+      const read = [{ address: "Q01" }];
+      localStore["KEYSTORES"] = JSON.stringify(read);
+      WorkerDouble.last = undefined;
+      vi.stubGlobal("Worker", WorkerDouble);
+      try {
+        mockSendMessage.mockClear();
+        // Another window stored an account while the keys were derived.
+        mockSendMessage.mockImplementation(((message: any) =>
+          Promise.resolve(
+            message?.name === "LOCK_MANAGER_REPLACE_KEYSTORES"
+              ? { replaced: false }
+              : {},
+          )) as any);
+
+        const changing = store.changePassword("old", "new");
+        await vi.waitFor(() => { expect(WorkerDouble.last).toBeDefined(); });
+        (WorkerDouble.last as WorkerDouble | undefined)?.onmessage?.({
+          data: { success: true, newKeystores: [{ address: "Q01", v: 2 }], newKeys: MOCK_KEYS },
+        });
+
+        const { PASSWORD_CHANGE_INTERRUPTED } = await import("./lockStore");
+        await expect(changing).rejects.toThrow(PASSWORD_CHANGE_INTERRUPTED);
+        const replace = mockSendMessage.mock.calls.find(
+          (call: any) => call[0]?.name === "LOCK_MANAGER_REPLACE_KEYSTORES",
+        ) as any;
+        expect(replace[0].data.expected).toEqual(read);
+        expect(
+          mockSendMessage.mock.calls.map((call: any) => call[0]?.name),
+        ).not.toContain("SET_DECRYPTED_KEYS");
+      } finally {
+        mockSendMessage.mockImplementation(() => Promise.resolve({} as any));
+        WorkerDouble.last = undefined;
         vi.unstubAllGlobals();
       }
     });
@@ -644,17 +689,19 @@ describe("LockStore – readLockState timestamp check", () => {
         "The wallet is locked, but a cleanup step failed: the LOCKED timestamp",
       );
       mockSendMessage.mockClear();
-      // The request is sent three times; each lock clears the keys again
-      // and gives the failed step another chance.
+      // The report says the lock was carried out, so it is not sent again:
+      // another lock could end a session unlocked meanwhile in another
+      // window.
       mockSendMessage
-        .mockRejectedValueOnce(report)
-        .mockRejectedValueOnce(report)
         .mockRejectedValueOnce(report)
         .mockResolvedValueOnce({ isLocked: true, hasPasswordSet: true });
 
       // The report does not reach the click handler as a rejection.
       await expect(store.lock()).resolves.toBeUndefined();
 
+      expect(mockSendMessage.mock.calls.map((call: any) => call[0]?.name)).toEqual(
+        ["LOCK_MANAGER_LOCK", "LOCK_MANAGER_IS_LOCKED"],
+      );
       expect(store.isLocked).toBe(true);
       expect(logged).toHaveBeenCalledWith(
         "QrlWeb3Wallet: lock",

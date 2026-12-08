@@ -463,6 +463,100 @@ describe("TokenTransfer", () => {
     );
   });
 
+  it("should sign for and record the receiver address without the spaces around it", async () => {
+    const receiver =
+      "Q0000000000000000000000000000000000000000000000000000000020fb08ff1f1376a14c055e9f56df80563e16722b00000000000000000000000000000000";
+    const mockSignNativeToken = vi.fn<any>().mockResolvedValue(successSignResult);
+    const mockAddTransaction = vi.fn<any>().mockResolvedValue(undefined);
+    renderComponent(
+      mockedStore({
+        qrlStore: {
+          signNativeToken: mockSignNativeToken,
+          sendRawTransaction: vi.fn<any>().mockResolvedValue(undefined),
+        },
+        transactionHistoryStore: { addTransaction: mockAddTransaction },
+      }),
+    );
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("textbox", { name: "receiverAddress" }));
+    await user.paste(`  ${receiver}  `);
+    fireEvent.change(screen.getByRole("spinbutton", { name: "amount" }), {
+      target: { value: "2.5" },
+    });
+    const sendButton = screen.getByRole("button", { name: "Send QRL" });
+    await waitFor(() => expect(sendButton).toBeEnabled());
+    await act(async () => {
+      await userEvent.click(sendButton);
+    });
+
+    expect(mockSignNativeToken).toHaveBeenCalledWith(
+      expect.any(String),
+      receiver,
+      "2.5",
+      expect.any(String),
+      undefined,
+    );
+    expect(mockAddTransaction).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ to: receiver }),
+    );
+  });
+
+  it("should sign the amount submitted even if the field changes while signing", async () => {
+    let releaseSeed!: (seed: string) => void;
+    const mockSignNativeToken = vi.fn<any>().mockResolvedValue(successSignResult);
+    const mockAddTransaction = vi.fn<any>().mockResolvedValue(undefined);
+    renderComponent(
+      mockedStore({
+        lockStore: {
+          getAccountSeed: () =>
+            new Promise<string>((resolve) => {
+              releaseSeed = resolve;
+            }),
+        },
+        qrlStore: {
+          signNativeToken: mockSignNativeToken,
+          sendRawTransaction: vi.fn<any>().mockResolvedValue(undefined),
+        },
+        transactionHistoryStore: { addTransaction: mockAddTransaction },
+      }),
+    );
+
+    await fillForm("1");
+    fireEvent.change(screen.getByRole("spinbutton", { name: "amount" }), {
+      target: { value: "2.5" },
+    });
+    const sendButton = screen.getByRole("button", { name: "Send QRL" });
+    await waitFor(() => expect(sendButton).toBeEnabled());
+    await act(async () => {
+      await userEvent.click(sendButton);
+    });
+    await waitFor(() => { expect(releaseSeed).toBeDefined(); });
+
+    // The field is reset (as Cancel does) while the seed is being read.
+    fireEvent.change(screen.getByRole("spinbutton", { name: "amount" }), {
+      target: { value: "0" },
+    });
+    await act(async () => {
+      releaseSeed("seed");
+    });
+
+    await waitFor(() => { expect(mockSignNativeToken).toHaveBeenCalled(); });
+    expect(mockSignNativeToken).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.any(String),
+      "2.5",
+      "seed",
+      undefined,
+    );
+    await waitFor(() => { expect(mockAddTransaction).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ amount: 2.5 }),
+      ); },
+    );
+  });
+
   it("should navigate home when cancel button is clicked", async () => {
     renderComponent();
 

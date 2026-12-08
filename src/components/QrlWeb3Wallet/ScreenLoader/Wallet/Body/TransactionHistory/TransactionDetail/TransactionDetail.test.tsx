@@ -446,6 +446,58 @@ describe("TransactionDetail", () => {
     expect(mockAddTransaction).toHaveBeenCalled();
   });
 
+  it("should keep the call data, value, gas limit and new fees in the replacement entry", async () => {
+    const mockAddTransaction = vi.fn<any>().mockResolvedValue(undefined);
+    const tokenTransfer: TransactionHistoryEntry = {
+      ...pendingTransaction,
+      isQrc20Token: true,
+      tokenContractAddress: "Q00000000000000000000000000000000000000c1",
+      data: "0xa9059cbb0000",
+      value: "0",
+      gasLimit: 65000,
+    };
+    const store = mockedStore({
+      qrlStore: {
+        signAndSendReplacementTransaction: async () => ({
+          transactionHash: "0xnewtx456",
+          rawTransaction: "0xraw456",
+          maxFeePerGas: "2200000000",
+          maxPriorityFeePerGas: "1100000000",
+          error: "",
+        }),
+        sendRawTransaction: () => new Promise(() => {}),
+      },
+      transactionHistoryStore: {
+        updateTransaction: vi.fn<any>().mockResolvedValue(undefined),
+        addTransaction: mockAddTransaction,
+      },
+    });
+
+    renderComponent(tokenTransfer, store);
+
+    await userEvent.click(screen.getByText("Speed Up"));
+    await waitFor(() => {
+      expect(screen.getByText("Speed Up Transaction")).toBeInTheDocument();
+    });
+    const dialogButtons = screen.getAllByText("Speed Up");
+    await userEvent.click(dialogButtons[dialogButtons.length - 1]);
+
+    await waitFor(() => {
+      expect(mockAddTransaction).toHaveBeenCalledWith(
+        tokenTransfer.from,
+        expect.objectContaining({
+          transactionHash: "0xnewtx456",
+          nonce: 5,
+          data: "0xa9059cbb0000",
+          value: "0",
+          gasLimit: 65000,
+          maxFeePerGas: "2200000000",
+          maxPriorityFeePerGas: "1100000000",
+        }),
+      );
+    });
+  });
+
   it("should display Dropped status badge", () => {
     renderComponent({
       ...sampleTransaction,

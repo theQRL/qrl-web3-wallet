@@ -2,7 +2,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/UI/tabs";
 import { useStore } from "@/stores/store";
 import { observer } from "mobx-react-lite";
 import { useTranslation } from "react-i18next";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import QrlRequestAccountAccountSelection from "./QrlRequestAccountAccountSelection/QrlRequestAccountAccountSelection";
 import QrlRequestAccountBlockchainSelection from "./QrlRequestAccountBlockchainSelection/QrlRequestAccountBlockchainSelection";
 import StorageUtil from "@/utilities/storageUtil";
@@ -25,21 +25,41 @@ const QrlRequestAccountContent = observer(() => {
   const [selectedBlockchains, setSelectedBlockchains] = useState<
     BlockchainDataType[]
   >([]);
+  // Set once the user ticks or unticks an entry: the origin's grants only
+  // seed a selection the user has not touched yet, so a slow read cannot
+  // undo their choice.
+  const accountsEditedRef = useRef(false);
+  const blockchainsEditedRef = useRef(false);
 
   useEffect(() => {
     const controller = new AbortController();
     (async () => {
-      const allBlockchains = await StorageUtil.getAllBlockChains();
+      let allBlockchains: BlockchainDataType[] = [];
+      try {
+        allBlockchains = await StorageUtil.getAllBlockChains();
+      } catch (error) {
+        console.warn("QrlWeb3Wallet: could not read the blockchains", error);
+      }
       // Seed from the grants held by the origin that made *this* request, not by
       // whatever tab happens to be active. A request from a cross-origin iframe or
       // a background tab used to arrive pre-ticked with the victim dApp's accounts,
       // turning the grant into a single frictionless click. See CIPH-QRLW326-6.
-      const { accounts, blockchains } =
-        await dAppRequestStore.getRequestingOriginGrants();
+      // Grants that cannot be read seed nothing: the user picks from scratch.
+      let grants: { accounts: string[]; blockchains: BlockchainDataType[] } = {
+        accounts: [],
+        blockchains: [],
+      };
+      try {
+        grants = await dAppRequestStore.getRequestingOriginGrants();
+      } catch (error) {
+        console.warn("QrlWeb3Wallet: could not read the site's grants", error);
+      }
       if (controller.signal.aborted) return;
-      setSelectedAccounts(accounts);
+      if (!accountsEditedRef.current) setSelectedAccounts(grants.accounts);
       setAllBlockchains(allBlockchains);
-      setSelectedBlockchains(blockchains);
+      if (!blockchainsEditedRef.current) {
+        setSelectedBlockchains(grants.blockchains);
+      }
       setIsLoadingBlockchains(false);
     })();
     return () => {
@@ -70,6 +90,7 @@ const QrlRequestAccountContent = observer(() => {
   }, [setOnPermissionCallBack, dAppRequestStore.dAppRequestData]);
 
   const onAccountSelection = (selectedAccount: string, checked: boolean) => {
+    accountsEditedRef.current = true;
     let updatedAccounts = selectedAccounts;
     if (checked) {
       updatedAccounts = Array.from(
@@ -87,6 +108,7 @@ const QrlRequestAccountContent = observer(() => {
     selectedBlockchain: BlockchainDataType,
     checked: boolean,
   ) => {
+    blockchainsEditedRef.current = true;
     let updatedBlockchains = selectedBlockchains;
     if (checked) {
       updatedBlockchains = Array.from(

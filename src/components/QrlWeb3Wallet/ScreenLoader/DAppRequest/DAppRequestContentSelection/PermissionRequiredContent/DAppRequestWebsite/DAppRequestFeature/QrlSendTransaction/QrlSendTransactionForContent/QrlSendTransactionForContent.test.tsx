@@ -1,7 +1,7 @@
 import { mockedStore } from "@/__mocks__/mockedStore";
 import { StoreProvider } from "@/stores/store";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ComponentProps } from "react";
 import { MemoryRouter } from "react-router-dom";
@@ -814,6 +814,84 @@ describe("QrlSendTransactionForContent", () => {
         "0xminedtxhash",
         expect.objectContaining({ pendingStatus: "confirmed", status: true }),
       );
+    });
+
+    it.each([
+      [
+        "should mark the entry failed from the receipt a reverted transaction carries",
+        {
+          transactionHash: "0xrevertedhash",
+          status: BigInt(0),
+          blockNumber: BigInt(7),
+          gasUsed: BigInt(30000),
+          effectiveGasPrice: BigInt(1),
+        },
+      ],
+      ["should leave the entry pending when no receipt came back", undefined],
+    ])("%s", async (_label, receipt) => {
+      let rejectReceipt!: (error: Error) => void;
+      const receiptPromise = new Promise<Record<string, unknown>>(
+        (_resolve, reject) => {
+          rejectReceipt = reject;
+        },
+      );
+      const mockUpdateTransaction = vi.fn(async () => {});
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      renderComponent(
+        createStoreWithCallback({
+          qrlStore: {
+            qrlInstance: {
+              getGasPrice: async () => BigInt(1000),
+              getTransactionCount: async () => 0,
+              getChainId: async () => 1,
+              accounts: {
+                signTransaction: async () => ({
+                  rawTransaction: "0xsignedraw",
+                }),
+              },
+              sendSignedTransaction: vi
+                .fn<any>()
+                .mockImplementation(() =>
+                  attachEmitter(receiptPromise, "0xrevertedhash"),
+                ),
+            } as any,
+          },
+          transactionHistoryStore: {
+            recordPendingTransaction: vi.fn(async () => {}),
+            updateTransaction: mockUpdateTransaction,
+          },
+        }),
+        { transactionType: SEND_TRANSACTION_TYPES.QRL_TRANSFER },
+      );
+
+      await act(async () => {
+        await capturedPermissionCallback!(true);
+      });
+      await act(async () => {
+        rejectReceipt(
+          Object.assign(new Error("Transaction has been reverted by the QRVM"), {
+            receipt,
+          }),
+        );
+        await receiptPromise.catch(() => {});
+      });
+
+      if (receipt) {
+        await waitFor(() => { expect(mockUpdateTransaction).toHaveBeenCalledWith(
+            expect.any(String),
+            "0xrevertedhash",
+            expect.objectContaining({
+              pendingStatus: "failed",
+              status: false,
+              blockNumber: "7",
+            }),
+          ); },
+        );
+      } else {
+        expect(mockUpdateTransaction).not.toHaveBeenCalled();
+      }
+      logged.mockRestore();
     });
   });
 

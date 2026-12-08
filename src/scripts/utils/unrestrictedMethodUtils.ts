@@ -23,6 +23,15 @@ const dropRejectedFields = <T extends Parameters<Qrl["estimateGas"]>[0]>(
     return transactionObject;
   }
   const { gasPrice: _gasPrice, ...rest } = transactionObject;
+  // A null `gasLimit` names no limit: it is left out, and `gas` stands.
+  // web3's type has no null here, but a dApp's request can.
+  const requestedGasLimit: unknown = transactionObject.gasLimit;
+  if (requestedGasLimit === null) {
+    const { gasLimit: _gasLimit, ...withoutGasLimit } = rest;
+    return withoutGasLimit;
+  }
+  // A gas limit given under both names goes to web3 as `gas`, in the
+  // `gasLimit` value.
   return transactionObject.gas !== undefined &&
     transactionObject.gasLimit !== undefined
     ? { ...rest, gas: transactionObject.gasLimit }

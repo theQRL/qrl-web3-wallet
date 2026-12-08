@@ -24,9 +24,12 @@ const createContactFormSchema = (existingAddresses: string[]) =>
         .string()
         .min(1, "Name is required")
         .max(50, "Name must be 50 characters or less"),
-      address: z.string().min(1, "Address is required"),
+      // Trimmed for every check and for what is saved, so a pasted address
+      // with spaces around it can neither slip past the duplicate check nor
+      // be stored with them.
+      address: z.string().trim().min(1, "Address is required"),
     })
-    .refine((fields) => AddressUtil.isQrlAddress(fields.address.trim()), {
+    .refine((fields) => AddressUtil.isQrlAddress(fields.address), {
       message: "Address is invalid",
       path: ["address"],
     })

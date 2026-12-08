@@ -93,6 +93,7 @@
   "account.copy": "Kopieren",
   "account.done": "Fertig",
   "account.passwordUnavailable": "Ihre entsperrte Sitzung ist abgelaufen. Es wurde nichts gespeichert. Entsperren Sie das Wallet erneut und versuchen Sie es noch einmal.",
+  "account.activationFailed": "Das Konto wurde gespeichert, konnte aber nicht als aktives Konto festgelegt werden. Bitte versuche es erneut.",
 
   "transfer.activeAccount": "Aktives Konto",
   "transfer.makeTransaction": "Transaktion durchführen",
@@ -420,6 +421,8 @@
   "settings.security.changingPassword": "Passwort wird geändert...",
   "settings.security.passwordChanged": "Passwort erfolgreich geändert",
   "settings.security.incorrectPassword": "Das aktuelle Passwort ist falsch",
+  "settings.security.changePasswordInterrupted": "Die Wallet hat sich während der Passwortänderung geändert, daher wurde das Passwort nicht geändert. Bitte versuche es erneut.",
+  "settings.security.changePasswordFailed": "Das Passwort konnte nicht geändert werden. Bitte versuche es erneut.",
   "settings.security.notificationsLabel": "Transaktionsbenachrichtigungen",
   "settings.security.notificationsDescription": "Zeige eine Browserbenachrichtigung an, wenn eine Transaktion bestätigt wird oder fehlschlägt.",
   "settings.security.phishingDetectionLabel": "Phishing-Erkennung",

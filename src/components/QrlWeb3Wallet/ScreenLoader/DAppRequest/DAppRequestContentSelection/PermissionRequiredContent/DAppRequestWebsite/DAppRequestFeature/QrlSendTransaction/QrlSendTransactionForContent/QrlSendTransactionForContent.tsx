@@ -296,15 +296,28 @@ const QrlSendTransactionForContent = observer(
             receipt as DAppTransactionReceipt,
           );
         },
-        (error) => {
+        async (error) => {
           // A rejection here means broadcast succeeded but mining did not
           // (e.g. reverted on-chain, or the receipt poll itself failed).
-          // The dApp already has the hash; it, or this wallet's own
-          // pending-transaction poller, can follow up from there.
+          // The dApp already has the hash.
           console.error(
             "QrlWeb3Wallet: dApp transaction failed after broadcast",
             error,
           );
+          // A transaction mined with a failed status comes back as an error
+          // that carries its receipt: record the outcome from it. Without a
+          // receipt the outcome is unknown, and the entry stays pending for
+          // the history's own poller.
+          const receipt = (error as { receipt?: unknown } | undefined)
+            ?.receipt;
+          if (receipt && typeof receipt === "object") {
+            await pendingEntryRecorded;
+            await updatePendingTransactionHistory(
+              from,
+              transactionHash,
+              receipt,
+            );
+          }
         },
       );
     };

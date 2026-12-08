@@ -66,7 +66,15 @@ const CreateAccount = observer(() => {
       release();
       return;
     }
-    await setActiveAccount(account?.address);
+    try {
+      await setActiveAccount(account?.address);
+    } catch {
+      // The account is stored; only making it the active one failed, and
+      // the password is still good. Say so, and let the user try again.
+      setFinalizeError(t("account.activationFailed"));
+      release();
+      return;
+    }
     setFinalizeError("");
     setHasAccountCreated(true);
   };

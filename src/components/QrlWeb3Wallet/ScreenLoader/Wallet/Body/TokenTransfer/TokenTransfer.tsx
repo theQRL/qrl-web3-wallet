@@ -131,16 +131,17 @@ const TokenTransfer = observer(() => {
 
   const signNativeTokenLocal = async (
     formData: z.infer<typeof FormSchema>,
+    amountText: string,
   ): Promise<SignResult> => {
     const isLedgerAccount = ledgerStore.isLedgerAccount(accountAddress);
     if (isLedgerAccount) {
-      return await signNativeTokenWithLedger(formData);
+      return await signNativeTokenWithLedger(formData, amountText);
     } else {
       const seed = await getAccountSeed(accountAddress);
       return await signNativeToken(
         accountAddress,
         formData.receiverAddress,
-        typedAmount(),
+        amountText,
         seed,
         gasFeeOverrides,
       );
@@ -149,6 +150,7 @@ const TokenTransfer = observer(() => {
 
   const signNativeTokenWithLedger = async (
     formData: z.infer<typeof FormSchema>,
+    amountText: string,
   ): Promise<SignResult> => {
     let result: SignResult = { error: "" };
 
@@ -163,7 +165,7 @@ const TokenTransfer = observer(() => {
       const chainId = await qrlInstance?.getChainId();
 
       const common = Common.custom({ chainId: Number(chainId) });
-      const planck = quantaToPlanck(typedAmount());
+      const planck = quantaToPlanck(amountText);
       const txData = {
         nonce: `0x${(nonce ?? 0).toString(16)}`,
         maxPriorityFeePerGas: `0x${Number(maxPriorityFeePerGas).toString(16)}`,
@@ -201,16 +203,17 @@ const TokenTransfer = observer(() => {
 
   const signQrc20TokenLocal = async (
     formData: z.infer<typeof FormSchema>,
+    amountText: string,
   ): Promise<SignResult> => {
     const isLedgerAccount = ledgerStore.isLedgerAccount(accountAddress);
     if (isLedgerAccount) {
-      return await signQrc20TokenWithLedger(formData);
+      return await signQrc20TokenWithLedger(formData, amountText);
     } else {
       const seed = await getAccountSeed(accountAddress);
       return await signQrc20Token(
         accountAddress,
         formData.receiverAddress,
-        typedAmount(),
+        amountText,
         seed,
         tokenContractAddress,
         tokenDecimals,
@@ -221,6 +224,7 @@ const TokenTransfer = observer(() => {
 
   const signQrc20TokenWithLedger = async (
     formData: z.infer<typeof FormSchema>,
+    amountText: string,
   ): Promise<SignResult> => {
     let result: SignResult = { error: "" };
 
@@ -235,7 +239,7 @@ const TokenTransfer = observer(() => {
       );
       const contractTransfer = contract.methods.transfer(
         formData.receiverAddress,
-        toTokenBaseUnits(typedAmount(), tokenDecimals),
+        toTokenBaseUnits(amountText, tokenDecimals),
       );
       const encodedData = contractTransfer.encodeABI();
       const { maxFeePerGas, maxPriorityFeePerGas } =
@@ -285,6 +289,15 @@ const TokenTransfer = observer(() => {
 
   async function onSubmit(formData: z.infer<typeof FormSchema>) {
     if (balanceError || isBalanceUnavailable) return;
+    // The amount as typed (a number would round a long one), read once: the
+    // field can change or be reset while the transaction is being signed,
+    // and what is signed must be what the history records. The address is
+    // validated trimmed, so it is sent trimmed.
+    const amountText = typedAmount();
+    formData = {
+      ...formData,
+      receiverAddress: formData.receiverAddress.trim(),
+    };
     try {
       // Send to the address that was resolved from the name now in the field.
       if (isQrnsName(formData.receiverAddress)) {
@@ -300,9 +313,9 @@ const TokenTransfer = observer(() => {
       // Step 1: Sign the transaction (fast — no blockchain wait)
       let signResult: SignResult;
       if (isQrc20Token) {
-        signResult = await signQrc20TokenLocal(formData);
+        signResult = await signQrc20TokenLocal(formData, amountText);
       } else {
-        signResult = await signNativeTokenLocal(formData);
+        signResult = await signNativeTokenLocal(formData, amountText);
       }
 
       const {

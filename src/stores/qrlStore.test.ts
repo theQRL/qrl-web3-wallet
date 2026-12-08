@@ -259,4 +259,26 @@ describe("QrlStore token amounts", () => {
     expect(result.error).toBe("");
     expect(valueIn(result.rawTransaction)).toBe(100000000000n);
   });
+
+  it("returns the fees the replacement was signed with, bumped at least 10%", async () => {
+    const { store, qrl } = storeOnMockNode();
+    const account = qrl.accounts.create();
+
+    const result = await store.signAndSendReplacementTransaction(
+      pendingTransfer(account.address, {
+        maxFeePerGas: "1000000000000",
+        maxPriorityFeePerGas: "1000000000000",
+      }),
+      "speed-up",
+      account.seed,
+    );
+
+    expect(result.error).toBe("");
+    expect(BigInt(result.maxFeePerGas ?? "0")).toBeGreaterThanOrEqual(
+      1100000000000n,
+    );
+    expect(BigInt(result.maxPriorityFeePerGas ?? "0")).toBeGreaterThanOrEqual(
+      1100000000000n,
+    );
+  });
 });

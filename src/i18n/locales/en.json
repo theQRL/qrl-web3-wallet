@@ -93,6 +93,7 @@
   "account.copy": "Copy",
   "account.done": "Done",
   "account.passwordUnavailable": "Your unlocked session expired. Nothing was saved. Unlock the wallet again and retry.",
+  "account.activationFailed": "The account was saved, but it could not be made the active account. Please try again.",
 
   "transfer.activeAccount": "Active account",
   "transfer.makeTransaction": "Make a transaction",
@@ -420,6 +421,8 @@
   "settings.security.changingPassword": "Changing password...",
   "settings.security.passwordChanged": "Password changed successfully",
   "settings.security.incorrectPassword": "Current password is incorrect",
+  "settings.security.changePasswordInterrupted": "The wallet changed while the password was being changed, so the password was not changed. Please try again.",
+  "settings.security.changePasswordFailed": "The password could not be changed. Please try again.",
   "settings.security.notificationsLabel": "Transaction notifications",
   "settings.security.notificationsDescription": "Show a browser notification when a transaction is confirmed or fails.",
   "settings.security.phishingDetectionLabel": "Phishing detection",

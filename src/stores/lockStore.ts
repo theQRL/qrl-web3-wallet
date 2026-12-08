@@ -38,6 +38,10 @@ const wasTaken = (answer: unknown) =>
   "success" in answer &&
   answer.success === true;
 
+// Thrown by changePassword when the stored keystores changed while it ran,
+// so it changed nothing; the user can try again.
+export const PASSWORD_CHANGE_INTERRUPTED = "PASSWORD_CHANGE_INTERRUPTED";
+
 // The service worker's report that it locked the wallet and one of its
 // cleanup steps failed; see LockManager.lock().
 const isCleanupReport = (error: unknown) =>
@@ -310,7 +314,10 @@ class LockStore {
    * re-encrypts them with the new password in a Web Worker, then persists the
    * new keystores and updates the in-memory keys in the service worker.
    *
-   * Returns true on success, false if the old password is wrong.
+   * Returns true on success, false if the old password is wrong. Throws
+   * PASSWORD_CHANGE_INTERRUPTED, and changes nothing, when the stored
+   * keystores changed while the new ones were derived (an account added in
+   * another window, say): writing the new list then would drop that change.
    */
   async changePassword(
     oldPassword: string,
@@ -364,11 +371,19 @@ class LockStore {
 
     // Persist re-encrypted keystores, in the service worker's keystore queue
     // so the write is ordered with new accounts and with the upgrade an
-    // unlock may be writing at the same time (see unlock below).
-    await this.sendWithRetry({
+    // unlock may be writing at the same time (see unlock below). Only over
+    // the list the derivations started from: anything else in storage now
+    // was written meanwhile, under the old password, and would be lost.
+    const replacement = (await this.sendWithRetry({
       name: LOCK_MANAGER_MESSAGES.REPLACE_KEYSTORES,
-      data: { keystores: result.newKeystores },
-    });
+      data: { keystores: result.newKeystores, expected: keyStores },
+    })) as { replaced?: boolean } | undefined;
+    // Refused: the stored keystores keep the old password, so the service
+    // worker must keep it too, or a later account would be stored under a
+    // password no other keystore has.
+    if (replacement?.replaced !== true) {
+      throw new Error(PASSWORD_CHANGE_INTERRUPTED);
+    }
 
     // Update in-memory keys + walletPassword in the service worker.
     const normalisedNewPassword = newPassword.normalize("NFC");
@@ -488,7 +503,10 @@ class LockStore {
       try {
         return await browser.runtime.sendMessage(message);
       } catch (error) {
-        if (attempt === maxRetries) throw error;
+        // A cleanup report means the request arrived and was carried out
+        // (the wallet is locked): sending it again would lock again, and
+        // could end a session unlocked in another window meanwhile.
+        if (attempt === maxRetries || isCleanupReport(error)) throw error;
         this.connectKeepAlive();
         await new Promise((r) => setTimeout(r, 500 * attempt));
       }

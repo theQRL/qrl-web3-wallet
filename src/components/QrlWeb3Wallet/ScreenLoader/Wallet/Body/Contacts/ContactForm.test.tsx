@@ -113,6 +113,34 @@ describe("ContactForm", () => {
     expect(screen.getByRole("button", { name: /Save/i })).toBeDisabled();
   });
 
+  it("should find a duplicate and save the address without the spaces around it", async () => {
+    const address =
+      "Q0000000000000000000000000000000000000000000000000000000020b714091cf2a62dadda2847803e3f1b9d2d377900000000000000000000000000000000";
+    const onSave = vi.fn();
+    const { unmount } = render(
+      <ContactForm existingAddresses={[address]} onSave={vi.fn()} onCancel={vi.fn()} />,
+    );
+    await userEvent.type(screen.getByPlaceholderText("Contact name"), "Padded");
+    await userEvent.click(screen.getByPlaceholderText("Q address"));
+    await userEvent.paste(`  ${address}  `);
+    await waitFor(() => {
+      expect(
+        screen.getByText("Contact with this address already exists"),
+      ).toBeInTheDocument();
+    });
+    unmount();
+
+    render(<ContactForm onSave={onSave} onCancel={vi.fn()} />);
+    await userEvent.type(screen.getByPlaceholderText("Contact name"), "Padded");
+    await userEvent.click(screen.getByPlaceholderText("Q address"));
+    await userEvent.paste(`  ${address}  `);
+    const save = screen.getByRole("button", { name: /Save/i });
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(save);
+    await waitFor(() => { expect(onSave).toHaveBeenCalledWith({ name: "Padded", address }); },
+    );
+  });
+
   it("should allow editing contact without triggering duplicate for own address", async () => {
     const onSave = vi.fn<any>();
     render(

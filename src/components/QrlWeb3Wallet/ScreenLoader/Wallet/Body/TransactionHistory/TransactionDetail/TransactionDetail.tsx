@@ -232,6 +232,14 @@ const TransactionDetail = observer(() => {
           chainId,
           pendingStatus: "pending",
           nonce: transaction.nonce,
+          // What the replacement was signed with, so that replacing it in
+          // turn sends the same call: a token transfer keeps its call data,
+          // a native one its exact value, and the fees bump from these.
+          value: transaction.value,
+          data: transaction.data,
+          gasLimit: transaction.gasLimit,
+          maxFeePerGas: result.maxFeePerGas,
+          maxPriorityFeePerGas: result.maxPriorityFeePerGas,
         };
 
         await transactionHistoryStore.addTransaction(
