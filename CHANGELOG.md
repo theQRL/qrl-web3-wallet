@@ -1,3 +1,13 @@
+## [1.0.0](https://github.com/theQRL/qrl-web3-wallet/compare/v0.3.0...v1.0.0) (2026-12-08)
+
+### ⚠ BREAKING CHANGES
+
+* QRL v2.0 changes (#48)
+
+### Features
+
+* QRL v2.0 changes ([#48](https://github.com/theQRL/qrl-web3-wallet/issues/48)) ([516d4d5](https://github.com/theQRL/qrl-web3-wallet/commit/516d4d588c634805fcb4bb7ee5f420145b3a97d6)), closes [#25](https://github.com/theQRL/qrl-web3-wallet/issues/25)
+
 ## [0.3.0](https://github.com/theQRL/qrl-web3-wallet/compare/v0.2.0...v0.3.0) (2026-05-07)
 
 ### Features
