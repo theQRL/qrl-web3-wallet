@@ -53,7 +53,7 @@ describe("MnemonicDisplay", () => {
     // tail-5`. Truncation in prose reads as a definitive identifier while
     // conveying almost none of one, so the address is rendered in full below.
     expect(screen.getByRole("paragraph")).toHaveTextContent(
-      "Don't lose this mnemonic phrases. Download it right now. You may need this someday to import or recover your new account",
+      "Don't lose these mnemonic phrases. Download them right now. You may need them someday to import or recover your new account",
     );
     expect(screen.getByRole("paragraph")).not.toHaveTextContent("...");
     const downloadButton = screen.getByRole("button", { name: "Download" });

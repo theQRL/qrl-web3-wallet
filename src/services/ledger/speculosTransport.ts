@@ -24,7 +24,7 @@
  * │  Browser        │ ◄──────────────► │  Speculos       │
  * │  (Extension)    │   localhost:5000 │  (Emulator)     │
  * │                 │                  │                 │
- * │ speculosTransport                  │  QRL Zond App   │
+ * │ speculosTransport                  │  QRL v2.0 App   │
  * │      ↓          │                  │  (app.elf)      │
  * │  fetch() API    │                  └─────────────────┘
  * └─────────────────┘
@@ -152,7 +152,7 @@ class SpeculosTransportService {
   /**
    * Send APDU command to Speculos and receive response.
    *
-   * @param cla - Class byte (0xE0 for QRL Zond app)
+   * @param cla - Class byte (0xE0 for QRL v2.0 app)
    * @param ins - Instruction byte
    * @param p1 - Parameter 1
    * @param p2 - Parameter 2

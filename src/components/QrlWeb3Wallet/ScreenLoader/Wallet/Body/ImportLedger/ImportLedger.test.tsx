@@ -66,7 +66,7 @@ describe("ImportLedger", () => {
 
       expect(screen.getByText("Connect Ledger Device")).toBeInTheDocument();
       expect(
-        screen.getByText(/Connect your Ledger device and open the QRL Zond app/),
+        screen.getByText(/Connect your Ledger device and open the QRL v2.0 app/),
       ).toBeInTheDocument();
       expect(screen.getByText("Before connecting:")).toBeInTheDocument();
       expect(
@@ -76,7 +76,7 @@ describe("ImportLedger", () => {
         screen.getByText("Unlock your device with your PIN"),
       ).toBeInTheDocument();
       expect(
-        screen.getByText("Open the QRL Zond app on your device"),
+        screen.getByText("Open the QRL v2.0 app on your device"),
       ).toBeInTheDocument();
     });
 

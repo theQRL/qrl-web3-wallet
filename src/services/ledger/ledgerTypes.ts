@@ -11,7 +11,7 @@ import { ACCOUNT_TYPES } from "@/constants/ledger";
 export interface LedgerDeviceInfo {
   /** Device model (e.g., "Ledger Nano S", "Ledger Nano X") */
   model: string;
-  /** QRL Zond app version on the device (e.g., "1.0.0") */
+  /** QRL v2.0 app version on the device (e.g., "1.0.0") */
   version: string;
   /** Whether the device is currently connected */
   connected: boolean;

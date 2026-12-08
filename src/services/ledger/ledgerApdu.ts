@@ -25,7 +25,7 @@
  * │  1B   │  1B   │  1B   │  1B   │  1B   │   0-255B    │
  * └───────┴───────┴───────┴───────┴───────┴─────────────┘
  *
- * - CLA: Class - application identifier (0xE0 for QRL Zond)
+ * - CLA: Class - application identifier (0xE0 for QRL v2.0)
  * - INS: Instruction - operation code
  * - P1: Parameter 1 - operation modifier
  * - P2: Parameter 2 - additional modifier
@@ -458,7 +458,7 @@ export function parseAppVersion(response: Buffer): string {
  * └─────────────────────┴────────┘
  *
  * @param response - APDU response from GET_APP_NAME
- * @returns App name (e.g., "QRL Zond")
+ * @returns App name (e.g., "QRL v2.0")
  */
 export function parseAppName(response: Buffer): string {
   checkStatusWord(response);

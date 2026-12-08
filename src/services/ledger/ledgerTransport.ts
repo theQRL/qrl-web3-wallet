@@ -219,7 +219,7 @@ export class LedgerTransportService implements ILedgerTransport {
    * - 0x6985 = user rejected
    * - 0x6E00 = wrong app (CLA not supported)
    *
-   * @param cla - Class byte (application identifier, e.g., 0xE0 for QRL Zond)
+   * @param cla - Class byte (application identifier, e.g., 0xE0 for QRL v2.0)
    * @param ins - Instruction byte (operation code, e.g., 0x05 = GET_PUBLIC_KEY)
    * @param p1 - Parameter 1 (depends on instruction)
    * @param p2 - Parameter 2 (depends on instruction)

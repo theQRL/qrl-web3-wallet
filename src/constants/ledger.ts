@@ -1,7 +1,7 @@
 /**
  * Configuration constants for Ledger Hardware Wallet integration.
  *
- * Values compliant with the Ledger QRL Zond application specification.
+ * Values compliant with the Ledger QRL v2.0 application specification.
  * Documentation: docs/LEDGER_INTEGRATION_GUIDE.md
  */
 
@@ -10,7 +10,7 @@
  */
 export const LEDGER_CONFIG = {
   /**
-   * Class byte - QRL Zond application identifier on Ledger.
+   * Class byte - QRL v2.0 application identifier on Ledger.
    * Value 0xE0 is standard for blockchain applications.
    */
   CLA: 0xe0,
@@ -22,7 +22,7 @@ export const LEDGER_CONFIG = {
   INS: {
     /** Gets the Ledger application version (major.minor.patch) */
     GET_VERSION: 0x03,
-    /** Gets the application name (e.g., "QRL Zond") */
+    /** Gets the application name (e.g., "QRL v2.0") */
     GET_APP_NAME: 0x04,
     /** Gets the public address for a given BIP-44 path */
     GET_PUBLIC_KEY: 0x05,
@@ -57,7 +57,7 @@ export const LEDGER_CONFIG = {
   },
 
   /**
-   * Default derivation path for QRL Zond (BIP-44).
+   * Default derivation path for QRL v2.0 (BIP-44).
    *
    * Format: m/purpose'/coin_type'/account'/change/address_index
    * - 44' = BIP-44 standard
@@ -162,9 +162,9 @@ export const LEDGER_ERRORS: Record<number, string> = {
   [LEDGER_CONFIG.STATUS.WRONG_P1P2]: "Invalid operation parameters",
   [LEDGER_CONFIG.STATUS.WRONG_DATA_LENGTH]: "Invalid data length",
   [LEDGER_CONFIG.STATUS.INS_NOT_SUPPORTED]:
-    "Unsupported operation - check the QRL Zond app version on your Ledger",
+    "Unsupported operation - check the QRL v2.0 app version on your Ledger",
   [LEDGER_CONFIG.STATUS.CLA_NOT_SUPPORTED]:
-    "Invalid application - open the QRL Zond app on your Ledger device",
+    "Invalid application - open the QRL v2.0 app on your Ledger device",
   [LEDGER_CONFIG.STATUS.TX_PARSING_FAIL]:
     "Transaction parsing error - invalid format",
   [LEDGER_CONFIG.STATUS.TX_HASH_FAIL]: "Transaction hashing error",
@@ -182,9 +182,9 @@ export const LEDGER_ERROR_MESSAGES = {
   /** No Ledger device detected */
   DEVICE_NOT_FOUND:
     "Ledger device not found. Make sure it is connected via USB.",
-  /** Device connected but QRL Zond app not open */
+  /** Device connected but QRL v2.0 app not open */
   APP_NOT_OPEN:
-    "Open the QRL Zond app on your Ledger device and try again.",
+    "Open the QRL v2.0 app on your Ledger device and try again.",
   /** User rejected operation with button on device */
   USER_REJECTED: "Operation was rejected on the Ledger device.",
   /** General connection error */
@@ -206,7 +206,7 @@ export const LEDGER_ERROR_MESSAGES = {
     "Ledger device is not connected. Please connect your device first.",
   /** Device returned data of unexpected size during chunk reassembly */
   INCONSISTENT_DEVICE_RESPONSE:
-    "Ledger device returned an unexpected response. Reconnect the device or check the QRL Zond app firmware version.",
+    "Ledger device returned an unexpected response. Reconnect the device or check the QRL v2.0 app firmware version.",
 } as const;
 
 /**
