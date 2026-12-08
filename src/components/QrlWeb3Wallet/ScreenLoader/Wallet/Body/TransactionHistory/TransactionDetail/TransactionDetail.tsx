@@ -15,6 +15,7 @@ import type {
   TransactionHistoryEntry,
 } from "@/types/transactionHistory";
 import StorageUtil from "@/utilities/storageUtil";
+import { isSuccessfulReceiptStatus } from "@/utilities/receiptStatusUtil";
 import { utils } from "@theqrl/web3";
 import {
   Ban,
@@ -166,16 +167,14 @@ const TransactionDetail = observer(() => {
       // Determine signing method
       const isLedger = await StorageUtil.isLedgerAccount(transaction.from);
       if (isLedger) {
-        setActionError("Ledger replacement transactions are not yet supported.");
+        setActionError(t("txDetail.ledgerReplacementUnsupported"));
         setIsProcessing(false);
         return;
       }
 
-      const mnemonicPhrases = await lockStore.getMnemonicPhrases(
-        transaction.from,
-      );
-      if (!mnemonicPhrases) {
-        setActionError("Could not retrieve account keys. Is the wallet unlocked?");
+      const seed = await lockStore.getAccountSeed(transaction.from);
+      if (!seed) {
+        setActionError(t("txDetail.keysUnavailable"));
         setIsProcessing(false);
         return;
       }
@@ -183,7 +182,7 @@ const TransactionDetail = observer(() => {
       const result = await qrlStore.signAndSendReplacementTransaction(
         transaction,
         action,
-        mnemonicPhrases,
+        seed,
         { tier: "aggressive" },
       );
 
@@ -194,7 +193,7 @@ const TransactionDetail = observer(() => {
       }
 
       if (!result.rawTransaction || !result.transactionHash) {
-        setActionError("Signing succeeded but no transaction was produced.");
+        setActionError(t("txDetail.noTransactionProduced"));
         setIsProcessing(false);
         return;
       }
@@ -221,7 +220,7 @@ const TransactionDetail = observer(() => {
           amount: transaction.amount,
           tokenSymbol: transaction.tokenSymbol,
           tokenName: transaction.tokenName,
-          isZrc20Token: transaction.isZrc20Token,
+          isQrc20Token: transaction.isQrc20Token,
           tokenContractAddress: transaction.tokenContractAddress,
           tokenDecimals: transaction.tokenDecimals,
           transactionHash: result.transactionHash,
@@ -233,6 +232,14 @@ const TransactionDetail = observer(() => {
           chainId,
           pendingStatus: "pending",
           nonce: transaction.nonce,
+          // What the replacement was signed with, so that replacing it in
+          // turn sends the same call: a token transfer keeps its call data,
+          // a native one its exact value, and the fees bump from these.
+          value: transaction.value,
+          data: transaction.data,
+          gasLimit: transaction.gasLimit,
+          maxFeePerGas: result.maxFeePerGas,
+          maxPriorityFeePerGas: result.maxPriorityFeePerGas,
         };
 
         await transactionHistoryStore.addTransaction(
@@ -245,7 +252,7 @@ const TransactionDetail = observer(() => {
       qrlStore.sendRawTransaction(result.rawTransaction).then(
         (receipt) => {
           if (action === "speed-up") {
-            const isSuccess = receipt?.status?.toString() === "1";
+            const isSuccess = isSuccessfulReceiptStatus(receipt?.status);
             transactionHistoryStore.updateTransaction(
               transaction.from,
               result.transactionHash!,
@@ -274,7 +281,14 @@ const TransactionDetail = observer(() => {
       // Navigate back to history immediately
       navigate(-1);
     } catch (error) {
-      setActionError(`${action === "speed-up" ? "Speed up" : "Cancel"} failed: ${error}`);
+      setActionError(
+        t(
+          action === "speed-up"
+            ? "txDetail.speedUpFailed"
+            : "txDetail.cancelFailed",
+          { error: String(error) },
+        ),
+      );
       setIsProcessing(false);
     }
   };
@@ -308,6 +322,7 @@ const TransactionDetail = observer(() => {
     gasUsed,
     effectiveGasPrice,
     timestamp,
+    errorMessage,
     replacementTransactionHash,
     replacedByAction,
   } = transaction;
@@ -325,7 +340,7 @@ const TransactionDetail = observer(() => {
 
   const { showBalanceAndPrice, currency } = settingsStore;
   const qrlPrice = priceStore.getPrice(currency);
-  const showFiat = showBalanceAndPrice && qrlPrice > 0 && !transaction.isZrc20Token;
+  const showFiat = showBalanceAndPrice && qrlPrice > 0 && !transaction.isQrc20Token;
   const fiatAmount = showFiat ? formatFiatCompact(amount, qrlPrice, currency) : "";
   const fiatGasFee = showFiat ? formatFiatCompact(totalGasFeeQrl, qrlPrice, currency) : "";
   const fiatTotalCost = showFiat ? formatFiatCompact(totalCost, qrlPrice, currency) : "";
@@ -415,6 +430,16 @@ const TransactionDetail = observer(() => {
                   <Separator />
                 </>
               )}
+
+            {errorMessage && (
+              <>
+                <div className="rounded-md border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-500">
+                  <div className="mb-1 font-medium">{t("txDetail.broadcastError")}</div>
+                  <div className="break-words">{errorMessage}</div>
+                </div>
+                <Separator />
+              </>
+            )}
 
             <div className="flex flex-col gap-1">
               <span className="text-xs text-muted-foreground">{t('txDetail.amount')}</span>

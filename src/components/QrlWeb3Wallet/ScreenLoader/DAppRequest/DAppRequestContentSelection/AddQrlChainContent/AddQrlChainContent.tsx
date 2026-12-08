@@ -7,7 +7,10 @@ import { useTranslation } from "react-i18next";
 import AddQrlChainInfo from "./AddQrlChainInfo/AddQrlChainInfo";
 import { BlockchainBaseDataType } from "@/configuration/qrlBlockchainConfig";
 import StorageUtil from "@/utilities/storageUtil";
-import { includeChainForUrlOrigin } from "@/scripts/utils/restrictedMethodsMiddlewareUtils";
+import {
+  firstAcceptableUrl,
+  includeChainForUrlOrigin,
+} from "@/scripts/utils/restrictedMethodsMiddlewareUtils";
 
 const AddQrlChainContent = observer(() => {
   const { t } = useTranslation();
@@ -34,16 +37,18 @@ const AddQrlChainContent = observer(() => {
           rpcUrls: blockchain?.rpcUrls,
           blockExplorerUrls: blockchain?.blockExplorerUrls,
           iconUrls: blockchain?.iconUrls,
-          defaultRpcUrl: blockchain?.rpcUrls?.[0] ?? "",
+          // The request is accepted when at least one URL is acceptable, so
+          // the live endpoint is the first URL that passes that check, in
+          // the normalised form the check parsed (the HTTP provider refuses
+          // the surrounding whitespace that the check itself ignores).
+          defaultRpcUrl: firstAcceptableUrl(blockchain?.rpcUrls) ?? "",
           defaultBlockExplorerUrl: blockchain?.blockExplorerUrls?.[0] ?? "",
           defaultIconUrl: blockchain?.iconUrls?.[0] ?? "",
           isTestnet: false,
-          defaultWsRpcUrl: "http://127.0.0.1:8545",
           isCustomChain: true,
         });
         if (!chainFound) {
           await StorageUtil.setAllBlockChains(updatedChainList);
-          await StorageUtil.clearDAppsRequestData();
           await includeChainForUrlOrigin({
             urlOrigin: dAppRequestData?.requestData?.senderData?.url ?? "",
             chainId: blockchain?.chainId,
@@ -53,7 +58,10 @@ const AddQrlChainContent = observer(() => {
         addToResponseData({ result: true });
       }
     };
-    setOnPermissionCallBack(onPermissionCallBack);
+    setOnPermissionCallBack(
+      onPermissionCallBack,
+      dAppRequestData?.requestId,
+    );
     await onPermission(true);
   };
 

@@ -38,7 +38,10 @@ const WatchAssetContent = observer(() => {
         addToResponseData({ result: true });
       }
     };
-    setOnPermissionCallBack(onPermissionCallBack);
+    setOnPermissionCallBack(
+      onPermissionCallBack,
+      dAppRequestData?.requestId,
+    );
     await onPermission(true);
   };
 

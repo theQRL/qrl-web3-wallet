@@ -12,7 +12,9 @@ import {
 import LockManager, { LOCK_MANAGER_MESSAGES } from "./lockManager/lockManager";
 import { appendSenderDataMiddleware } from "./middlewares/appendSenderDataMiddleware";
 import { blockUnSupportedMethodsMiddleware } from "./middlewares/blockUnSupportedMethodsMiddleware";
+import { withMiddlewareErrorBoundary } from "./middlewares/middlewareErrorBoundary";
 import { restrictedMethodsMiddleware } from "./middlewares/restrictedMethodsMiddleware";
+import { storageSchemaMiddleware } from "./middlewares/storageSchemaMiddleware";
 import { unrestrictedMethodsMiddleware } from "./middlewares/unrestrictedMethodsMiddleware";
 import {
   handlePhishingRefreshAlarm,
@@ -22,6 +24,7 @@ import {
 } from "./phishing/phishingDetector";
 import { checkForLastError } from "./utils/scriptUtils";
 import { setupMultiplex } from "./utils/streamUtils";
+import { asDuplexStream } from "./utils/streamTypeUtils";
 
 type ContentScriptType = browser.Scripting.RegisteredContentScript;
 
@@ -146,14 +149,16 @@ const setupProviderEngineEip1193 = ({
 }) => {
   const engine = new JsonRpcEngine();
 
+  // Ends dApp requests while a wallet stored by an earlier build waits for its removal.
+  engine.push(withMiddlewareErrorBoundary(storageSchemaMiddleware, "storageSchemaMiddleware"));
   // If the requested method is not supported, this ends the request.
   engine.push(blockUnSupportedMethodsMiddleware);
   // Appends the sender details to the request.
   engine.push(appendSenderDataMiddleware({ sender }));
   // Handles the unrestricted method calls without requiring user's approval
-  engine.push(unrestrictedMethodsMiddleware);
+  engine.push(withMiddlewareErrorBoundary(unrestrictedMethodsMiddleware, "unrestrictedMethodsMiddleware"));
   // Handles the dApp's connect wallet functionality
-  engine.push(restrictedMethodsMiddleware);
+  engine.push(withMiddlewareErrorBoundary(restrictedMethodsMiddleware, "restrictedMethodsMiddleware"));
 
   return engine;
 };
@@ -175,16 +180,21 @@ const setupProviderConnectionEip1193 = async (port: browser.Runtime.Port) => {
   // setup connection
   const providerStream = createEngineStream({ engine });
 
-  pipeline(outStream, providerStream, outStream, (err) => {
-    console.warn("QrlWeb3Wallet: Error in stream pipeline\n", err);
-    // handle any middleware cleanup
-    // @ts-expect-error - _middleware is a private property on JsonRpcEngine not exposed in type definitions
-    engine?._middleware?.forEach((mid: { destroy?: () => void }) => {
-      if (mid.destroy && typeof mid.destroy === "function") {
-        mid.destroy();
-      }
-    });
-  });
+  pipeline(
+    asDuplexStream(outStream),
+    asDuplexStream(providerStream),
+    asDuplexStream(outStream),
+    (err: Error | null) => {
+      console.warn("QrlWeb3Wallet: Error in stream pipeline\n", err);
+      // handle any middleware cleanup
+      // @ts-expect-error - _middleware is a private property on JsonRpcEngine not exposed in type definitions
+      engine?._middleware?.forEach((mid: { destroy?: () => void }) => {
+        if (mid.destroy && typeof mid.destroy === "function") {
+          mid.destroy();
+        }
+      });
+    },
+  );
 };
 
 const establishContenScriptConnection = () => {

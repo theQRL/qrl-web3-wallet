@@ -1,3 +1,4 @@
+import { getSubscriptionRpcUrl } from "@/configuration/qrlBlockchainConfig";
 import StorageUtil from "@/utilities/storageUtil";
 import Web3, { FMT_BYTES, FMT_NUMBER } from "@theqrl/web3";
 import { Web3RequestManager } from "@theqrl/web3-core";
@@ -19,7 +20,15 @@ import {
   QRL_POST_MESSAGE_STREAM,
   QRL_WALLET_PROVIDER_NAME,
 } from "./constants/streamConstants";
+import { chainIdToHex } from "./utils/chainIdUtils";
 import { checkForLastError, getSerializableObject } from "./utils/scriptUtils";
+import {
+  callForDapp,
+  estimateGasForDapp,
+  getSyncingResult,
+  getTransactionFromBlockForDapp,
+} from "./utils/unrestrictedMethodUtils";
+import { asDuplexStream, asStreamLifecycle } from "./utils/streamTypeUtils";
 
 type MessageType = {
   name: string;
@@ -55,11 +64,16 @@ const setupPageStreams = () => {
   // create and connect channel muxers
   // so we can handle the channels individually
   pageMux = new ObjectMultiplex();
-  pageMux.setMaxListeners(25);
+  asStreamLifecycle(pageMux).setMaxListeners(25);
 
-  pipeline(pageMux, pageStream, pageMux, (err: Error | null) => {
-    console.warn("QrlWeb3Wallet: Inpage Multiplex", err);
-  });
+  pipeline(
+    asDuplexStream(pageMux),
+    asDuplexStream(pageStream),
+    asDuplexStream(pageMux),
+    (err: Error | null) => {
+      console.warn("QrlWeb3Wallet: Inpage Multiplex", err);
+    },
+  );
 
   pageChannel = pageMux.createStream(QRL_WALLET_PROVIDER_NAME);
 };
@@ -95,13 +109,13 @@ async function onDataExtensionStream(message: MessageType) {
 
 /** Destroys all of the extension streams */
 const destroyExtensionStreams = () => {
-  pageChannel.removeAllListeners();
+  asStreamLifecycle(pageChannel).removeAllListeners();
 
-  extensionMux.removeAllListeners();
-  extensionMux.destroy();
+  asStreamLifecycle(extensionMux).removeAllListeners();
+  asStreamLifecycle(extensionMux).destroy();
 
-  extensionChannel.removeAllListeners();
-  extensionChannel.destroy();
+  asStreamLifecycle(extensionChannel).removeAllListeners();
+  asStreamLifecycle(extensionChannel).destroy();
 
   extensionStream = null;
 };
@@ -164,20 +178,29 @@ const setupExtensionStreams = () => {
   // create and connect channel muxers
   // so we can handle the channels individually
   extensionMux = new ObjectMultiplex();
-  extensionMux.setMaxListeners(25);
+  asStreamLifecycle(extensionMux).setMaxListeners(25);
 
-  pipeline(extensionMux, extensionStream, extensionMux, (err: Error | null) => {
-    console.warn("QrlWeb3Wallet: Background Multiplex", err);
-    notifyInpageOfStreamFailure();
-  });
+  pipeline(
+    asDuplexStream(extensionMux),
+    asDuplexStream(extensionStream),
+    asDuplexStream(extensionMux),
+    (err: Error | null) => {
+      console.warn("QrlWeb3Wallet: Background Multiplex", err);
+      notifyInpageOfStreamFailure();
+    },
+  );
 
   // forward communication across inpage-background for these channels only
   extensionChannel = extensionMux.createStream(QRL_WALLET_PROVIDER_NAME);
-  pipeline(pageChannel, extensionChannel, pageChannel, (error: Error | null) =>
-    console.warn(
-      `QrlWeb3Wallet: Muxed traffic for channel "${QRL_WALLET_PROVIDER_NAME}" failed.`,
-      error,
-    ),
+  pipeline(
+    asDuplexStream(pageChannel),
+    asDuplexStream(extensionChannel),
+    asDuplexStream(pageChannel),
+    (error: Error | null) =>
+      console.warn(
+        `QrlWeb3Wallet: Muxed traffic for channel "${QRL_WALLET_PROVIDER_NAME}" failed.`,
+        error,
+      ),
   );
 
   extensionPort.onDisconnect.addListener(onDisconnectExtensionStream);
@@ -213,17 +236,15 @@ const prepareListeners = () => {
       } else if (
         method === UNRESTRICTED_METHODS.QRL_WEB3_WALLET_GET_PROVIDER_STATE
       ) {
-        const chainId = (await qrl?.getChainId())?.toString() ?? "";
+        const chainId = await qrl?.getChainId();
         const networkVersion = (await qrl?.net.getId())?.toString() ?? "";
         return {
-          chainId: `0x${chainId}`,
+          chainId: chainId === undefined ? "0x" : chainIdToHex(chainId),
           networkVersion,
-          isUnlocked: false,
           accounts: [],
         } as Parameters<BaseProvider["_initializeState"]>[0];
       } else if (method === UNRESTRICTED_METHODS.QRL_SYNCING) {
-        const isSyncing = await qrl.isSyncing();
-        return isSyncing;
+        return await getSyncingResult(qrl);
       } else if (method === UNRESTRICTED_METHODS.QRL_UNINSTALL_FILTER) {
         const [filterIdentifier] = message?.data?.params ?? [];
         const isSuccess = await qrlRpcMethods.uninstallFilter(
@@ -232,9 +253,13 @@ const prepareListeners = () => {
         );
         return isSuccess;
       } else if (method === UNRESTRICTED_METHODS.QRL_UNSUBSCRIBE) {
+        const subscriptionRpcUrl = getSubscriptionRpcUrl(defaultWsRpcUrl);
+        if (!subscriptionRpcUrl) {
+          throw new Error("Subscriptions are not configured for the active chain");
+        }
         const params = message?.data?.params;
         const response = await axios.post(
-          `${defaultWsRpcUrl}/qrl_unsubscribe`,
+          `${subscriptionRpcUrl}/qrl_unsubscribe`,
           { params },
         );
         const unsubscribed = response?.data?.unsubscribed as boolean;
@@ -273,8 +298,7 @@ const prepareListeners = () => {
         return "0x".concat(balance.toString(16));
       } else if (method === UNRESTRICTED_METHODS.QRL_ESTIMATE_GAS) {
         const [estimateGasParam] = message.data.params;
-        const estimatedGas = await qrl.estimateGas(estimateGasParam);
-        return "0x".concat(estimatedGas.toString(16));
+        return await estimateGasForDapp(qrl, estimateGasParam);
       } else if (method === UNRESTRICTED_METHODS.QRL_FEE_HISTORY) {
         const [blockCount, newestBlock, rewardPercentiles] =
           message.data.params;
@@ -320,8 +344,12 @@ const prepareListeners = () => {
         )?.transactionHash;
         return transactionHash;
       } else if (method === UNRESTRICTED_METHODS.QRL_SUBSCRIBE) {
+        const subscriptionRpcUrl = getSubscriptionRpcUrl(defaultWsRpcUrl);
+        if (!subscriptionRpcUrl) {
+          throw new Error("Subscriptions are not configured for the active chain");
+        }
         const params = message.data.params;
-        const response = await axios.post(`${defaultWsRpcUrl}/qrl_subscribe`, {
+        const response = await axios.post(`${subscriptionRpcUrl}/qrl_subscribe`, {
           params,
         });
         const subscriptionId = response?.data?.subscriptionId as string;
@@ -334,8 +362,7 @@ const prepareListeners = () => {
         return getSerializableObject(transactionDetails);
       } else if (method === UNRESTRICTED_METHODS.QRL_CALL) {
         const [transactionObj, blockParam] = message.data.params;
-        const qrlCallResponse = await qrl.call(transactionObj, blockParam);
-        return qrlCallResponse;
+        return await callForDapp(qrl, transactionObj, blockParam);
       } else if (method === UNRESTRICTED_METHODS.QRL_GET_CODE) {
         const [address, blockNumber] = message.data.params;
         const byteCode = await qrl.getCode(address, blockNumber);
@@ -377,11 +404,11 @@ const prepareListeners = () => {
           UNRESTRICTED_METHODS.QRL_GET_TRANSACTION_BY_BLOCK_NUMBER_AND_INDEX
       ) {
         const [blockHashOrNumber, transactionIndex] = message?.data?.params ?? [];
-        const transactionInformation = qrl?.getTransactionFromBlock(
+        return await getTransactionFromBlockForDapp(
+          qrl,
           blockHashOrNumber,
           transactionIndex,
         );
-        return getSerializableObject(transactionInformation);
       } else if (method === UNRESTRICTED_METHODS.QRL_CHAIN_ID) {
         const chainId = await qrl.getChainId({
           number: FMT_NUMBER.HEX,

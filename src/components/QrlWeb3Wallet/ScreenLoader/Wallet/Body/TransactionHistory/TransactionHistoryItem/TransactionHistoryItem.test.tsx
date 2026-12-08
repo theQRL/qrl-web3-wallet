@@ -11,12 +11,12 @@ const makeSampleEntry = (
   overrides: Partial<TransactionHistoryEntry> = {},
 ): TransactionHistoryEntry => ({
   id: "0xtxhash1",
-  from: "Q20B714091cF2a62DADda2847803e3f1B9D2D3779",
-  to: "Q20fB08fF1f1376A14C055E9F56df80563E16722b",
+  from: "Q0000000000000000000000000000000000000000000000000000000020B714091cF2a62DADda2847803e3f1B9D2D377900000000000000000000000000000000",
+  to: "Q0000000000000000000000000000000000000000000000000000000020fB08fF1f1376A14C055E9F56df80563E16722b00000000000000000000000000000000",
   amount: 2.5,
   tokenSymbol: "QRL",
   tokenName: "QRL",
-  isZrc20Token: false,
+  isQrc20Token: false,
   tokenContractAddress: "",
   tokenDecimals: 18,
   transactionHash: "0xtxhash1",
@@ -56,10 +56,10 @@ describe("TransactionHistoryItem", () => {
     expect(screen.getByText("Failed")).toBeInTheDocument();
   });
 
-  it("should render a ZRC-20 token transaction", () => {
+  it("should render a QRC-20 token transaction", () => {
     renderComponent(
       makeSampleEntry({
-        isZrc20Token: true,
+        isQrc20Token: true,
         tokenSymbol: "TST",
         amount: 100,
       }),
@@ -194,7 +194,7 @@ describe("TransactionHistoryItem", () => {
     expect(screen.queryByText(/≈/)).not.toBeInTheDocument();
   });
 
-  it("should not display fiat value for ZRC-20 tokens", () => {
+  it("should not display fiat value for QRC-20 tokens", () => {
     const storeWithPrice = mockedStore({
       priceStore: {
         getPrice: () => 1.5,
@@ -211,7 +211,7 @@ describe("TransactionHistoryItem", () => {
           <TransactionHistoryItem
             transaction={makeSampleEntry({
               amount: 10,
-              isZrc20Token: true,
+              isQrc20Token: true,
               tokenSymbol: "TST",
             })}
           />

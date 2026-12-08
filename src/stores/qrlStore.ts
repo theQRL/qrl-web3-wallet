@@ -4,17 +4,17 @@ import {
 } from "@/configuration/qrlBlockchainConfig";
 import { NATIVE_TOKEN_UNITS_OF_GAS } from "@/constants/nativeToken";
 import {
-  ZRC_721_CONTRACT_ABI,
+  QRC_721_CONTRACT_ABI,
   ERC_721_INTERFACE_ID,
   ERC_721_ENUMERABLE_INTERFACE_ID,
   NFT_UNITS_OF_GAS,
 } from "@/constants/nftToken";
 import {
-  ZRC_20_CONTRACT_ABI,
-  ZRC_20_TOKEN_UNITS_OF_GAS,
-} from "@/constants/zrc20Token";
-import { getHexSeedFromMnemonic } from "@/functions/getHexSeedFromMnemonic";
+  QRC_20_CONTRACT_ABI,
+  QRC_20_TOKEN_UNITS_OF_GAS,
+} from "@/constants/qrc20Token";
 import { getOptimalTokenBalance } from "@/functions/getOptimalTokenBalance";
+import { quantaToPlanck, toTokenBaseUnits } from "@/functions/toTokenBaseUnits";
 import type { GasFeeOverrides } from "@/types/gasFee";
 import type { TransactionHistoryEntry } from "@/types/transactionHistory";
 import StorageUtil from "@/utilities/storageUtil";
@@ -23,6 +23,9 @@ import Web3, {
   utils,
 } from "@theqrl/web3";
 import { action, makeAutoObservable, observable, runInAction } from "mobx";
+
+/** The balance of an account whose balance could not be fetched. */
+export const BALANCE_UNAVAILABLE = "Unavailable";
 
 type ActiveAccountType = {
   accountAddress: string;
@@ -64,9 +67,9 @@ class QrlStore {
       getAccountBalance: action.bound,
       getNativeTokenGas: action.bound,
       signNativeToken: action.bound,
-      getZrc20TokenDetails: action.bound,
-      getZrc20TokenGas: action.bound,
-      signZrc20Token: action.bound,
+      getQrc20TokenDetails: action.bound,
+      getQrc20TokenGas: action.bound,
+      signQrc20Token: action.bound,
       signAndSendReplacementTransaction: action.bound,
       getTransactionReceipt: action.bound,
       sendRawTransaction: action.bound,
@@ -175,38 +178,33 @@ class QrlStore {
   async fetchAccounts() {
     this.qrlAccounts = { ...this.qrlAccounts, isLoading: true };
 
-    let storedAccountsList: string[] = [];
-    const accountListFromStorage = await StorageUtil.getAllAccounts();
-    storedAccountsList = accountListFromStorage;
     try {
+      const storedAccountsList = await StorageUtil.getAllAccounts();
       const accountsWithBalance: QrlAccountsType["accounts"] =
         await Promise.all(
           storedAccountsList.map(async (account) => {
-            const accountBalance =
-              (await this.qrlInstance?.getBalance(account)) ?? BigInt(0);
-            const convertedAccountBalance = getOptimalTokenBalance(
-              utils.fromPlanck(accountBalance, "quanta"),
-            );
-            return {
+            const unavailableAccount = {
               accountAddress: account,
-              accountBalance: convertedAccountBalance,
+              accountBalance: BALANCE_UNAVAILABLE,
             };
+            try {
+              const accountBalance =
+                (await this.qrlInstance?.getBalance(account)) ?? BigInt(0);
+              return {
+                accountAddress: account,
+                accountBalance: getOptimalTokenBalance(
+                  utils.fromPlanck(accountBalance, "quanta"),
+                ),
+              };
+            } catch {
+              return unavailableAccount;
+            }
           }),
         );
       runInAction(() => {
         this.qrlAccounts = {
           ...this.qrlAccounts,
           accounts: accountsWithBalance,
-        };
-      });
-    } catch {
-      runInAction(() => {
-        this.qrlAccounts = {
-          ...this.qrlAccounts,
-          accounts: storedAccountsList.map((account) => ({
-            accountAddress: account,
-            accountBalance: "0.0 QRL",
-          })),
         };
       });
     } finally {
@@ -307,8 +305,9 @@ class QrlStore {
   async signNativeToken(
     from: string,
     to: string,
-    value: number,
-    mnemonicPhrases: string,
+    // The send form hands the amount over as the text that was typed.
+    value: number | string,
+    seed: string,
     overrides?: GasFeeOverrides,
   ) {
     let result: {
@@ -319,6 +318,7 @@ class QrlStore {
       maxFeePerGas?: string;
       maxPriorityFeePerGas?: string;
       gasLimit?: number;
+      value?: string;
     } = { error: "" };
 
     try {
@@ -329,10 +329,14 @@ class QrlStore {
           ? overrides.gasLimit
           : NATIVE_TOKEN_UNITS_OF_GAS;
       const nonce = await this.qrlInstance?.getTransactionCount(from);
+      // Exact for the amount as typed. The library's own conversion takes
+      // a number, which rounds a long amount, and refuses one below
+      // 0.000001 because it prints as 1e-7.
+      const planck = quantaToPlanck(value).toString();
       const transactionObject = {
         from,
         to,
-        value: utils.toPlanck(value, "quanta"),
+        value: planck,
         nonce,
         gasLimit,
         maxFeePerGas: `0x${maxFeePerGas.toString(16)}`,
@@ -342,9 +346,17 @@ class QrlStore {
       const signedTransaction =
         await this.qrlInstance?.accounts.signTransaction(
           transactionObject,
-          getHexSeedFromMnemonic(mnemonicPhrases),
+          seed,
         );
       if (signedTransaction) {
+        const recoveredSender = this.qrlInstance?.accounts.recoverTransaction(
+          signedTransaction.rawTransaction,
+        );
+        if (recoveredSender?.toLowerCase() !== from.toLowerCase()) {
+          throw new Error(
+            `Signed transaction sender mismatch. expected=${from} recovered=${recoveredSender}`,
+          );
+        }
         result = {
           transactionHash: signedTransaction.transactionHash?.toString(),
           rawTransaction: signedTransaction.rawTransaction?.toString(),
@@ -353,6 +365,7 @@ class QrlStore {
           maxFeePerGas: maxFeePerGas.toString(),
           maxPriorityFeePerGas: maxPriorityFeePerGas.toString(),
           gasLimit,
+          value: planck,
         };
       } else {
         throw new Error("Transaction could not be signed");
@@ -367,13 +380,13 @@ class QrlStore {
     return result;
   }
 
-  async getZrc20TokenDetails(contractAddress: string) {
+  async getQrc20TokenDetails(contractAddress: string) {
     const tokenDetails = {
       token: undefined,
       error: "",
     };
 
-    const contractAbi = ZRC_20_CONTRACT_ABI;
+    const contractAbi = QRC_20_CONTRACT_ABI;
 
     if (this.qrlInstance && this.qrlInstance.Contract) {
       try {
@@ -419,7 +432,7 @@ class QrlStore {
     if (this.qrlInstance && this.qrlInstance.Contract) {
       try {
         const contract = new this.qrlInstance.Contract(
-          ZRC_721_CONTRACT_ABI,
+          QRC_721_CONTRACT_ABI,
           contractAddress,
         );
 
@@ -429,7 +442,7 @@ class QrlStore {
           .call()) as boolean;
 
         if (!isErc721) {
-          return { ...result, error: "Contract does not support ZRC-721" };
+          return { ...result, error: "Contract does not support QRC-721" };
         }
 
         const name = (await contract.methods.name().call()) as string;
@@ -459,7 +472,7 @@ class QrlStore {
     if (this.qrlInstance && this.qrlInstance.Contract) {
       try {
         const contract = new this.qrlInstance.Contract(
-          ZRC_721_CONTRACT_ABI,
+          QRC_721_CONTRACT_ABI,
           contractAddress,
         );
 
@@ -486,6 +499,25 @@ class QrlStore {
               .call()) as bigint;
             tokenIds.push(tokenId.toString());
           }
+        } else if (balance > 0) {
+          // TODO: contract does not implement the optional QRC-721 Enumerable
+          // extension (supportsInterface(0x780e9d63) == false), so we cannot
+          // call tokenOfOwnerByIndex to enumerate the user's holdings.
+          //
+          // Implement a Transfer-event scan fallback here:
+          //   1) qrl.getPastLogs({ address: contractAddress,
+          //                        fromBlock: <contract creation block>,
+          //                        topics: [TRANSFER_TOPIC,
+          //                                 null,
+          //                                 <padded user address>] })
+          //   2) qrl.getPastLogs({ ... topics: [..., <padded user>, null] })
+          //   3) For every tokenId that appears as `to` and is still
+          //      ownerOf(tokenId) == user, push it into tokenIds. (Earlier
+          //      `from = user` events drop the token.)
+          //
+          // Until that fallback lands, leave tokenIds empty — the balance
+          // count is still shown elsewhere, but the per-token list and
+          // tokenURI lookups stay unavailable for non-Enumerable contracts.
         }
       } catch {
         // Silently fail — return empty array
@@ -499,7 +531,7 @@ class QrlStore {
     if (this.qrlInstance && this.qrlInstance.Contract) {
       try {
         const contract = new this.qrlInstance.Contract(
-          ZRC_721_CONTRACT_ABI,
+          QRC_721_CONTRACT_ABI,
           contractAddress,
         );
         const uri = (await contract.methods
@@ -523,7 +555,7 @@ class QrlStore {
     if (this.qrlInstance && this.qrlInstance.Contract) {
       try {
         const contract = new this.qrlInstance.Contract(
-          ZRC_721_CONTRACT_ABI,
+          QRC_721_CONTRACT_ABI,
           contractAddress,
         );
         const transferCall = contract.methods.safeTransferFrom(
@@ -555,7 +587,7 @@ class QrlStore {
     from: string,
     to: string,
     tokenId: string,
-    mnemonicPhrases: string,
+    seed: string,
     contractAddress: string,
     overrides?: GasFeeOverrides,
   ) {
@@ -573,7 +605,7 @@ class QrlStore {
     if (this.qrlInstance && this.qrlInstance.Contract) {
       try {
         const contract = new this.qrlInstance.Contract(
-          ZRC_721_CONTRACT_ABI,
+          QRC_721_CONTRACT_ABI,
           contractAddress,
         );
         const transferCall = contract.methods.safeTransferFrom(
@@ -618,7 +650,7 @@ class QrlStore {
         const signedTransaction =
           await this.qrlInstance?.accounts.signTransaction(
             transactionObject,
-            getHexSeedFromMnemonic(mnemonicPhrases),
+            seed,
           );
 
         if (signedTransaction) {
@@ -650,22 +682,23 @@ class QrlStore {
     return result;
   }
 
-  async getZrc20TokenGas(
+  async getQrc20TokenGas(
     from: string,
     to: string,
-    value: number,
+    // The send form hands the amount over as the text that was typed.
+    value: number | string,
     contractAddress: string,
     decimals: number,
     overrides?: GasFeeOverrides,
   ) {
     if (this.qrlInstance && this.qrlInstance.Contract) {
       const contract = new this.qrlInstance.Contract(
-        ZRC_20_CONTRACT_ABI,
+        QRC_20_CONTRACT_ABI,
         contractAddress,
       );
       const contractTransfer = contract.methods.transfer(
         to,
-        BigInt(value * 10 ** decimals),
+        toTokenBaseUnits(value, decimals),
       );
       const estimatedGasLimit = Number(
         await contractTransfer.estimateGas({ from }),
@@ -684,11 +717,11 @@ class QrlStore {
     return "";
   }
 
-  async signZrc20Token(
+  async signQrc20Token(
     from: string,
     to: string,
-    value: number,
-    mnemonicPhrases: string,
+    value: number | string,
+    seed: string,
     contractAddress: string,
     decimals: number,
     overrides?: GasFeeOverrides,
@@ -704,7 +737,7 @@ class QrlStore {
       data?: string;
     } = { error: "" };
 
-    const contractAbi = ZRC_20_CONTRACT_ABI;
+    const contractAbi = QRC_20_CONTRACT_ABI;
 
     if (this.qrlInstance && this.qrlInstance.Contract) {
       try {
@@ -714,14 +747,14 @@ class QrlStore {
         );
         const contractTransfer = contract.methods.transfer(
           to,
-          BigInt(value * 10 ** decimals),
+          toTokenBaseUnits(value, decimals),
         );
         const { maxFeePerGas, maxPriorityFeePerGas } =
           await this.getGasFeeData(overrides);
         const gasLimit =
           overrides?.tier === "advanced" && overrides.gasLimit
             ? overrides.gasLimit
-            : ZRC_20_TOKEN_UNITS_OF_GAS;
+            : QRC_20_TOKEN_UNITS_OF_GAS;
         const nonce = await this.qrlInstance?.getTransactionCount(from);
         const encodedData = contractTransfer.encodeABI();
         const transactionObject = {
@@ -738,7 +771,7 @@ class QrlStore {
         const signedTransaction =
           await this.qrlInstance?.accounts.signTransaction(
             transactionObject,
-            getHexSeedFromMnemonic(mnemonicPhrases),
+            seed,
           );
 
         if (signedTransaction) {
@@ -768,12 +801,16 @@ class QrlStore {
   async signAndSendReplacementTransaction(
     originalTx: TransactionHistoryEntry,
     replacementAction: "speed-up" | "cancel",
-    mnemonicPhrases: string,
+    seed: string,
     overrides?: GasFeeOverrides,
   ) {
     let result: {
       transactionHash?: string;
       rawTransaction?: string;
+      // The fees the replacement was signed with, in planck: its history
+      // entry keeps them, so a later replacement bumps from these.
+      maxFeePerGas?: string;
+      maxPriorityFeePerGas?: string;
       error: string;
     } = { error: "" };
 
@@ -817,17 +854,20 @@ class QrlStore {
       } else {
         transactionObject = {
           from: originalTx.from,
-          to: originalTx.isZrc20Token
+          to: originalTx.isQrc20Token
             ? originalTx.tokenContractAddress
             : originalTx.to,
-          value: originalTx.isZrc20Token
+          // The value as it was signed, where the entry has it. An entry
+          // of an earlier version has the amount as a number only.
+          value: originalTx.isQrc20Token
             ? "0"
-            : utils.toPlanck(originalTx.amount, "quanta"),
+            : (originalTx.value ??
+              quantaToPlanck(originalTx.amount).toString()),
           nonce,
           gasLimit:
             originalTx.gasLimit ??
-            (originalTx.isZrc20Token
-              ? ZRC_20_TOKEN_UNITS_OF_GAS
+            (originalTx.isQrc20Token
+              ? QRC_20_TOKEN_UNITS_OF_GAS
               : NATIVE_TOKEN_UNITS_OF_GAS),
           maxFeePerGas: `0x${finalMaxFee.toString(16)}`,
           maxPriorityFeePerGas: `0x${finalPriorityFee.toString(16)}`,
@@ -839,7 +879,7 @@ class QrlStore {
       const signedTransaction =
         await this.qrlInstance?.accounts.signTransaction(
           transactionObject,
-          getHexSeedFromMnemonic(mnemonicPhrases),
+          seed,
         );
 
       if (!signedTransaction) {
@@ -849,6 +889,8 @@ class QrlStore {
       result = {
         transactionHash: signedTransaction.transactionHash?.toString(),
         rawTransaction: signedTransaction.rawTransaction?.toString(),
+        maxFeePerGas: finalMaxFee.toString(),
+        maxPriorityFeePerGas: finalPriorityFee.toString(),
         error: "",
       };
     } catch (error) {

@@ -59,6 +59,82 @@ describe("LockPassword", () => {
     });
   });
 
+  it("does not hold the screen for an onboarding that has created nothing yet", async () => {
+    // A second page that still shows the first steps must give way when the
+    // wallet is created in another page. The onboarding marks itself when
+    // it stores the first account; see Onboarding.
+    const setOnboarding = vi.fn();
+    renderComponent(
+      mockedStore({
+        lockStore: { hasPasswordSet: false, isLocked: true, setOnboarding },
+        settingsStore: { isPopupWindow: false },
+      }),
+    );
+
+    await screen.findByText("Mocked Onboarding");
+    expect(setOnboarding).not.toHaveBeenCalled();
+  });
+
+  it("does not mark an onboarding when the password was set", async () => {
+    const setOnboarding = vi.fn();
+    renderComponent(
+      mockedStore({
+        lockStore: { hasPasswordSet: true, isLocked: true, setOnboarding },
+        settingsStore: { isPopupWindow: false },
+      }),
+    );
+
+    await screen.findByText("Mocked Lock Password Check");
+    expect(setOnboarding).not.toHaveBeenCalled();
+  });
+
+  describe("a lock during the onboarding", () => {
+    // The store doubles are plain objects, so each lock state is a new
+    // render of the same tree, as an observed store change would be.
+    const view = (lockStore: Record<string, unknown>) => (
+      <StoreProvider
+        value={mockedStore({
+          lockStore,
+          settingsStore: { isPopupWindow: false },
+        })}
+      >
+        <MemoryRouter>
+          <LockPassword />
+        </MemoryRouter>
+      </StoreProvider>
+    );
+
+    it("keeps the onboarding on screen while the new wallet is unlocked", async () => {
+      const setOnboarding = vi.fn();
+      const { rerender } = render(
+        view({ hasPasswordSet: false, isLocked: true, setOnboarding }),
+      );
+      await screen.findByText("Mocked Onboarding");
+
+      // The first keystore is written: the wallet reads as unlocked.
+      rerender(view({ hasPasswordSet: true, isLocked: false, setOnboarding }));
+
+      expect(screen.getByText("Mocked Onboarding")).toBeInTheDocument();
+      expect(setOnboarding).not.toHaveBeenCalled();
+    });
+
+    it("ends the onboarding and asks for the password once the wallet locks", async () => {
+      const setOnboarding = vi.fn();
+      const { rerender } = render(
+        view({ hasPasswordSet: false, isLocked: true, setOnboarding }),
+      );
+      await screen.findByText("Mocked Onboarding");
+      rerender(view({ hasPasswordSet: true, isLocked: false, setOnboarding }));
+
+      // The auto-lock: the recovery step, and the account it held, are gone.
+      rerender(view({ hasPasswordSet: true, isLocked: true, setOnboarding }));
+
+      await screen.findByText("Mocked Lock Password Check");
+      expect(screen.queryByText("Mocked Onboarding")).not.toBeInTheDocument();
+      expect(setOnboarding).toHaveBeenCalledWith(false);
+    });
+  });
+
   it("should render the lock password check screen if the password was set", async () => {
     renderComponent(
       mockedStore({

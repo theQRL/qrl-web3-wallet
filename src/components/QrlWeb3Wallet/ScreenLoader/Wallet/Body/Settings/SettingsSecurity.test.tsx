@@ -262,5 +262,35 @@ describe("SettingsSecurity", () => {
         expect(screen.getByText("Current password is incorrect")).toBeInTheDocument();
       });
     });
+
+    it.each([
+      [
+        "PASSWORD_CHANGE_INTERRUPTED",
+        "The wallet changed while the password was being changed, so the password was not changed. Please try again.",
+      ],
+      ["Service worker unreachable", "The password could not be changed. Please try again."],
+    ])("should show an error when the change throws %s", async (thrown, shown) => {
+      const changePassword = vi.fn<any>(() => Promise.reject(new Error(thrown)));
+      renderComponent(mockedStore({ lockStore: { changePassword } }));
+
+      await userEvent.click(
+        screen.getByRole("button", { name: /Change Password/i }),
+      );
+      await userEvent.type(screen.getByLabelText("Current password"), "oldpass12345");
+      await userEvent.type(screen.getByLabelText("New password"), "newpass12345");
+      await userEvent.type(screen.getByLabelText("Confirm new password"), "newpass12345");
+
+      const dialog = screen.getByRole("dialog");
+      const submitButton = within(dialog).getByRole("button", { name: /Change Password/i });
+      await waitFor(() => {
+        expect(submitButton).toBeEnabled();
+      });
+      await userEvent.click(submitButton);
+
+      await waitFor(() => {
+        expect(within(dialog).getByRole("alert")).toHaveTextContent(shown);
+      });
+      expect(screen.queryByText("Password changed successfully")).not.toBeInTheDocument();
+    });
   });
 });

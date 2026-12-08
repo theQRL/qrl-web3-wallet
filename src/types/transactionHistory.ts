@@ -13,7 +13,7 @@ export type TransactionHistoryEntry = {
   amount: number;
   tokenSymbol: string;
   tokenName: string;
-  isZrc20Token: boolean;
+  isQrc20Token: boolean;
   tokenContractAddress: string;
   tokenDecimals: number;
   transactionHash: string;
@@ -30,8 +30,12 @@ export type TransactionHistoryEntry = {
   maxPriorityFeePerGas?: string;
   gasLimit?: number;
   data?: string;
+  // The native value in planck as it was signed. `amount` is a number and
+  // rounds a long amount, and a replacement has to carry the same value.
+  value?: string;
+  errorMessage?: string;
   replacementTransactionHash?: string;
   replacedByAction?: "speed-up" | "cancel";
 };
 
-export type TokenFilter = "all" | "native" | "zrc20" | "nft";
+export type TokenFilter = "all" | "native" | "qrc20" | "nft";

@@ -34,7 +34,9 @@ const SettingsAbout = observer(() => {
             <CardTitle className="flex items-center gap-2">
               <MoveLeft
                 className="cursor-pointer transition-all hover:text-secondary"
-                onClick={() => navigate(ROUTES.SETTINGS)}
+                onClick={() => {
+                  void navigate(ROUTES.SETTINGS);
+                }}
                 data-testid="back-arrow"
               />
               {t("settings.about.title")}

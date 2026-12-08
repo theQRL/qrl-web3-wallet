@@ -12,7 +12,7 @@ describe("GasFeeNotice", () => {
   const renderComponent = (
     mockedStoreValues = mockedStore(),
     mockedProps: ComponentProps<typeof GasFeeNotice> = {
-      isZrc20Token: false,
+      isQrc20Token: false,
       tokenContractAddress: "",
       tokenDecimals: 18,
       isSubmitting: false,
@@ -31,12 +31,12 @@ describe("GasFeeNotice", () => {
 
   it("should render the gas fee notice component", async () => {
     renderComponent(undefined, {
-      isZrc20Token: false,
+      isQrc20Token: false,
       tokenContractAddress: "",
       tokenDecimals: 18,
       isSubmitting: false,
-      from: "0x205046e6A6E159eD6ACedE46A36CAD6D449C80A1",
-      to: "0x20fB08fF1f1376A14C055E9F56df80563E16722b",
+      from: "Q00000000000000000000000000000000000000000000000000000000205046e6A6E159eD6ACedE46A36CAD6D449C80A100000000000000000000000000000000",
+      to: "Q0000000000000000000000000000000000000000000000000000000020fB08fF1f1376A14C055E9F56df80563E16722b00000000000000000000000000000000",
       value: 0.45,
     });
 
@@ -67,12 +67,12 @@ describe("GasFeeNotice", () => {
         },
       }),
       {
-        isZrc20Token: false,
+        isQrc20Token: false,
         tokenContractAddress: "",
         tokenDecimals: 18,
         isSubmitting: false,
-        from: "0x205046e6A6E159eD6ACedE46A36CAD6D449C80A1",
-        to: "0x20fB08fF1f1376A14C055E9F56df80563E16722b",
+        from: "Q00000000000000000000000000000000000000000000000000000000205046e6A6E159eD6ACedE46A36CAD6D449C80A100000000000000000000000000000000",
+        to: "Q0000000000000000000000000000000000000000000000000000000020fB08fF1f1376A14C055E9F56df80563E16722b00000000000000000000000000000000",
         value: 1.45,
       },
     );
@@ -96,12 +96,12 @@ describe("GasFeeNotice", () => {
         },
       }),
       {
-        isZrc20Token: false,
+        isQrc20Token: false,
         tokenContractAddress: "",
         tokenDecimals: 18,
         isSubmitting: false,
-        from: "0x205046e6A6E159eD6ACedE46A36CAD6D449C80A1",
-        to: "0x20fB08fF1f1376A14C055E9F56df80563E16722b",
+        from: "Q00000000000000000000000000000000000000000000000000000000205046e6A6E159eD6ACedE46A36CAD6D449C80A100000000000000000000000000000000",
+        to: "Q0000000000000000000000000000000000000000000000000000000020fB08fF1f1376A14C055E9F56df80563E16722b00000000000000000000000000000000",
         value: 1.45,
         onGasFeeCalculated,
       },
@@ -113,11 +113,11 @@ describe("GasFeeNotice", () => {
     expect(onGasFeeCalculated).toHaveBeenCalledWith("2.64");
   });
 
-  it("should display the estimated gas fee for ZRC 20 token", async () => {
+  it("should display the estimated gas fee for QRC-20 token", async () => {
     renderComponent(
       mockedStore({
         qrlStore: {
-          getZrc20TokenGas: vi.fn(
+          getQrc20TokenGas: vi.fn(
             async (
               _from: string,
               _to: string,
@@ -131,12 +131,12 @@ describe("GasFeeNotice", () => {
         },
       }),
       {
-        isZrc20Token: true,
-        tokenContractAddress: "0x28c4113a9d3a2e836f28c23ed8e3c1e7c243f566",
+        isQrc20Token: true,
+        tokenContractAddress: "Q0000000000000000000000000000000000000000000000000000000028c4113a9d3a2e836f28c23ed8e3c1e7c243f56600000000000000000000000000000000",
         tokenDecimals: 18,
         isSubmitting: false,
-        from: "0x205046e6A6E159eD6ACedE46A36CAD6D449C80A1",
-        to: "0x20fB08fF1f1376A14C055E9F56df80563E16722b",
+        from: "Q00000000000000000000000000000000000000000000000000000000205046e6A6E159eD6ACedE46A36CAD6D449C80A100000000000000000000000000000000",
+        to: "Q0000000000000000000000000000000000000000000000000000000020fB08fF1f1376A14C055E9F56df80563E16722b00000000000000000000000000000000",
         value: 1.45,
       },
     );

@@ -11,12 +11,12 @@ const makeSampleEntry = (
   overrides: Partial<TransactionHistoryEntry> = {},
 ): TransactionHistoryEntry => ({
   id: "0xtxhash1",
-  from: "Q20B714091cF2a62DADda2847803e3f1B9D2D3779",
-  to: "Q20fB08fF1f1376A14C055E9F56df80563E16722b",
+  from: "Q0000000000000000000000000000000000000000000000000000000020B714091cF2a62DADda2847803e3f1B9D2D377900000000000000000000000000000000",
+  to: "Q0000000000000000000000000000000000000000000000000000000020fB08fF1f1376A14C055E9F56df80563E16722b00000000000000000000000000000000",
   amount: 2.5,
   tokenSymbol: "QRL",
   tokenName: "QRL",
-  isZrc20Token: false,
+  isQrc20Token: false,
   tokenContractAddress: "",
   tokenDecimals: 18,
   transactionHash: "0xtxhash1",
@@ -47,7 +47,7 @@ describe("TransactionHistory", () => {
     expect(screen.getByText("Transaction History")).toBeInTheDocument();
     expect(screen.getByText("All")).toBeInTheDocument();
     expect(screen.getByText("Native")).toBeInTheDocument();
-    expect(screen.getByText("ZRC-20")).toBeInTheDocument();
+    expect(screen.getByText("QRC-20")).toBeInTheDocument();
     expect(screen.getByText("NFT")).toBeInTheDocument();
   });
 
@@ -65,7 +65,7 @@ describe("TransactionHistory", () => {
         transactionHash: "0xtxhash2",
         amount: 5,
         tokenSymbol: "TST",
-        isZrc20Token: true,
+        isQrc20Token: true,
       }),
     ];
 

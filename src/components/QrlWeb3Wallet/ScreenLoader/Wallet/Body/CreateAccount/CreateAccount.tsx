@@ -1,8 +1,10 @@
+import { Alert, AlertDescription } from "@/components/UI/Alert";
 import withSuspense from "@/functions/withSuspense";
 import { useStore } from "@/stores/store";
 import { Web3BaseWalletAccount } from "@theqrl/web3";
 import { observer } from "mobx-react-lite";
-import { lazy, useState } from "react";
+import { lazy, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import StartAccountCreation from "./StartAccountCreation/StartAccountCreation";
 import AccountCreationSuccess from "./AccountCreationSuccess/AccountCreationSuccess";
 import CircuitBackground from "../../../Shared/CircuitBackground/CircuitBackground";
@@ -17,6 +19,7 @@ const MnemonicDisplay = withSuspense(
 );
 
 const CreateAccount = observer(() => {
+  const { t } = useTranslation();
   const { lockStore, qrlStore } = useStore();
   const { encryptAccount, getWalletPassword } = lockStore;
   const { setActiveAccount } = qrlStore;
@@ -24,16 +27,80 @@ const CreateAccount = observer(() => {
   const [account, setAccount] = useState<Web3BaseWalletAccount>();
   const [hasAccountCreated, setHasAccountCreated] = useState(false);
   const [hasMnemonicNoted, setHasMnemonicNoted] = useState(false);
+  const [finalizeError, setFinalizeError] = useState("");
+  // One account at a time. Taken before the first await, so a second click
+  // cannot start another account whose setAccount lands while the first is
+  // still being stored; the screen would then show one account's recovery
+  // phrases for another. Released on failure, so the user can try again.
+  const isFinalizingRef = useRef(false);
+  const [isFinalizing, setIsFinalizing] = useState(false);
+  // An account that was stored but could not be made the active one. Its
+  // keystore is written, so trying again must finish this account, not
+  // create another one whose recovery phrases would be shown in its place.
+  const [savedAccount, setSavedAccount] = useState<Web3BaseWalletAccount>();
+
+  const takeGuard = () => {
+    if (isFinalizingRef.current) return false;
+    isFinalizingRef.current = true;
+    setIsFinalizing(true);
+    return true;
+  };
+  const release = () => {
+    isFinalizingRef.current = false;
+    setIsFinalizing(false);
+  };
+
+  // Makes a stored account the active one, then shows its recovery phrases.
+  const activate = async (account: Web3BaseWalletAccount) => {
+    try {
+      await setActiveAccount(account.address);
+    } catch {
+      // The account is stored; only making it the active one failed, and
+      // the password is still good. Say so, and let the user try again.
+      setSavedAccount(account);
+      setFinalizeError(t("account.activationFailed"));
+      release();
+      return;
+    }
+    setSavedAccount(undefined);
+    setFinalizeError("");
+    setHasAccountCreated(true);
+  };
+
+  const onRetryActivation = async () => {
+    window.scrollTo(0, 0);
+    if (!savedAccount || !takeGuard()) return;
+    await activate(savedAccount);
+  };
 
   const onAccountCreated = async (account?: Web3BaseWalletAccount) => {
     window.scrollTo(0, 0);
-    if (account) {
-      setAccount(account);
-      await setActiveAccount(account?.address);
-      const password = await getWalletPassword();
-      encryptAccount(account, password);
-      setHasAccountCreated(true);
+    if (!account || !takeGuard()) return;
+    // Fail closed before touching storage: the wallet can read as
+    // unlocked (its decrypted keys self-healed from session storage
+    // after a service-worker restart) while the memory-only wallet
+    // password is gone. Checking it first means a spent session never
+    // gets as far as setActiveAccount, so the new account is never left
+    // pointing at a keystore that was never written.
+    let password: string;
+    try {
+      password = await getWalletPassword();
+    } catch {
+      setFinalizeError(t("account.passwordUnavailable"));
+      release();
+      return;
     }
+    setAccount(account);
+    try {
+      await encryptAccount(account, password);
+    } catch {
+      // The password was there, so the session has not expired: storing
+      // the account failed, and whether any of it was written is unknown.
+      setFinalizeError(t("account.saveFailed"));
+      release();
+      return;
+    }
+    await activate(account);
   };
 
   const onMnemonicNoted = () => {
@@ -55,7 +122,18 @@ const CreateAccount = observer(() => {
             />
           )
         ) : (
-          <StartAccountCreation onAccountCreated={onAccountCreated} />
+          <>
+            {finalizeError && (
+              <Alert variant="destructive" className="mb-4">
+                <AlertDescription>{finalizeError}</AlertDescription>
+              </Alert>
+            )}
+            <StartAccountCreation
+              onAccountCreated={onAccountCreated}
+              onRetryActivation={savedAccount ? onRetryActivation : undefined}
+              isCreating={isFinalizing}
+            />
+          </>
         )}
       </div>
     </>

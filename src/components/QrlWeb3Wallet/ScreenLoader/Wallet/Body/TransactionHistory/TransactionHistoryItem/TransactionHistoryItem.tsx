@@ -61,7 +61,7 @@ const TransactionHistoryItem = observer(({
   const { showBalanceAndPrice, currency } = settingsStore;
   const qrlPrice = priceStore.getPrice(currency);
   const fiatDisplay =
-    showBalanceAndPrice && qrlPrice > 0 && !transaction.isZrc20Token
+    showBalanceAndPrice && qrlPrice > 0 && !transaction.isQrc20Token
       ? formatFiatCompact(amount, qrlPrice, currency)
       : "";
 
@@ -70,7 +70,7 @@ const TransactionHistoryItem = observer(({
     action: "speed-up" | "cancel",
   ) => {
     e.preventDefault();
-    navigate(ROUTES.TRANSACTION_DETAIL, {
+    void navigate(ROUTES.TRANSACTION_DETAIL, {
       state: { transaction, action },
     });
   };

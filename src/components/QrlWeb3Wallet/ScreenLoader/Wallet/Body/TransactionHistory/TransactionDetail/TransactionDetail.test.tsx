@@ -26,12 +26,12 @@ vi.mock("@/utilities/storageUtil", () => ({
 
 const sampleTransaction: TransactionHistoryEntry = {
   id: "0xabc123def456",
-  from: "Q20B714091cF2a62DADda2847803e3f1B9D2D3779",
-  to: "Q20fB08fF1f1376A14C055E9F56df80563E16722b",
+  from: "Q0000000000000000000000000000000000000000000000000000000020B714091cF2a62DADda2847803e3f1B9D2D377900000000000000000000000000000000",
+  to: "Q0000000000000000000000000000000000000000000000000000000020fB08fF1f1376A14C055E9F56df80563E16722b00000000000000000000000000000000",
   amount: 2.5,
   tokenSymbol: "QRL",
   tokenName: "QRL",
-  isZrc20Token: false,
+  isQrc20Token: false,
   tokenContractAddress: "",
   tokenDecimals: 18,
   transactionHash: "0xabc123def456",
@@ -118,10 +118,10 @@ describe("TransactionDetail", () => {
     renderComponent(sampleTransaction);
 
     expect(
-      screen.getByText("Q20B714091cF2a62DADda2847803e3f1B9D2D3779"),
+      screen.getByText("Q0000000000000000000000000000000000000000000000000000000020B714091cF2a62DADda2847803e3f1B9D2D377900000000000000000000000000000000"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Q20fB08fF1f1376A14C055E9F56df80563E16722b"),
+      screen.getByText("Q0000000000000000000000000000000000000000000000000000000020fB08fF1f1376A14C055E9F56df80563E16722b00000000000000000000000000000000"),
     ).toBeInTheDocument();
   });
 
@@ -333,16 +333,16 @@ describe("TransactionDetail", () => {
     expect(mockSendRawTransaction).not.toHaveBeenCalled();
   });
 
-  it("should not call signAndSendReplacement when mnemonic is empty", async () => {
+  it("should not call signAndSendReplacement when seed is empty", async () => {
     const mockSign = vi.fn<any>().mockResolvedValue({
       transactionHash: undefined,
       rawTransaction: undefined,
       error: "",
     });
-    const mockGetMnemonic = vi.fn<any>().mockResolvedValue("");
+    const mockGetAccountSeed = vi.fn<any>().mockResolvedValue("");
     const store = mockedStore({
       lockStore: {
-        getMnemonicPhrases: mockGetMnemonic,
+        getAccountSeed: mockGetAccountSeed,
       },
       qrlStore: {
         signAndSendReplacementTransaction: mockSign,
@@ -360,10 +360,15 @@ describe("TransactionDetail", () => {
     await userEvent.click(dialogButtons[dialogButtons.length - 1]);
 
     await waitFor(() => {
-      expect(mockGetMnemonic).toHaveBeenCalled();
+      expect(mockGetAccountSeed).toHaveBeenCalled();
     });
 
     expect(mockSign).not.toHaveBeenCalled();
+    expect(
+      await screen.findByText(
+        "Could not retrieve account keys. Is the wallet unlocked?",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("should not call sendRawTransaction when signAndSend returns error", async () => {
@@ -444,6 +449,58 @@ describe("TransactionDetail", () => {
     });
 
     expect(mockAddTransaction).toHaveBeenCalled();
+  });
+
+  it("should keep the call data, value, gas limit and new fees in the replacement entry", async () => {
+    const mockAddTransaction = vi.fn<any>().mockResolvedValue(undefined);
+    const tokenTransfer: TransactionHistoryEntry = {
+      ...pendingTransaction,
+      isQrc20Token: true,
+      tokenContractAddress: "Q00000000000000000000000000000000000000c1",
+      data: "0xa9059cbb0000",
+      value: "0",
+      gasLimit: 65000,
+    };
+    const store = mockedStore({
+      qrlStore: {
+        signAndSendReplacementTransaction: async () => ({
+          transactionHash: "0xnewtx456",
+          rawTransaction: "0xraw456",
+          maxFeePerGas: "2200000000",
+          maxPriorityFeePerGas: "1100000000",
+          error: "",
+        }),
+        sendRawTransaction: () => new Promise(() => {}),
+      },
+      transactionHistoryStore: {
+        updateTransaction: vi.fn<any>().mockResolvedValue(undefined),
+        addTransaction: mockAddTransaction,
+      },
+    });
+
+    renderComponent(tokenTransfer, store);
+
+    await userEvent.click(screen.getByText("Speed Up"));
+    await waitFor(() => {
+      expect(screen.getByText("Speed Up Transaction")).toBeInTheDocument();
+    });
+    const dialogButtons = screen.getAllByText("Speed Up");
+    await userEvent.click(dialogButtons[dialogButtons.length - 1]);
+
+    await waitFor(() => {
+      expect(mockAddTransaction).toHaveBeenCalledWith(
+        tokenTransfer.from,
+        expect.objectContaining({
+          transactionHash: "0xnewtx456",
+          nonce: 5,
+          data: "0xa9059cbb0000",
+          value: "0",
+          gasLimit: 65000,
+          maxFeePerGas: "2200000000",
+          maxPriorityFeePerGas: "1100000000",
+        }),
+      );
+    });
   });
 
   it("should display Dropped status badge", () => {

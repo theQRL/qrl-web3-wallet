@@ -1,22 +1,43 @@
 import { mockedStore } from "@/__mocks__/mockedStore";
 import { StoreProvider } from "@/stores/store";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
+import StorageUtil from "@/utilities/storageUtil";
 import QrlRequestAccountContent from "./QrlRequestAccountContent";
+
+// The props each selection was last rendered with.
+const { lastProps } = vi.hoisted(() => ({
+  lastProps: {} as { accounts?: any; blockchains?: any },
+}));
 
 vi.mock(
   "@/components/QrlWeb3Wallet/ScreenLoader/DAppRequest/DAppRequestContentSelection/PermissionRequiredContent/DAppRequestWebsite/DAppRequestFeature/QrlRequestAccount/QrlRequestAccountContent/QrlRequestAccountAccountSelection/QrlRequestAccountAccountSelection",
-  () => ({ default: () => <div>Mocked Qrl Request Account Account Selection</div> }),
+  () => ({
+    default: (props: any) => {
+      lastProps.accounts = props;
+      return <div>Mocked Qrl Request Account Account Selection</div>;
+    },
+  }),
 );
 vi.mock(
   "@/components/QrlWeb3Wallet/ScreenLoader/DAppRequest/DAppRequestContentSelection/PermissionRequiredContent/DAppRequestWebsite/DAppRequestFeature/QrlRequestAccount/QrlRequestAccountContent/QrlRequestAccountBlockchainSelection/QrlRequestAccountBlockchainSelection",
-  () => ({ default: () => <div>Mocked Qrl Request Account Blockchain Selection</div> }),
+  () => ({
+    default: (props: any) => {
+      lastProps.blockchains = props;
+      return <div>Mocked Qrl Request Account Blockchain Selection</div>;
+    },
+  }),
 );
 
 describe("QrlRequestAccountContent", () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    delete lastProps.accounts;
+    delete lastProps.blockchains;
+  });
 
   const renderComponent = (mockedStoreValues = mockedStore()) =>
     render(
@@ -33,7 +54,7 @@ describe("QrlRequestAccountContent", () => {
         qrlStore: { qrlAccounts: { isLoading: false } },
         dAppRequestStore: {
           currentTabData: {
-            connectedAccounts: ["Q20fB08fF1f1376A14C055E9F56df80563E16722b"],
+            connectedAccounts: ["Q0000000000000000000000000000000000000000000000000000000020fB08fF1f1376A14C055E9F56df80563E16722b00000000000000000000000000000000"],
           },
         },
       }),
@@ -50,5 +71,55 @@ describe("QrlRequestAccountContent", () => {
     expect(
       screen.getByText("Mocked Qrl Request Account Blockchain Selection"),
     ).toBeInTheDocument();
+  });
+
+  const chain = { chainId: "0x1", chainName: "Test" } as any;
+
+  it("should stop loading and preselect nothing when the site's grants cannot be read", async () => {
+    vi.spyOn(StorageUtil, "getAllBlockChains").mockResolvedValue([chain]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    renderComponent(
+      mockedStore({
+        dAppRequestStore: {
+          getRequestingOriginGrants: () => Promise.reject(new Error("storage")),
+        },
+      }),
+    );
+    await userEvent.click(screen.getByRole("tab", { name: "Blockchains" }));
+
+    await waitFor(() => { expect(lastProps.blockchains?.isLoading).toBe(false); });
+    expect(lastProps.blockchains.allBlockchains).toEqual([chain]);
+    expect(lastProps.blockchains.selectedBlockchains).toEqual([]);
+    expect(lastProps.accounts.selectedAccounts).toEqual([]);
+    warn.mockRestore();
+  });
+
+  it("should not let grants that arrive late undo the user's account choice", async () => {
+    vi.spyOn(StorageUtil, "getAllBlockChains").mockResolvedValue([chain]);
+    let resolveGrants!: (grants: { accounts: string[]; blockchains: any[] }) => void;
+    renderComponent(
+      mockedStore({
+        dAppRequestStore: {
+          getRequestingOriginGrants: () =>
+            new Promise((resolve) => {
+              resolveGrants = resolve;
+            }),
+        },
+      }),
+    );
+
+    await waitFor(() => { expect(resolveGrants).toBeDefined(); });
+    act(() => {
+      lastProps.accounts.onAccountSelection("QB", true);
+    });
+    await act(async () => {
+      resolveGrants({ accounts: ["QA"], blockchains: [chain] });
+    });
+
+    await userEvent.click(screen.getByRole("tab", { name: "Blockchains" }));
+    await waitFor(() => { expect(lastProps.blockchains?.isLoading).toBe(false); });
+    expect(lastProps.blockchains.selectedBlockchains).toEqual([chain]);
+    await userEvent.click(screen.getByRole("tab", { name: "Accounts" }));
+    expect(lastProps.accounts.selectedAccounts).toEqual(["QB"]);
   });
 });

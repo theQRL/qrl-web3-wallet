@@ -1,3 +1,4 @@
+import { getSubscriptionRpcUrl } from "@/configuration/qrlBlockchainConfig";
 import { Button } from "@/components/UI/Button";
 import {
   Card,
@@ -125,6 +126,7 @@ const AddEditChainForm = observer(({ chainToEdit }: AddEditChainFormType) => {
   }, [iconUrls]);
 
   const generateBlockchainData = (formData: z.infer<typeof FormSchema>) => {
+    const normalizedQrnsRegistryAddress = qrnsRegistryAddress.trim();
     const chainData: BlockchainDataType = {
       chainName: formData.chainName,
       chainId: "0x".concat(formData.chainId.toString(16)),
@@ -140,9 +142,9 @@ const AddEditChainForm = observer(({ chainToEdit }: AddEditChainFormType) => {
       defaultBlockExplorerUrl,
       defaultIconUrl,
       isTestnet: false,
-      defaultWsRpcUrl: "http://127.0.0.1:8545",
+      defaultWsRpcUrl: getSubscriptionRpcUrl(chainToEdit?.defaultWsRpcUrl),
       isCustomChain: true,
-      qrnsRegistryAddress: qrnsRegistryAddress || undefined,
+      qrnsRegistryAddress: normalizedQrnsRegistryAddress || undefined,
     };
     return chainData;
   };
@@ -156,13 +158,13 @@ const AddEditChainForm = observer(({ chainToEdit }: AddEditChainFormType) => {
       return;
     }
     await StorageUtil.setAllBlockChains(updatedChainList);
-    navigate(ROUTES.CHAIN_CONNECTIVITY);
+    void navigate(ROUTES.CHAIN_CONNECTIVITY);
   };
 
   const editBlockchain = async (blockchainData: BlockchainDataType) => {
     const { updatedChainList } = await editChain(blockchainData);
     await StorageUtil.setAllBlockChains(updatedChainList);
-    navigate(ROUTES.CHAIN_CONNECTIVITY);
+    void navigate(ROUTES.CHAIN_CONNECTIVITY);
     await initializeBlockchain();
   };
 
@@ -351,7 +353,7 @@ const AddEditChainForm = observer(({ chainToEdit }: AddEditChainFormType) => {
               type="button"
               variant="outline"
               onClick={() => {
-                navigate(ROUTES.CHAIN_CONNECTIVITY);
+                void navigate(ROUTES.CHAIN_CONNECTIVITY);
               }}
             >
               <X className="mr-2 h-4 w-4" />

@@ -31,6 +31,7 @@ import {
 } from "@/components/UI/Select";
 import { Separator } from "@/components/UI/Separator";
 import { ROUTES } from "@/router/router";
+import { PASSWORD_CHANGE_INTERRUPTED } from "@/stores/lockStore";
 import { useStore } from "@/stores/store";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { TFunction } from "i18next";
@@ -79,6 +80,7 @@ const SettingsSecurity = observer(() => {
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [passwordChanged, setPasswordChanged] = useState(false);
+  const [changeError, setChangeError] = useState("");
 
   const ChangePasswordSchema = createChangePasswordSchema(t);
 
@@ -103,6 +105,7 @@ const SettingsSecurity = observer(() => {
     if (!open) {
       form.reset();
       setPasswordChanged(false);
+      setChangeError("");
     }
   };
 
@@ -110,10 +113,22 @@ const SettingsSecurity = observer(() => {
     formData: z.infer<typeof ChangePasswordSchema>,
   ) {
     setPasswordChanged(false);
-    const success = await lockStore.changePassword(
-      formData.currentPassword,
-      formData.newPassword,
-    );
+    setChangeError("");
+    let success: boolean;
+    try {
+      success = await lockStore.changePassword(
+        formData.currentPassword,
+        formData.newPassword,
+      );
+    } catch (error) {
+      setChangeError(
+        error instanceof Error &&
+          error.message.includes(PASSWORD_CHANGE_INTERRUPTED)
+          ? t("settings.security.changePasswordInterrupted")
+          : t("settings.security.changePasswordFailed"),
+      );
+      return;
+    }
     if (success) {
       setPasswordChanged(true);
       form.reset();
@@ -315,6 +330,11 @@ const SettingsSecurity = observer(() => {
                   </FormItem>
                 )}
               />
+              {changeError && (
+                <p role="alert" className="text-sm font-medium text-destructive">
+                  {changeError}
+                </p>
+              )}
               <Button
                 disabled={isSubmitting || !isValid}
                 className="w-full"

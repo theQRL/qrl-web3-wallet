@@ -6,7 +6,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/UI/Tooltip";
-import { getHexSeedFromMnemonic } from "@/functions/getHexSeedFromMnemonic";
 import { useStore } from "@/stores/store";
 import type { TransactionHistoryEntry } from "@/types/transactionHistory";
 import StringUtil from "@/utilities/stringUtil";
@@ -17,6 +16,14 @@ import { useEffect } from "react";
 import { SEND_TRANSACTION_TYPES } from "../QrlSendTransaction";
 import { utils, qrl } from "@theqrl/web3";
 import { revalidateAuthorizedDAppRequest } from "@/scripts/utils/restrictedMethodsMiddlewareUtils";
+import {
+  hasInputField,
+  UNREAD_INPUT_MESSAGE,
+} from "@/scripts/utils/dappTransactionCallData";
+import {
+  isSupportedTransactionType,
+  unsupportedTransactionTypeMessage,
+} from "@/scripts/utils/dappTransactionType";
 
 type DAppTransactionReceipt = {
   transactionHash?: string;
@@ -35,10 +42,9 @@ type TransactionObject = {
   gas: string;
   value?: string;
   nonce: bigint | undefined;
-  type?: string;
-  maxPriorityFeePerGas?: bigint;
-  maxFeePerGas?: string;
-  gasPrice?: bigint | undefined;
+  type: "0x2";
+  maxPriorityFeePerGas: bigint;
+  maxFeePerGas: string;
 };
 
 type QrlSendTransactionForContentProps = {
@@ -55,7 +61,7 @@ const QrlSendTransactionForContent = observer(
       ledgerStore,
       transactionHistoryStore,
     } = useStore();
-    const { getMnemonicPhrases } = lockStore;
+    const { getAccountSeed } = lockStore;
     const { qrlInstance, getGasFeeData, qrlConnection } = qrlStore;
     const { isConnected, blockchain } = qrlConnection;
     const {
@@ -94,7 +100,10 @@ const QrlSendTransactionForContent = observer(
             }
           }
         };
-        setOnPermissionCallBack(onPermissionCallBack);
+        setOnPermissionCallBack(
+          onPermissionCallBack,
+          dAppRequestData?.requestId,
+        );
       }
       }, [isConnected, transactionType, dAppRequestData]);
 
@@ -102,73 +111,250 @@ const QrlSendTransactionForContent = observer(
       navigator.clipboard.writeText(data);
     };
 
-    const recordTransactionHistory = async ({
+    // QRL 2.0 has a single transaction type, 0x2, and the library signs
+    // nothing else. A request names that type or leaves the type out;
+    // another type is refused before the approval is shown, and here once
+    // more. The fee values are the wallet's own, so a `gasPrice` in the
+    // request is not used. The library refuses a transaction that carries
+    // one.
+    const typeTwoFeeFields = async (requestedType: unknown) => {
+      if (!isSupportedTransactionType(requestedType)) {
+        throw new Error(unsupportedTransactionTypeMessage(requestedType));
+      }
+      const { maxFeePerGas, maxPriorityFeePerGas } = await getGasFeeData();
+      return {
+        type: "0x2" as const,
+        maxPriorityFeePerGas,
+        maxFeePerGas: `0x${maxFeePerGas.toString(16)}`,
+      };
+    };
+
+    const amountFor = (
+      value: string | bigint | number | undefined,
+      isQrlTransfer: boolean,
+    ) => {
+      const valueAsBigInt =
+        value !== undefined && value !== null
+          ? typeof value === "bigint"
+            ? value
+            : BigInt(value)
+          : 0n;
+      return isQrlTransfer
+        ? Number(utils.fromPlanck(valueAsBigInt, "quanta"))
+        : 0;
+    };
+
+    // Recorded as soon as the transaction is broadcast, so it shows up in
+    // history (and is picked up by transactionHistoryStore's own
+    // pending-transaction poller, see updatePendingTransactionHistory below)
+    // even if this approval surface closes before the receipt arrives. The
+    // service worker writes the entry: the message goes out synchronously
+    // here, so the write is not lost when this window closes right after
+    // answering the dApp.
+    const recordPendingTransactionHistory = async ({
       from,
       to,
       value,
       data,
-      receipt,
+      transactionHash,
       isQrlTransfer,
     }: {
       from: string;
       to?: string;
       value?: string | bigint | number;
       data?: string;
-      receipt: DAppTransactionReceipt;
+      transactionHash: string;
       isQrlTransfer: boolean;
     }) => {
-      const transactionHash = receipt?.transactionHash;
-      if (!transactionHash) return;
       try {
-        const isSuccess = receipt.status?.toString() === "1";
         const tokenSymbol = blockchain?.nativeCurrency?.symbol ?? "QRL";
         const tokenName = blockchain?.nativeCurrency?.name ?? tokenSymbol;
-        const valueAsBigInt =
-          value !== undefined && value !== null
-            ? typeof value === "bigint"
-              ? value
-              : BigInt(value)
-            : 0n;
-        const amount = isQrlTransfer
-          ? Number(utils.fromPlanck(valueAsBigInt, "quanta"))
-          : 0;
         const entry: TransactionHistoryEntry = {
           id: transactionHash,
           from,
           to: to ?? "",
-          amount,
+          amount: amountFor(value, isQrlTransfer),
           tokenSymbol,
           tokenName,
-          isZrc20Token: false,
+          isQrc20Token: false,
           tokenContractAddress: "",
           tokenDecimals: 18,
           transactionHash,
-          blockNumber: receipt.blockNumber?.toString() ?? "",
-          gasUsed: receipt.gasUsed?.toString() ?? "",
-          effectiveGasPrice: (receipt.effectiveGasPrice ?? 0).toString(),
-          status: isSuccess,
+          blockNumber: "",
+          gasUsed: "",
+          effectiveGasPrice: "",
+          status: false,
           timestamp: Date.now(),
           chainId: blockchain?.chainId ?? "",
-          pendingStatus: isSuccess ? "confirmed" : "failed",
+          pendingStatus: "pending",
           data: data ?? undefined,
         };
-        await transactionHistoryStore.addTransaction(from, entry);
+        await transactionHistoryStore.recordPendingTransaction(from, entry);
       } catch (error) {
         console.error(
-          "QrlWeb3Wallet: Failed to record dApp transaction in history",
+          "QrlWeb3Wallet: Failed to record pending dApp transaction in history",
           error,
         );
+      }
+    };
+
+    // Fills in the outcome once the transaction is mined. If this surface
+    // is still open when that happens this runs directly; otherwise the
+    // "pending" entry above is left for transactionHistoryStore's own
+    // poller (startPolling, started whenever any screen next loads this
+    // account's history) to resolve the same way it already does for the
+    // wallet's own sends.
+    const updatePendingTransactionHistory = async (
+      from: string,
+      transactionHash: string,
+      receipt: DAppTransactionReceipt,
+      summary: { amount: number; tokenSymbol: string },
+    ) => {
+      try {
+        const isSuccess = receipt.status?.toString() === "1";
+        const pendingStatus = isSuccess ? "confirmed" : "failed";
+        await transactionHistoryStore.updateTransaction(
+          from,
+          transactionHash,
+          {
+            pendingStatus,
+            status: isSuccess,
+            blockNumber: receipt.blockNumber?.toString() ?? "",
+            gasUsed: receipt.gasUsed?.toString() ?? "",
+            effectiveGasPrice: (receipt.effectiveGasPrice ?? 0).toString(),
+          },
+        );
+        // The outcome is known here, so the notification goes from here, as
+        // it would from the poller had this window closed first.
+        transactionHistoryStore.notifyTransactionOutcome({
+          status: pendingStatus,
+          amount: summary.amount,
+          tokenSymbol: summary.tokenSymbol,
+          txHash: transactionHash,
+        });
+      } catch (error) {
+        console.error(
+          "QrlWeb3Wallet: Failed to record confirmed dApp transaction in history",
+          error,
+        );
+      }
+    };
+
+    // qrl_sendTransaction only owes the dApp the transaction hash. Awaiting
+    // qrlInstance.sendSignedTransaction() end to end would block that
+    // answer until the transaction is mined, which the 90s popup response
+    // budget cannot always cover. sendSignedTransaction is a PromiEvent: it
+    // still runs its default pre-broadcast revert check
+    // (checkRevertBeforeSending, so a reverting call is rejected here and
+    // never broadcast) and then emits "transactionHash" as soon as the node
+    // accepts the raw transaction, well before its own promise resolves
+    // with the receipt. Answer the dApp on that event and let mining
+    // continue in the background, the same way the wallet's own send
+    // screens (TokenTransfer, NFTTransfer) already treat a broadcast as
+    // fire-and-forget.
+    const broadcastAndRespond = async ({
+      from,
+      to,
+      value,
+      data,
+      rawTransactionToSend,
+      isQrlTransfer,
+    }: {
+      from: string;
+      to?: string;
+      value?: string | bigint | number;
+      data?: string;
+      rawTransactionToSend: string;
+      isQrlTransfer: boolean;
+    }) => {
+      const promiEvent = qrlInstance?.sendSignedTransaction(
+        rawTransactionToSend,
+      );
+      if (!promiEvent) {
+        throw new Error("Transaction could not be broadcast");
+      }
+
+      const transactionHash = await new Promise<string>((resolve, reject) => {
+        promiEvent.once("transactionHash", (hash) => {
+          resolve(hash);
+        });
+        promiEvent.catch(reject);
+      });
+
+      addToResponseData({ transactionHash });
+
+      // Not awaited: the dApp's answer goes out when this callback returns,
+      // and the node has already accepted the transaction. A history write
+      // that ran past the response deadline would turn that acceptance into
+      // a user rejection. The receipt update waits for the pending entry, so
+      // it never updates an entry that is not there yet.
+      const summary = {
+        amount: amountFor(value, isQrlTransfer),
+        tokenSymbol: blockchain?.nativeCurrency?.symbol ?? "QRL",
+      };
+      const pendingEntryRecorded = recordPendingTransactionHistory({
+        from,
+        to,
+        value,
+        data,
+        transactionHash,
+        isQrlTransfer,
+      });
+
+      promiEvent.then(
+        async (receipt) => {
+          await pendingEntryRecorded;
+          await updatePendingTransactionHistory(
+            from,
+            transactionHash,
+            receipt as DAppTransactionReceipt,
+            summary,
+          );
+        },
+        async (error) => {
+          // A rejection here means broadcast succeeded but mining did not
+          // (e.g. reverted on-chain, or the receipt poll itself failed).
+          // The dApp already has the hash.
+          console.error(
+            "QrlWeb3Wallet: dApp transaction failed after broadcast",
+            error,
+          );
+          // A transaction mined with a failed status comes back as an error
+          // that carries its receipt: record the outcome from it. Without a
+          // receipt the outcome is unknown, and the entry stays pending for
+          // the history's own poller.
+          const receipt = (error as { receipt?: unknown } | undefined)
+            ?.receipt;
+          if (receipt && typeof receipt === "object") {
+            await pendingEntryRecorded;
+            await updatePendingTransactionHistory(
+              from,
+              transactionHash,
+              receipt,
+              summary,
+            );
+          }
+        },
+      );
+    };
+
+    // The service worker stores a request with its call data as `data`.
+    // One that still names `input` did not come that way, and signing it
+    // from the fields read here would leave its call data out.
+    const refuseUnreadInput = (request: unknown) => {
+      if (hasInputField(request)) {
+        throw new Error(UNREAD_INPUT_MESSAGE);
       }
     };
 
     const deployContractOrInteract = async () => {
       const request = dAppRequestData?.params?.[0];
       try {
+        refuseUnreadInput(request);
         const { from, to, data, gas, type, value } = request;
 
         const isLedgerAccount = ledgerStore.isLedgerAccount(from ?? "");
 
-        const gasPrice = await qrlInstance?.getGasPrice();
         const transactionObject: TransactionObject = {
           from,
           ...(to && { to }),
@@ -176,15 +362,8 @@ const QrlSendTransactionForContent = observer(
           gas,
           value,
           nonce: await qrlInstance?.getTransactionCount(from),
+          ...(await typeTwoFeeFields(type)),
         };
-        if (type === "0x2") {
-          const { maxFeePerGas, maxPriorityFeePerGas } = await getGasFeeData();
-          transactionObject.type = "0x2";
-          transactionObject.maxPriorityFeePerGas = maxPriorityFeePerGas;
-          transactionObject.maxFeePerGas = `0x${maxFeePerGas.toString(16)}`;
-        } else {
-          transactionObject.gasPrice = gasPrice;
-        }
 
         let rawTransactionToSend: string | undefined;
 
@@ -194,6 +373,8 @@ const QrlSendTransactionForContent = observer(
 
           const txData: Record<string, unknown> = {
             nonce: `0x${transactionObject.nonce?.toString(16)}`,
+            maxPriorityFeePerGas: transactionObject.maxPriorityFeePerGas,
+            maxFeePerGas: transactionObject.maxFeePerGas,
             gasLimit: transactionObject.gas,
             data: transactionObject.data || "0x",
             value: transactionObject.value ? `0x${BigInt(transactionObject.value).toString(16)}` : "0x0",
@@ -203,41 +384,25 @@ const QrlSendTransactionForContent = observer(
             txData.to = transactionObject.to;
           }
 
-          if (transactionObject.type === "0x2") {
-            txData.maxPriorityFeePerGas = transactionObject.maxPriorityFeePerGas;
-            txData.maxFeePerGas = transactionObject.maxFeePerGas;
-          } else {
-            txData.gasPrice = `0x${BigInt(transactionObject.gasPrice ?? 0).toString(16)}`;
-          }
-
           rawTransactionToSend = await ledgerStore.signAndSerializeTransaction(from ?? "", txData, common);
         } else {
-          // Regular account - use mnemonic-based signing
-          const mnemonicPhrases = await getMnemonicPhrases(from ?? "");
+          const seed = await getAccountSeed(from ?? "");
           const signedTransaction = await qrlInstance?.accounts.signTransaction(
             transactionObject,
-            getHexSeedFromMnemonic(mnemonicPhrases),
+            seed,
           );
           rawTransactionToSend = signedTransaction?.rawTransaction;
         }
 
         if (rawTransactionToSend) {
-          const transactionReceipt = await qrlInstance?.sendSignedTransaction(
+          await broadcastAndRespond({
+            from: from ?? "",
+            to,
+            value,
+            data,
             rawTransactionToSend,
-          );
-          addToResponseData({
-            transactionHash: transactionReceipt?.transactionHash,
+            isQrlTransfer: false,
           });
-          if (from && transactionReceipt) {
-            await recordTransactionHistory({
-              from,
-              to,
-              value,
-              data,
-              receipt: transactionReceipt as DAppTransactionReceipt,
-              isQrlTransfer: false,
-            });
-          }
         } else {
           throw new Error("Transaction could not be signed");
         }
@@ -255,6 +420,7 @@ const QrlSendTransactionForContent = observer(
     const sendZndTransfer = async () => {
       const request = dAppRequestData?.params?.[0];
       try {
+        refuseUnreadInput(request);
         const { from, to, gas, type, value } = request;
 
         if (!from) {
@@ -278,23 +444,14 @@ const QrlSendTransactionForContent = observer(
 
         const isLedgerAccount = ledgerStore.isLedgerAccount(from);
 
-        const gasPrice = await qrlInstance?.getGasPrice();
         const transactionObject: TransactionObject = {
           from,
           to,
           gas,
           value,
           nonce: await qrlInstance?.getTransactionCount(from),
+          ...(await typeTwoFeeFields(type)),
         };
-
-        if (type === "0x2") {
-          const { maxFeePerGas, maxPriorityFeePerGas } = await getGasFeeData();
-          transactionObject.type = "0x2";
-          transactionObject.maxPriorityFeePerGas = maxPriorityFeePerGas;
-          transactionObject.maxFeePerGas = `0x${maxFeePerGas.toString(16)}`;
-        } else {
-          transactionObject.gasPrice = gasPrice;
-        }
 
         let rawTransactionToSend: string | undefined;
 
@@ -314,31 +471,22 @@ const QrlSendTransactionForContent = observer(
 
           rawTransactionToSend = await ledgerStore.signAndSerializeTransaction(from, txData, common);
         } else {
-          // Regular account - use mnemonic-based signing
-          const mnemonicPhrases = await getMnemonicPhrases(from ?? "");
+          const seed = await getAccountSeed(from ?? "");
           const signedTransaction = await qrlInstance?.accounts.signTransaction(
             transactionObject,
-            getHexSeedFromMnemonic(mnemonicPhrases),
+            seed,
           );
           rawTransactionToSend = signedTransaction?.rawTransaction;
         }
 
         if (rawTransactionToSend) {
-          const transactionReceipt = await qrlInstance?.sendSignedTransaction(
+          await broadcastAndRespond({
+            from,
+            to,
+            value,
             rawTransactionToSend,
-          );
-          addToResponseData({
-            transactionHash: transactionReceipt?.transactionHash,
+            isQrlTransfer: true,
           });
-          if (from && transactionReceipt) {
-            await recordTransactionHistory({
-              from,
-              to,
-              value,
-              receipt: transactionReceipt as DAppTransactionReceipt,
-              isQrlTransfer: true,
-            });
-          }
         } else {
           throw new Error("QRL Transfer transaction could not be signed");
         }

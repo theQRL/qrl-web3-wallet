@@ -4,6 +4,7 @@ import type {
   TransactionHistoryEntry,
 } from "@/types/transactionHistory";
 import StorageUtil from "@/utilities/storageUtil";
+import { isSuccessfulReceiptStatus } from "@/utilities/receiptStatusUtil";
 import browser from "webextension-polyfill";
 import {
   action,
@@ -13,7 +14,7 @@ import {
   runInAction,
 } from "mobx";
 
-type ReceiptStatus = string | number | bigint;
+type ReceiptStatus = boolean | string | number | bigint;
 
 type QrlInstance = {
   getTransactionReceipt: (
@@ -44,6 +45,8 @@ class TransactionHistoryStore {
       pendingTransactions: computed,
       loadHistory: action.bound,
       addTransaction: action.bound,
+      recordPendingTransaction: action.bound,
+      notifyTransactionOutcome: action.bound,
       updateTransaction: action.bound,
       setFilter: action.bound,
       clearHistory: action.bound,
@@ -56,13 +59,13 @@ class TransactionHistoryStore {
     if (this.filter === "all") return this.transactions;
     if (this.filter === "native")
       return this.transactions.filter(
-        (tx) => !tx.isZrc20Token && !tx.tokenContractAddress,
+        (tx) => !tx.isQrc20Token && !tx.tokenContractAddress,
       );
     if (this.filter === "nft")
       return this.transactions.filter(
-        (tx) => !tx.isZrc20Token && !!tx.tokenContractAddress,
+        (tx) => !tx.isQrc20Token && !!tx.tokenContractAddress,
       );
-    return this.transactions.filter((tx) => tx.isZrc20Token);
+    return this.transactions.filter((tx) => tx.isQrc20Token);
   }
 
   get pendingTransactions(): TransactionHistoryEntry[] {
@@ -99,18 +102,49 @@ class TransactionHistoryStore {
     await StorageUtil.setTransactionHistoryEntry(accountAddress, entry);
     await this.loadHistory(accountAddress);
     if (entry.pendingStatus === "confirmed" || entry.pendingStatus === "failed") {
-      browser.runtime
-        .sendMessage({
-          name: LOCK_MANAGER_MESSAGES.SEND_TX_NOTIFICATION,
-          data: {
-            status: entry.pendingStatus,
-            amount: entry.amount,
-            tokenSymbol: entry.tokenSymbol,
-            txHash: entry.transactionHash,
-          },
-        })
-        .catch(() => {});
+      this.notifyTransactionOutcome({
+        status: entry.pendingStatus,
+        amount: entry.amount,
+        tokenSymbol: entry.tokenSymbol,
+        txHash: entry.transactionHash,
+      });
     }
+  }
+
+  /**
+   * Asks the service worker to show the notification for a transaction that
+   * was mined (it honours the user's notification setting). Every path that
+   * learns an outcome sends it: an entry added already settled, the poller,
+   * and a dApp transaction whose receipt arrives while its window is open.
+   */
+  notifyTransactionOutcome(outcome: {
+    status: "confirmed" | "failed";
+    amount: number;
+    tokenSymbol: string;
+    txHash: string;
+  }) {
+    browser.runtime
+      .sendMessage({
+        name: LOCK_MANAGER_MESSAGES.SEND_TX_NOTIFICATION,
+        data: outcome,
+      })
+      .catch(() => {});
+  }
+
+  /**
+   * Hands a pending dApp transaction to the service worker to store. The
+   * message is sent before this returns, so the entry is written even when
+   * the approval window closes before the worker answers. The returned
+   * promise settles once it is stored.
+   */
+  recordPendingTransaction(
+    accountAddress: string,
+    entry: TransactionHistoryEntry,
+  ): Promise<unknown> {
+    return browser.runtime.sendMessage({
+      name: LOCK_MANAGER_MESSAGES.RECORD_PENDING_TRANSACTION,
+      data: { accountAddress, entry },
+    });
   }
 
   async updateTransaction(
@@ -153,7 +187,7 @@ class TransactionHistoryStore {
             tx.transactionHash,
           );
           if (receipt) {
-            const isSuccess = receipt.status?.toString() === "1";
+            const isSuccess = isSuccessfulReceiptStatus(receipt.status);
             const newStatus = isSuccess ? "confirmed" : "failed";
             await this.updateTransaction(
               accountAddress,
@@ -168,17 +202,12 @@ class TransactionHistoryStore {
                 ).toString(),
               },
             );
-            browser.runtime
-              .sendMessage({
-                name: LOCK_MANAGER_MESSAGES.SEND_TX_NOTIFICATION,
-                data: {
-                  status: newStatus,
-                  amount: tx.amount,
-                  tokenSymbol: tx.tokenSymbol,
-                  txHash: tx.transactionHash,
-                },
-              })
-              .catch(() => {});
+            this.notifyTransactionOutcome({
+              status: newStatus,
+              amount: tx.amount,
+              tokenSymbol: tx.tokenSymbol,
+              txHash: tx.transactionHash,
+            });
           }
         } catch (error) {
           console.error(

@@ -2,6 +2,7 @@ import {
   type BlockchainDataType,
   DEFAULT_BLOCKCHAIN,
 } from "@/configuration/qrlBlockchainConfig";
+import { QRL_EXAMPLE_ADDRESS } from "@/constants/address";
 import type DAppRequestStore from "@/stores/dAppRequestStore";
 import type LockStore from "@/stores/lockStore";
 import type SettingsStore from "@/stores/settingsStore";
@@ -35,7 +36,7 @@ const mockedStoreValues: StoreType = {
   } as unknown as SettingsStore,
   qrlStore: {
     activeAccount: {
-      accountAddress: "Q20B714091cF2a62DADda2847803e3f1B9D2D3779",
+      accountAddress: QRL_EXAMPLE_ADDRESS,
     },
     qrlAccounts: {
       isLoading: false,
@@ -74,7 +75,7 @@ const mockedStoreValues: StoreType = {
         maxPriorityFeePerGas: BigInt(0),
       };
     },
-    getZrc20TokenDetails: async () => ({
+    getQrc20TokenDetails: async () => ({
       token: undefined,
       error: "",
     }),
@@ -90,7 +91,7 @@ const mockedStoreValues: StoreType = {
       rawTransaction: undefined,
       error: "",
     }),
-    getZrc20TokenGas: async (
+    getQrc20TokenGas: async (
       _from: string,
       _to: string,
       _value: number,
@@ -99,7 +100,7 @@ const mockedStoreValues: StoreType = {
     ) => {
       return "";
     },
-    signZrc20Token: async (
+    signQrc20Token: async (
       _from: string,
       _to: string,
       _value: number,
@@ -150,10 +151,14 @@ const mockedStoreValues: StoreType = {
       hasCompleted: false,
     },
     readDAppRequestData: async () => {},
+    requestingOrigin: "",
+    getRequestingOriginGrants: async () => ({ accounts: [], blockchains: [] }),
+    clearOnPermissionCallBack: () => {},
     addToResponseData: (_data: any) => {},
     setCanProceed: (_decision: boolean) => {},
     setOnPermissionCallBack: (
       _callBack: (hasApproved: boolean) => Promise<void>,
+      _requestId?: string,
     ) => {},
     setApprovalProcessingStatus: async (_status: {
       isProcessing?: boolean;
@@ -168,6 +173,9 @@ const mockedStoreValues: StoreType = {
     hasPasswordSet: false,
     isLoading: false,
     isLocked: false,
+    storageState: "current",
+    isOnboarding: false,
+    setOnboarding: (_isOnboarding: boolean) => {},
     readLockState: async () => {},
     unlock: async (password: string) => {
       return !!password;
@@ -185,9 +193,13 @@ const mockedStoreValues: StoreType = {
     getMnemonicPhrases: async (accountAddress: string) => {
       return accountAddress;
     },
+    getAccountSeed: async (accountAddress: string) => {
+      return accountAddress;
+    },
     changePassword: async () => {
       return true;
     },
+    resetOutdatedStorage: async () => {},
   } as unknown as LockStore,
   ledgerStore: {
     connectionState: "disconnected",
@@ -232,6 +244,8 @@ const mockedStoreValues: StoreType = {
     pendingTransactions: [],
     loadHistory: async (_accountAddress: string, _qrlInstance?: any) => {},
     addTransaction: async (_accountAddress: string, _entry: any) => {},
+    recordPendingTransaction: async (_accountAddress: string, _entry: any) => {},
+    notifyTransactionOutcome: (_outcome: any) => {},
     updateTransaction: async (
       _accountAddress: string,
       _transactionHash: string,

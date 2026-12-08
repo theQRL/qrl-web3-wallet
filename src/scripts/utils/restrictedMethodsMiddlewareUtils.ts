@@ -7,12 +7,21 @@ import { RESTRICTED_METHODS } from "../constants/requestConstants";
 import StorageUtil from "@/utilities/storageUtil";
 import { MAX_SAFE_CHAIN_ID } from "@/constants/blockchain";
 import { BlockchainDataType } from "@/configuration/qrlBlockchainConfig";
+import AddressUtil from "@/utilities/addressUtil";
 import {
   CAVEAT_TYPES,
   DAppRequestType,
   PARENT_CAPABILITIES,
   Permission,
 } from "../middlewares/middlewareTypes";
+import { callDataProblem } from "./dappTransactionCallData";
+import {
+  isSupportedTransactionType,
+  unsupportedTransactionTypeMessage,
+} from "./dappTransactionType";
+
+export const TYPED_DATA_V4_UNSUPPORTED_MESSAGE =
+  "qrl_signTypedData_v4 is not supported by this wallet version.";
 
 const getFromAddress = (req: JsonRpcRequest<JsonRpcRequest>) => {
   switch (req.method) {
@@ -43,6 +52,46 @@ export const checkAccountHasBeenAuthorized = async (
     proceedError: providerErrors.unauthorized({
       message: `The requested account ${fromAddress} has not been authorized by the user.`,
     }),
+  };
+};
+
+/**
+ * A send request names the chain's one transaction type or none. Another
+ * type is refused here, before the user is asked to approve a transaction
+ * that cannot be signed.
+ */
+export const checkTransactionTypeIsSupported = (
+  req: JsonRpcRequest<JsonRpcRequest>,
+) => {
+  // @ts-expect-error - params is typed as JsonRpcParams but is an array at runtime for this RPC method
+  const type: unknown = req.params?.[0]?.type;
+  if (isSupportedTransactionType(type)) {
+    return { canProceed: true, proceedError: undefined };
+  }
+  return {
+    canProceed: false,
+    proceedError: rpcErrors.invalidParams({
+      message: unsupportedTransactionTypeMessage(type),
+    }),
+  };
+};
+
+/**
+ * A send request names its call data once: as `data`, as `input`, or as
+ * both with the same bytes. Two that differ are refused here, before the
+ * user is asked: the wallet could only guess which one to show and sign.
+ */
+export const checkTransactionCallData = (
+  req: JsonRpcRequest<JsonRpcRequest>,
+) => {
+  // @ts-expect-error - params is typed as JsonRpcParams but is an array at runtime for this RPC method
+  const problem = callDataProblem(req.params?.[0]);
+  if (problem === undefined) {
+    return { canProceed: true, proceedError: undefined };
+  }
+  return {
+    canProceed: false,
+    proceedError: rpcErrors.invalidParams({ message: problem }),
   };
 };
 
@@ -180,28 +229,54 @@ export const revalidateAuthorizedDAppRequest = async (
   );
 };
 
-const isAcceptableUrl = (urlString: string) => {
+/**
+ * Parses a URL a dApp offers for a chain and returns it in the normalised
+ * form `new URL` gives, or undefined when the wallet would not use it: HTTPS,
+ * or HTTP to localhost / 127.0.0.1, without credentials. Callers take the
+ * returned string, not the input: `new URL` trims surrounding whitespace that
+ * the HTTP provider refuses, so the input itself can pass this check and
+ * still not open.
+ */
+export const parseAcceptableUrl = (urlString: string): string | undefined => {
   try {
     const url = new URL(urlString);
 
     if (
-      url === null ||
+      (url.protocol !== "http:" && url.protocol !== "https:") ||
       url.hostname.length === 0 ||
       url.pathname.length === 0 ||
-      url.hostname !== decodeURIComponent(url.hostname)
+      url.hostname !== decodeURIComponent(url.hostname) ||
+      url.username !== "" ||
+      url.password !== ""
     ) {
-      return false;
+      return undefined;
     }
 
-    return (
+    const isAllowed =
       url.hostname === "localhost" ||
       url.hostname === "127.0.0.1" ||
-      url.protocol === "https:"
-    );
+      url.protocol === "https:";
+    return isAllowed ? url.href : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 };
+
+export const isAcceptableUrl = (urlString: string) =>
+  parseAcceptableUrl(urlString) !== undefined;
+
+/** The first of a chain's RPC URLs the wallet would use, normalised. */
+export const firstAcceptableUrl = (urls: readonly string[] = []) => {
+  for (const url of urls) {
+    const parsed = parseAcceptableUrl(url);
+    if (parsed !== undefined) return parsed;
+  }
+  return undefined;
+};
+
+const isStringList = (value: unknown): boolean =>
+  Array.isArray(value) &&
+  value.every((item: unknown) => typeof item === "string");
 
 export const checkWalletAddQrlChainParams = async (
   chainData: BlockchainDataType,
@@ -244,6 +319,20 @@ export const checkWalletAddQrlChainParams = async (
       canProceed: false,
       proceedError: rpcErrors.invalidParams({
         message: `Received unexpected keys on object parameter. Unsupported keys: ${extraKeys}`,
+      }),
+    };
+  }
+
+  const qrnsRegistryAddress = chainData?.qrnsRegistryAddress;
+  if (
+    qrnsRegistryAddress !== undefined &&
+    (typeof qrnsRegistryAddress !== "string" ||
+      !AddressUtil.isQrlAddress(qrnsRegistryAddress))
+  ) {
+    return {
+      canProceed: false,
+      proceedError: rpcErrors.invalidParams({
+        message: `Expected 64-byte Q-prefixed 'qrnsRegistryAddress'. Received: ${qrnsRegistryAddress}`,
       }),
     };
   }
@@ -326,6 +415,31 @@ export const checkWalletAddQrlChainParams = async (
       };
     }
   }
+  if (
+    nativeCurrency?.name !== undefined &&
+    typeof nativeCurrency.name !== "string"
+  ) {
+    return {
+      canProceed: false,
+      proceedError: rpcErrors.invalidParams({
+        message: `Expected a string 'nativeCurrency.name'. Received: ${String(nativeCurrency.name)}`,
+      }),
+    };
+  }
+  // The approval screen lists these as text. A value that is not an array of
+  // strings cannot be shown and cannot be stored as a list.
+  for (const key of ["blockExplorerUrls", "iconUrls"] as const) {
+    const urls: unknown = chainData[key];
+    if (urls !== undefined && !isStringList(urls)) {
+      return {
+        canProceed: false,
+        proceedError: rpcErrors.invalidParams({
+          message: `Expected an array of strings for '${key}'.`,
+        }),
+      };
+    }
+  }
+
   const ticker = nativeCurrency?.symbol;
   if (
     ticker &&
@@ -463,11 +577,11 @@ export const checkWalletWatchAssetParams = async (paramObject: {
     };
   }
 
-  if (!paramObject?.type || paramObject?.type?.toLowerCase() !== "zrc20") {
+  if (!paramObject?.type || paramObject?.type?.toLowerCase() !== "qrc20") {
     return {
       canProceed: false,
       proceedError: rpcErrors.invalidParams({
-        message: "Asset type should be ZRC20.",
+        message: "Asset type should be QRC20.",
       }),
     };
   }

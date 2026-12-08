@@ -19,7 +19,7 @@ import { useNavigate } from "react-router-dom";
 
 type TokenImportSuccessProps = {
   token: Awaited<
-    ReturnType<StoreType["qrlStore"]["getZrc20TokenDetails"]>
+    ReturnType<StoreType["qrlStore"]["getQrc20TokenDetails"]>
   >["token"];
   onCancelImport: () => void;
   contractAddress: string;
@@ -49,7 +49,7 @@ const TokenImportSuccess = observer(
         decimals: parseInt(decimals?.toString() ?? "0"),
         image: "",
       });
-      navigate(ROUTES.HOME, { state: { hasTokensPreference: true } });
+      void navigate(ROUTES.HOME, { state: { hasTokensPreference: true } });
     };
 
     return (

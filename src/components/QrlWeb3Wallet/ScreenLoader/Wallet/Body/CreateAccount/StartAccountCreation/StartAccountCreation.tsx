@@ -15,15 +15,30 @@ import BackButton from "../../../../Shared/BackButton/BackButton";
 
 type StartAccountCreationProps = {
   onAccountCreated: (account?: Web3BaseWalletAccount) => void;
+  /**
+   * Given when an account was stored but not made active: the button then
+   * finishes that account instead of creating another one.
+   */
+  onRetryActivation?: () => void;
+  /** True while a created account is still being stored. */
+  isCreating?: boolean;
 };
 
 const StartAccountCreation = observer(
-  ({ onAccountCreated }: StartAccountCreationProps) => {
+  ({
+    onAccountCreated,
+    onRetryActivation,
+    isCreating = false,
+  }: StartAccountCreationProps) => {
     const { t } = useTranslation();
     const { qrlStore } = useStore();
     const { qrlInstance } = qrlStore;
 
     const onAddAccount = () => {
+      if (onRetryActivation) {
+        onRetryActivation();
+        return;
+      }
       const newAccount = qrlInstance?.accounts.create();
       onAccountCreated(newAccount);
     };
@@ -39,7 +54,11 @@ const StartAccountCreation = observer(
             </CardDescription>
           </CardHeader>
           <CardFooter>
-            <Button className="w-full" onClick={onAddAccount}>
+            <Button
+              className="w-full"
+              disabled={isCreating}
+              onClick={onAddAccount}
+            >
               <Plus className="mr-2 h-4 w-4" />
               {t('createAccount.button')}
             </Button>

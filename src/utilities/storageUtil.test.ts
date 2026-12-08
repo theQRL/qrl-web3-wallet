@@ -65,8 +65,8 @@ const clearStore = (store: Record<string, any>) => {
   for (const k of Object.keys(store)) delete store[k];
 };
 
-const ACCOUNT = "Q20B714091cF2a62DADda2847803e3f1B9D2D3779";
-const ACCOUNT_2 = "Q20fB08fF1f1376A14C055E9F56df80563E16722b";
+const ACCOUNT = "Q0000000000000000000000000000000000000000000000000000000020B714091cF2a62DADda2847803e3f1B9D2D377900000000000000000000000000000000";
+const ACCOUNT_2 = "Q0000000000000000000000000000000000000000000000000000000020fB08fF1f1376A14C055E9F56df80563E16722b00000000000000000000000000000000";
 
 const makeTxEntry = (
   overrides: Partial<TransactionHistoryEntry> = {},
@@ -77,7 +77,7 @@ const makeTxEntry = (
   amount: 2.5,
   tokenSymbol: "QRL",
   tokenName: "QRL",
-  isZrc20Token: false,
+  isQrc20Token: false,
   tokenContractAddress: "",
   tokenDecimals: 18,
   transactionHash: "0xtxhash1",
@@ -274,6 +274,15 @@ describe("StorageUtil", () => {
       expect(result.chainId).toBe("0x2");
     });
 
+    it("applies edits to the default chain before any chain switch", async () => {
+      const editedUrl = "https://edited.example.org/rpc";
+      await StorageUtil.setAllBlockChains([
+        { ...chain1, defaultRpcUrl: editedUrl },
+      ] as any);
+      const result = await StorageUtil.getActiveBlockChain();
+      expect(result.defaultRpcUrl).toBe(editedUrl);
+    });
+
     it("should return default blockchain when active not found", async () => {
       await StorageUtil.setActiveBlockChain("0x999");
       const result = await StorageUtil.getActiveBlockChain();
@@ -349,7 +358,7 @@ describe("StorageUtil", () => {
 
     it("should store token details", async () => {
       const tokenDetails = {
-        isZrc20Token: true,
+        isQrc20Token: true,
         tokenContractAddress: "0xtoken",
         tokenDecimals: 18,
         tokenImage: "img.png",
@@ -428,7 +437,7 @@ describe("StorageUtil", () => {
   // ── DApps request data (session storage) ───────────────────
 
   describe("DApps request data", () => {
-    const requestData = { method: "qrl_requestAccounts" } as any;
+    const requestData = { method: "qrl_requestAccounts", requestId: "request-1" };
 
     it("should store and retrieve DApp request data", async () => {
       await StorageUtil.setDAppsRequestData(requestData);
@@ -441,9 +450,15 @@ describe("StorageUtil", () => {
       expect(result).toBeUndefined();
     });
 
+    it("preserves a request owned by a different approval", async () => {
+      await StorageUtil.setDAppsRequestData(requestData);
+      await StorageUtil.clearDAppsRequestData("previous-request");
+      expect(await StorageUtil.getDAppsRequestData()).toEqual(requestData);
+    });
+
     it("should clear DApp request data", async () => {
       await StorageUtil.setDAppsRequestData(requestData);
-      await StorageUtil.clearDAppsRequestData();
+      await StorageUtil.clearDAppsRequestData(requestData.requestId);
       const result = await StorageUtil.getDAppsRequestData();
       expect(result).toBeUndefined();
     });
@@ -466,6 +481,13 @@ describe("StorageUtil", () => {
       );
       expect(result?.urlOrigin).toBe("https://example.com");
       expect(result?.accounts).toEqual([ACCOUNT]);
+    });
+
+    it("rejects a grant without an identifiable origin", async () => {
+      await expect(
+        StorageUtil.setDAppsConnectedAccountsData({ ...connectedData, urlOrigin: "null" }),
+      ).rejects.toThrow("Cannot store dApp permissions without an origin.");
+      await expect(StorageUtil.getDAppsConnectedAccountsData("null")).resolves.toBeUndefined();
     });
 
     it("should return undefined for unknown origin", async () => {
@@ -555,7 +577,7 @@ describe("StorageUtil", () => {
     it("should return undefined for unknown ledger address", async () => {
       await StorageUtil.setLedgerAccounts([ledgerAccount1]);
       const result = await StorageUtil.getLedgerAccountByAddress(
-        "Q0000000000000000000000000000000000000000",
+        "Q00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
       );
       expect(result).toBeUndefined();
     });

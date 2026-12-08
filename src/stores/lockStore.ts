@@ -1,49 +1,140 @@
 import {
   DecryptedKeyType,
   EncryptAccountType,
+  KEEP_ALIVE_SESSION_KEY,
+  LOCK_CLEANUP_FAILED,
   LOCK_MANAGER_MESSAGES,
 } from "@/scripts/lockManager/lockManager";
 import type {
   ChangePasswordWorkerResponse,
 } from "@/scripts/workers/changePasswordWorker";
-import StorageUtil, { LockState } from "@/utilities/storageUtil";
+import StorageUtil, {
+  LockState,
+  PRICE_CACHE_IDENTIFIER,
+  type StorageSchemaState,
+} from "@/utilities/storageUtil";
 import { KeyStore, Web3BaseWalletAccount } from "@theqrl/web3";
 import { action, makeAutoObservable, runInAction } from "mobx";
 import browser from "webextension-polyfill";
 
 const PORT_RECONNECT_DELAY = 1000;
 
+// Storage keys written by automated background traffic: a storage change
+// limited to these keys must not trigger readLockState() (which pings the
+// SW and can run the RESTORE_DECRYPTED_KEYS path), or the periodic price
+// refresh and the ~30s keep-alive tick would keep this store asking the
+// service worker for the lock state for no user activity at all. The
+// session-storage decrypted-keys backup itself is deliberately NOT in this
+// set: a change there is how one surface learns another surface just
+// unlocked (or locked) the wallet, and must still drive readLockState().
+const AUTOMATED_LOCAL_STORAGE_KEYS = new Set([PRICE_CACHE_IDENTIFIER]);
+const AUTOMATED_SESSION_STORAGE_KEYS = new Set([KEEP_ALIVE_SESSION_KEY]);
+
+// The service worker's answer to RESTORE_DECRYPTED_KEYS: whether it took
+// the keys this window offered.
+const wasTaken = (answer: unknown) =>
+  typeof answer === "object" &&
+  answer !== null &&
+  "success" in answer &&
+  answer.success === true;
+
+// Thrown by changePassword when the stored keystores changed while it ran,
+// so it changed nothing; the user can try again.
+export const PASSWORD_CHANGE_INTERRUPTED = "PASSWORD_CHANGE_INTERRUPTED";
+
+// The service worker's report that it locked the wallet and one of its
+// cleanup steps failed; see LockManager.lock().
+const isCleanupReport = (error: unknown) =>
+  error instanceof Error && error.message.includes(LOCK_CLEANUP_FAILED);
+
+// At most one USER_ACTIVITY ping per this many ms, so a user actively
+// moving the mouse or typing in an open surface does not flood the SW with
+// messages; see registerActivityPing().
+const ACTIVITY_PING_THROTTLE_MS = 30_000;
+
 class LockStore {
   hasPasswordSet = true;
   isLoading = true;
   isLocked = true;
+  /**
+   * Whether the stored wallet is one this build opens. For "outdated" the
+   * fresh-wallet screen is the only screen shown.
+   */
+  storageState: StorageSchemaState | "checking" = "checking";
+  /**
+   * True while the first-run onboarding is on screen in this page. The wallet
+   * reads as unlocked as soon as the first keystore is written, but the
+   * onboarding still has steps to show (recovery phrase download and its
+   * confirmation), so the screen must not switch to the wallet yet.
+   */
+  isOnboarding = false;
   private keepAlivePort?: browser.Runtime.Port;
   /**
-   * Cached copy of decrypted keys so the popup can re-send them to the SW
+   * Cached copy of decrypted keys so the popup can offer them to the SW
    * if Chrome restarts it (losing its in-memory state).  Cleared on lock().
+   * The password is not kept here: see getWalletPassword().
    */
   private cachedKeys?: DecryptedKeyType[];
-  /**
-   * Wallet password held in popup memory only — paired with cachedKeys so
-   * the popup can re-arm the SW after a Chrome-driven restart without
-   * re-prompting the user. Stored separately from `cachedKeys` so leaks of
-   * either store do not necessarily leak both.
-   */
-  private cachedPassword?: string;
+  /** Timestamp of the last USER_ACTIVITY ping sent, for throttling. */
+  private lastActivityPingAt = 0;
 
   constructor() {
     makeAutoObservable(this, {
+      setOnboarding: action.bound,
       getWalletPassword: action.bound,
       getMnemonicPhrases: action.bound,
+      getAccountSeed: action.bound,
       encryptAccount: action.bound,
       changePassword: action.bound,
       readLockState: action.bound,
+      resetOutdatedStorage: action.bound,
       lock: action.bound,
       unlock: action.bound,
     });
 
     this.connectKeepAlive();
     this.initialize();
+    this.registerActivityPing();
+  }
+
+  /**
+   * Auto-lock semantics: the wallet locks after N minutes with no user
+   * interaction in any open wallet surface (popup, side panel, or tab). A
+   * surface left open and actively used, clicking, typing, turning the
+   * wheel, or coming back to the tab, sends this throttled ping so the
+   * SW can tell that apart from an idle-but-open one. See lockManager.ts's
+   * USER_ACTIVITY message and its auto-lock activity allow-list.
+   *
+   * Only events of an input device count. "scroll" and "focus" also fire
+   * with nobody at the keyboard, when a list that refreshes moves the page
+   * or a dialog takes the focus, and would keep an idle wallet unlocked.
+   * Scrolling by hand arrives as a wheel, pointer or key event anyway.
+   */
+  private registerActivityPing() {
+    if (typeof document === "undefined") return;
+    const ping = () => {
+      // The service worker answers no lock request for a wallet stored by an
+      // earlier build, so none is sent from its screen.
+      if (this.storageState === "outdated") return;
+      const now = Date.now();
+      if (now - this.lastActivityPingAt < ACTIVITY_PING_THROTTLE_MS) {
+        return;
+      }
+      this.lastActivityPingAt = now;
+      browser.runtime
+        .sendMessage({ name: LOCK_MANAGER_MESSAGES.USER_ACTIVITY })
+        .catch(() => {
+          // SW not reachable right now - the next activity tick, or the
+          // keep-alive port reconnect, will retry. Not worth surfacing.
+        });
+    };
+    const passiveListener: AddEventListenerOptions = { passive: true };
+    document.addEventListener("pointerdown", ping, passiveListener);
+    document.addEventListener("keydown", ping, passiveListener);
+    document.addEventListener("wheel", ping, passiveListener);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") ping();
+    });
   }
 
   /**
@@ -77,6 +168,19 @@ class LockStore {
    * then start the storage listener.
    */
   private async initialize() {
+    const storageState = await this.readStorageState();
+    runInAction(() => {
+      this.storageState = storageState;
+    });
+    if (storageState === "outdated") {
+      // The service worker refuses every lock request until the old wallet
+      // is removed, so none is sent.
+      runInAction(() => {
+        this.isLoading = false;
+      });
+      return;
+    }
+
     // Give the port connection a moment to wake the SW
     await new Promise((r) => setTimeout(r, 200));
 
@@ -108,17 +212,60 @@ class LockStore {
     this.initializeStorageListener();
   }
 
+  private async readStorageState(): Promise<StorageSchemaState> {
+    try {
+      return await StorageUtil.getStorageSchemaState();
+    } catch {
+      // Storage that cannot be read fails in the usual flow, where the
+      // service worker decides.
+      return "current";
+    }
+  }
+
+  setOnboarding(isOnboarding: boolean) {
+    this.isOnboarding = isOnboarding;
+  }
+
   initializeStorageListener() {
-    browser.storage.onChanged.addListener(async () => {
+    browser.storage.onChanged.addListener(async (changes, areaName) => {
+      const changedKeys = Object.keys(changes);
+      if (changedKeys.length === 0) return;
+      // Ignore storage changes that are entirely automated background
+      // traffic (the periodic price refresh, the ~30s keep-alive tick):
+      // reacting to them would poll the SW (readLockState) for no user
+      // activity at all, and the wallet would effectively never look idle
+      // while any surface stays open. See the constants above.
+      if (
+        areaName === "local" &&
+        changedKeys.every((key) => AUTOMATED_LOCAL_STORAGE_KEYS.has(key))
+      ) {
+        return;
+      }
+      if (
+        areaName === "session" &&
+        changedKeys.every((key) => AUTOMATED_SESSION_STORAGE_KEYS.has(key))
+      ) {
+        return;
+      }
       await this.readLockState();
     });
   }
 
-  async getWalletPassword() {
-    const password = await browser.runtime.sendMessage({
+  /**
+   * The service worker holds the password in memory only and loses it when
+   * Chrome restarts it, even though the decrypted keys come back from
+   * session storage (so the wallet still reads as unlocked). It rejects
+   * this message then, and the caller asks the user to unlock again.
+   *
+   * This window does not hand a copy of its own back. The service worker
+   * cannot check a password, and one that was changed in another window
+   * since this window unlocked would go under the next account: a wallet
+   * with keystores under two passwords does not unlock any more.
+   */
+  async getWalletPassword(): Promise<string> {
+    return await browser.runtime.sendMessage({
       name: LOCK_MANAGER_MESSAGES.GET_WALLET_PASSWORD,
     });
-    return password;
   }
 
   async getMnemonicPhrases(accountAddress: string) {
@@ -133,10 +280,28 @@ class LockStore {
     return mnemonicPhrases;
   }
 
+  async getAccountSeed(accountAddress: string) {
+    const decryptedKeys: DecryptedKeyType[] =
+      await browser.runtime.sendMessage({
+        name: LOCK_MANAGER_MESSAGES.GET_DECRYPTED_KEYS,
+      });
+    const accountKey = decryptedKeys?.find(
+      (key) => key?.address?.toLowerCase() === accountAddress?.toLowerCase(),
+    );
+    return accountKey?.seed ?? "";
+  }
+
   async encryptAccount(account: Web3BaseWalletAccount, password: string) {
+    // Never persist a keystore under an empty password. The service worker
+    // refuses this too; failing here as well keeps the guarantee visible at
+    // the call site and avoids a round trip for a request that can never
+    // succeed.
+    if (!password) {
+      throw new Error("Refusing to encrypt an account without a password");
+    }
     const accountData: EncryptAccountType = {
       seed: account?.seed ?? "",
-      password: password ?? "",
+      password,
     };
     await browser.runtime.sendMessage({
       name: LOCK_MANAGER_MESSAGES.ENCRYPT_ACCOUNT,
@@ -149,7 +314,10 @@ class LockStore {
    * re-encrypts them with the new password in a Web Worker, then persists the
    * new keystores and updates the in-memory keys in the service worker.
    *
-   * Returns true on success, false if the old password is wrong.
+   * Returns true on success, false if the old password is wrong. Throws
+   * PASSWORD_CHANGE_INTERRUPTED, and changes nothing, when the stored
+   * keystores changed while the new ones were derived (an account added in
+   * another window, say): writing the new list then would drop that change.
    */
   async changePassword(
     oldPassword: string,
@@ -158,8 +326,24 @@ class LockStore {
     const keyStores = await StorageUtil.getKeystores();
     if (!keyStores.length) return false;
 
-    const result = await new Promise<ChangePasswordWorkerResponse>(
-      (resolve) => {
+    // A change takes three key derivations per account, and nothing goes
+    // to the service worker while they run. The auto-lock counts user
+    // activity only, so the wallet says here that it is at work for the
+    // user: without this a long change is cut by the auto-lock, and its
+    // result would then open the wallet again.
+    const atWork = () => {
+      this.lastActivityPingAt = Date.now();
+      browser.runtime
+        .sendMessage({ name: LOCK_MANAGER_MESSAGES.USER_ACTIVITY })
+        .catch(() => {
+          // Not reachable right now; the next one follows.
+        });
+    };
+    atWork();
+    const whileAtWork = setInterval(atWork, ACTIVITY_PING_THROTTLE_MS);
+    let result: ChangePasswordWorkerResponse;
+    try {
+      result = await new Promise<ChangePasswordWorkerResponse>((resolve) => {
         const worker = new Worker(
           new URL(
             "../scripts/workers/changePasswordWorker.ts",
@@ -178,13 +362,28 @@ class LockStore {
           resolve({ success: false });
         };
         worker.postMessage({ keystores: keyStores, oldPassword, newPassword });
-      },
-    );
+      });
+    } finally {
+      clearInterval(whileAtWork);
+    }
 
     if (!result.success) return false;
 
-    // Persist re-encrypted keystores.
-    await StorageUtil.setKeystores(result.newKeystores);
+    // Persist re-encrypted keystores, in the service worker's keystore queue
+    // so the write is ordered with new accounts and with the upgrade an
+    // unlock may be writing at the same time (see unlock below). Only over
+    // the list the derivations started from: anything else in storage now
+    // was written meanwhile, under the old password, and would be lost.
+    const replacement = (await this.sendWithRetry({
+      name: LOCK_MANAGER_MESSAGES.REPLACE_KEYSTORES,
+      data: { keystores: result.newKeystores, expected: keyStores },
+    })) as { replaced?: boolean } | undefined;
+    // Refused: the stored keystores keep the old password, so the service
+    // worker must keep it too, or a later account would be stored under a
+    // password no other keystore has.
+    if (replacement?.replaced !== true) {
+      throw new Error(PASSWORD_CHANGE_INTERRUPTED);
+    }
 
     // Update in-memory keys + walletPassword in the service worker.
     const normalisedNewPassword = newPassword.normalize("NFC");
@@ -200,9 +399,20 @@ class LockStore {
       // Keys are persisted — SW will pick them up on next unlock.
     }
 
-    this.cachedKeys = result.newKeys as DecryptedKeyType[];
-    this.cachedPassword = normalisedNewPassword;
+    this.cachedKeys = result.newKeys;
     return true;
+  }
+
+  /**
+   * Asks the service worker to remove a wallet that an earlier build stored.
+   * Only the fresh-wallet screen calls this, after the user confirmed. It
+   * also resolves when there was nothing left to remove, and rejects when
+   * the wallet could not be removed.
+   */
+  async resetOutdatedStorage() {
+    await browser.runtime.sendMessage({
+      name: LOCK_MANAGER_MESSAGES.RESET_OUTDATED_STORAGE,
+    });
   }
 
   async readLockState() {
@@ -224,24 +434,24 @@ class LockStore {
         if (lockedTs > unlockedTs) {
           // Intentional lock (manual or auto-lock) — don't re-send
           this.cachedKeys = undefined;
-          this.cachedPassword = undefined;
         } else {
-          // SW restart — re-send cached keys (and password if known) to recover
+          // SW restart: offer the cached keys to recover. The service
+          // worker decides: one that locked the wallet itself refuses them,
+          // whatever the timestamps say here.
           try {
-            await browser.runtime.sendMessage({
-              name: LOCK_MANAGER_MESSAGES.SET_DECRYPTED_KEYS,
-              data: this.cachedPassword
-                ? {
-                    keys: this.cachedKeys,
-                    walletPassword: this.cachedPassword,
-                  }
-                : this.cachedKeys,
+            const offer: unknown = await browser.runtime.sendMessage({
+              name: LOCK_MANAGER_MESSAGES.RESTORE_DECRYPTED_KEYS,
+              data: this.cachedKeys,
             });
-            const recheck = await browser.runtime.sendMessage({
-              name: LOCK_MANAGER_MESSAGES.IS_LOCKED,
-            });
-            isLocked = recheck.isLocked;
-            hasPasswordSet = recheck.hasPasswordSet;
+            if (wasTaken(offer)) {
+              const recheck = await browser.runtime.sendMessage({
+                name: LOCK_MANAGER_MESSAGES.IS_LOCKED,
+              });
+              isLocked = recheck.isLocked;
+              hasPasswordSet = recheck.hasPasswordSet;
+            } else {
+              this.cachedKeys = undefined;
+            }
           } catch {
             // Re-send failed — accept the locked state
           }
@@ -256,17 +466,29 @@ class LockStore {
     }
   }
 
+  /**
+   * Locks the wallet. The service worker writes the LOCKED timestamp as a
+   * step of its own lock, so no window can see the wallet locked and
+   * the timestamp still missing because this one was slow to write it.
+   * The service worker clears the keys first and reports a failed cleanup
+   * step afterwards. The wallet is locked all the same, so that report is
+   * logged. A request that did not reach the service worker is another
+   * matter: it is sent again, and thrown when it still does not arrive.
+   */
   async lock() {
     this.cachedKeys = undefined;
-    this.cachedPassword = undefined;
-    await browser.runtime.sendMessage({
-      name: LOCK_MANAGER_MESSAGES.LOCK,
-    });
+    try {
+      await this.sendWithRetry({ name: LOCK_MANAGER_MESSAGES.LOCK });
+    } catch (error) {
+      if (!isCleanupReport(error)) throw error;
+      console.error("QrlWeb3Wallet: lock", error);
+    }
     const { isLocked } = await browser.runtime.sendMessage({
       name: LOCK_MANAGER_MESSAGES.IS_LOCKED,
     });
-    this.isLocked = isLocked;
-    StorageUtil.updateLockStateTimeStamp(LockState.LOCKED);
+    runInAction(() => {
+      this.isLocked = isLocked;
+    });
   }
 
   /**
@@ -281,7 +503,10 @@ class LockStore {
       try {
         return await browser.runtime.sendMessage(message);
       } catch (error) {
-        if (attempt === maxRetries) throw error;
+        // A cleanup report means the request arrived and was carried out
+        // (the wallet is locked): sending it again would lock again, and
+        // could end a session unlocked in another window meanwhile.
+        if (attempt === maxRetries || isCleanupReport(error)) throw error;
         this.connectKeepAlive();
         await new Promise((r) => setTimeout(r, 500 * attempt));
       }
@@ -341,10 +566,19 @@ class LockStore {
 
     // If the worker re-encrypted any keystores with stronger KDF parameters,
     // persist them in place of the previous keystores so the user benefits
-    // automatically without re-entering their password.
+    // automatically without re-entering their password. The service worker
+    // writes them only if storage still holds the keystores decrypted here:
+    // a password change or a new account from another window during the
+    // derivations wins, and the upgrade waits for the next unlock.
     if (workerResult.upgradedKeystores?.length) {
       try {
-        await StorageUtil.setKeystores(workerResult.upgradedKeystores);
+        await this.sendWithRetry({
+          name: LOCK_MANAGER_MESSAGES.REPLACE_KEYSTORES,
+          data: {
+            keystores: workerResult.upgradedKeystores,
+            expected: keyStores,
+          },
+        });
       } catch (error) {
         console.warn(
           "QrlWeb3Wallet: failed to persist upgraded keystores",
@@ -375,9 +609,9 @@ class LockStore {
         this.isLocked = isLocked;
       });
       if (!isLocked) {
+        // The service worker wrote the UNLOCKED timestamp when it took the
+        // keys.
         this.cachedKeys = decryptedKeys;
-        this.cachedPassword = normalisedPassword;
-        StorageUtil.updateLockStateTimeStamp(LockState.UNLOCKED);
         return true;
       }
     } catch {

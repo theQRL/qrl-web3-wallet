@@ -8,6 +8,9 @@ const DAppRequestWebsite = observer(() => {
   const { dAppRequestStore } = useStore();
   const { dAppRequestData } = dAppRequestStore;
 
+  // typescript-eslint misreads this cast as a no-op; it adds mainFrameOrigin,
+  // which the upstream senderData type lacks.
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
   const senderData = dAppRequestData?.requestData?.senderData as
     | {
         url?: string;

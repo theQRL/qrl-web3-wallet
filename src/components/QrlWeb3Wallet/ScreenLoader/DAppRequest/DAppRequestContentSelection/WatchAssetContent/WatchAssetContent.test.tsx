@@ -26,7 +26,7 @@ describe("WatchAssetContent", () => {
       dAppRequestStore: { dAppRequestData: { params: [{ options: {} }] } },
       qrlStore: {
         activeAccount: {
-          accountAddress: "Q20B714091cF2a62DADda2847803e3f1B9D2D3779",
+          accountAddress: "Q0000000000000000000000000000000000000000000000000000000020B714091cF2a62DADda2847803e3f1B9D2D377900000000000000000000000000000000",
         },
       },
     }),
@@ -45,7 +45,7 @@ describe("WatchAssetContent", () => {
     expect(screen.getByText("Mocked Chain Badge")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Here is a request to add an ZRC20 token to the wallet.",
+        "Here is a request to add a QRC-20 token to the wallet.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("Mocked Watch Asset Info")).toBeInTheDocument();
