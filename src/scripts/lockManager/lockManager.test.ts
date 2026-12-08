@@ -1428,3 +1428,173 @@ describe("LockManager – keep-alive & auto-lock", () => {
     });
   });
 });
+
+describe("LockManager – keystore replacement", () => {
+  const put = (addresses: string[]) => {
+    localStore["KEYSTORES"] = JSON.stringify(
+      addresses.map((address) => ({ address })),
+    );
+  };
+  const storedAddresses = () =>
+    (JSON.parse(localStore["KEYSTORES"]) as { address: string }[]).map(
+      (keystore) => keystore.address,
+    );
+
+  beforeEach(() => {
+    clearStore(localStore);
+    clearStore(sessionStore);
+    localStore["STORAGE_SCHEMA_VERSION"] = STORAGE_SCHEMA_VERSION;
+    restartWorker();
+  });
+
+  it("writes an unlock's upgraded keystores while storage still holds what it read", async () => {
+    put(["Qaaa", "Qbbb"]);
+    const read = await StorageUtil.getKeystores();
+
+    const result = await LockManager.lockManagerListener({
+      name: LOCK_MANAGER_MESSAGES.REPLACE_KEYSTORES,
+      data: {
+        keystores: [{ address: "Qaaa-upgraded" }, { address: "Qbbb" }],
+        expected: read,
+      },
+    });
+
+    expect(result).toEqual({ replaced: true });
+    expect(storedAddresses()).toEqual(["Qaaa-upgraded", "Qbbb"]);
+  });
+
+  it("leaves a password change made during the unlock in place", async () => {
+    // Both keystores opened under the old password; meanwhile another
+    // window saved them under a new one. Writing the upgrade now would put
+    // the wallet back under the old password.
+    put(["Qaaa", "Qbbb"]);
+    const read = await StorageUtil.getKeystores();
+    await LockManager.replaceKeystores({
+      keystores: [{ address: "Qaaa-new-password" }, { address: "Qbbb-new-password" }] as any,
+    });
+
+    const result = await LockManager.replaceKeystores({
+      keystores: [{ address: "Qaaa-upgraded" }, { address: "Qbbb" }] as any,
+      expected: read,
+    });
+
+    expect(result).toEqual({ replaced: false });
+    expect(storedAddresses()).toEqual(["Qaaa-new-password", "Qbbb-new-password"]);
+  });
+
+  it("keeps an account added during the unlock", async () => {
+    put(["Qaaa"]);
+    const read = await StorageUtil.getKeystores();
+    mockEncrypt.mockResolvedValueOnce({ address: "Qnew" });
+    await LockManager.setDecryptedKeysFromPopup({
+      keys: MOCK_KEYS,
+      walletPassword: "pw",
+    });
+    await LockManager.encryptAccount({ seed: "" as any, password: "pw" });
+
+    const result = await LockManager.replaceKeystores({
+      keystores: [{ address: "Qaaa-upgraded" }] as any,
+      expected: read,
+    });
+
+    expect(result).toEqual({ replaced: false });
+    expect(storedAddresses()).toEqual(["Qaaa", "Qnew"]);
+    await LockManager.lock();
+  });
+
+  it("waits for an account write already in the queue, then sees its account", async () => {
+    put(["Qaaa"]);
+    const read = await StorageUtil.getKeystores();
+    mockEncrypt.mockResolvedValueOnce({ address: "Qnew" });
+    // The account write is held inside the queue, between its read of the
+    // stored list and its write.
+    let releaseWrite: () => void = () => undefined;
+    const writeGate = new Promise<void>((resolve) => {
+      releaseWrite = resolve;
+    });
+    let writeStarted: () => void = () => undefined;
+    const started = new Promise<void>((resolve) => {
+      writeStarted = resolve;
+    });
+    const original = StorageUtil.setKeystores.bind(StorageUtil);
+    const spy = vi
+      .spyOn(StorageUtil, "setKeystores")
+      .mockImplementationOnce(async (keystores) => {
+        writeStarted();
+        await writeGate;
+        return original(keystores);
+      });
+    await LockManager.setDecryptedKeysFromPopup({
+      keys: MOCK_KEYS,
+      walletPassword: "pw",
+    });
+    const adding = LockManager.encryptAccount({ seed: "" as any, password: "pw" });
+    await started;
+
+    const replacing = LockManager.replaceKeystores({
+      keystores: [{ address: "Qaaa-upgraded" }] as any,
+      expected: read,
+    });
+    releaseWrite();
+    await adding;
+
+    await expect(replacing).resolves.toEqual({ replaced: false });
+    expect(storedAddresses()).toEqual(["Qaaa", "Qnew"]);
+    spy.mockRestore();
+    await LockManager.lock();
+  });
+
+  it("refuses to replace the keystores with an empty list", async () => {
+    put(["Qaaa"]);
+
+    await expect(
+      LockManager.replaceKeystores({ keystores: [] }),
+    ).rejects.toThrow("Refusing to replace the keystores with an empty list");
+    expect(storedAddresses()).toEqual(["Qaaa"]);
+  });
+});
+
+describe("LockManager – pending dApp transactions", () => {
+  beforeEach(() => {
+    clearStore(localStore);
+    restartWorker();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const entry = {
+    id: "0xhash",
+    transactionHash: "0xhash",
+    pendingStatus: "pending",
+  } as any;
+
+  it("stores a pending entry for the account that sent it", async () => {
+    const write = vi
+      .spyOn(StorageUtil, "setTransactionHistoryEntry")
+      .mockResolvedValue(undefined);
+
+    const result = await LockManager.lockManagerListener({
+      name: LOCK_MANAGER_MESSAGES.RECORD_PENDING_TRANSACTION,
+      data: { accountAddress: "Qsender", entry },
+    });
+
+    expect(result).toEqual({ success: true });
+    expect(write).toHaveBeenCalledWith("Qsender", entry);
+  });
+
+  it.each([
+    ["a settled entry", { accountAddress: "Qsender", entry: { ...entry, pendingStatus: "confirmed" } }],
+    ["no account", { accountAddress: "", entry }],
+    ["no hash", { accountAddress: "Qsender", entry: { ...entry, transactionHash: "" } }],
+  ])("refuses %s", async (_label, data) => {
+    const write = vi
+      .spyOn(StorageUtil, "setTransactionHistoryEntry")
+      .mockResolvedValue(undefined);
+
+    await expect(
+      LockManager.recordPendingTransaction(data as any),
+    ).rejects.toThrow("Refusing a pending transaction entry that is not one");
+    expect(write).not.toHaveBeenCalled();
+  });
+});

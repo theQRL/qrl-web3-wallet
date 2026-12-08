@@ -362,8 +362,13 @@ class LockStore {
 
     if (!result.success) return false;
 
-    // Persist re-encrypted keystores.
-    await StorageUtil.setKeystores(result.newKeystores);
+    // Persist re-encrypted keystores, in the service worker's keystore queue
+    // so the write is ordered with new accounts and with the upgrade an
+    // unlock may be writing at the same time (see unlock below).
+    await this.sendWithRetry({
+      name: LOCK_MANAGER_MESSAGES.REPLACE_KEYSTORES,
+      data: { keystores: result.newKeystores },
+    });
 
     // Update in-memory keys + walletPassword in the service worker.
     const normalisedNewPassword = newPassword.normalize("NFC");
@@ -543,10 +548,19 @@ class LockStore {
 
     // If the worker re-encrypted any keystores with stronger KDF parameters,
     // persist them in place of the previous keystores so the user benefits
-    // automatically without re-entering their password.
+    // automatically without re-entering their password. The service worker
+    // writes them only if storage still holds the keystores decrypted here:
+    // a password change or a new account from another window during the
+    // derivations wins, and the upgrade waits for the next unlock.
     if (workerResult.upgradedKeystores?.length) {
       try {
-        await StorageUtil.setKeystores(workerResult.upgradedKeystores);
+        await this.sendWithRetry({
+          name: LOCK_MANAGER_MESSAGES.REPLACE_KEYSTORES,
+          data: {
+            keystores: workerResult.upgradedKeystores,
+            expected: keyStores,
+          },
+        });
       } catch (error) {
         console.warn(
           "QrlWeb3Wallet: failed to persist upgraded keystores",

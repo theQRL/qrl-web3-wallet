@@ -3,7 +3,7 @@ import withSuspense from "@/functions/withSuspense";
 import { useStore } from "@/stores/store";
 import { Web3BaseWalletAccount } from "@theqrl/web3";
 import { observer } from "mobx-react-lite";
-import { lazy, useState } from "react";
+import { lazy, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import StartAccountCreation from "./StartAccountCreation/StartAccountCreation";
 import AccountCreationSuccess from "./AccountCreationSuccess/AccountCreationSuccess";
@@ -28,34 +28,47 @@ const CreateAccount = observer(() => {
   const [hasAccountCreated, setHasAccountCreated] = useState(false);
   const [hasMnemonicNoted, setHasMnemonicNoted] = useState(false);
   const [finalizeError, setFinalizeError] = useState("");
+  // One account at a time. Taken before the first await, so a second click
+  // cannot start another account whose setAccount lands while the first is
+  // still being stored; the screen would then show one account's recovery
+  // phrases for another. Released on failure, so the user can try again.
+  const isFinalizingRef = useRef(false);
+  const [isFinalizing, setIsFinalizing] = useState(false);
 
   const onAccountCreated = async (account?: Web3BaseWalletAccount) => {
     window.scrollTo(0, 0);
-    if (account) {
-      // Fail closed before touching storage: the wallet can read as
-      // unlocked (its decrypted keys self-healed from session storage
-      // after a service-worker restart) while the memory-only wallet
-      // password is gone. Checking it first means a spent session never
-      // gets as far as setActiveAccount, so the new account is never left
-      // pointing at a keystore that was never written.
-      let password: string;
-      try {
-        password = await getWalletPassword();
-      } catch {
-        setFinalizeError(t("account.passwordUnavailable"));
-        return;
-      }
-      setAccount(account);
-      try {
-        await encryptAccount(account, password);
-      } catch {
-        setFinalizeError(t("account.passwordUnavailable"));
-        return;
-      }
-      await setActiveAccount(account?.address);
-      setFinalizeError("");
-      setHasAccountCreated(true);
+    if (!account || isFinalizingRef.current) return;
+    isFinalizingRef.current = true;
+    setIsFinalizing(true);
+    const release = () => {
+      isFinalizingRef.current = false;
+      setIsFinalizing(false);
+    };
+    // Fail closed before touching storage: the wallet can read as
+    // unlocked (its decrypted keys self-healed from session storage
+    // after a service-worker restart) while the memory-only wallet
+    // password is gone. Checking it first means a spent session never
+    // gets as far as setActiveAccount, so the new account is never left
+    // pointing at a keystore that was never written.
+    let password: string;
+    try {
+      password = await getWalletPassword();
+    } catch {
+      setFinalizeError(t("account.passwordUnavailable"));
+      release();
+      return;
     }
+    setAccount(account);
+    try {
+      await encryptAccount(account, password);
+    } catch {
+      setFinalizeError(t("account.passwordUnavailable"));
+      release();
+      return;
+    }
+    await setActiveAccount(account?.address);
+    setFinalizeError("");
+    setHasAccountCreated(true);
   };
 
   const onMnemonicNoted = () => {
@@ -83,7 +96,10 @@ const CreateAccount = observer(() => {
                 <AlertDescription>{finalizeError}</AlertDescription>
               </Alert>
             )}
-            <StartAccountCreation onAccountCreated={onAccountCreated} />
+            <StartAccountCreation
+              onAccountCreated={onAccountCreated}
+              isCreating={isFinalizing}
+            />
           </>
         )}
       </div>

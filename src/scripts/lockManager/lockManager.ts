@@ -1,5 +1,6 @@
 import StorageUtil, { LockState } from "@/utilities/storageUtil";
-import { Bytes } from "@theqrl/web3";
+import type { TransactionHistoryEntry } from "@/types/transactionHistory";
+import { Bytes, KeyStore } from "@theqrl/web3";
 import { decrypt, encrypt } from "@theqrl/web3-qrl-accounts";
 import { getMnemonicFromHexSeed } from "@/functions/getMnemonicFromHexSeed";
 import { EXTENSION_MESSAGES } from "../constants/streamConstants";
@@ -26,6 +27,21 @@ export const KEEP_ALIVE_SESSION_KEY = "keepAlive";
 export type EncryptAccountType = {
   seed: Bytes;
   password: string;
+};
+
+// REPLACE_KEYSTORES payload. With `expected`, the stored list is replaced
+// only while it is still exactly `expected`, the list the window read before
+// its key derivations; without it, the list is replaced as it stands.
+export type ReplaceKeystoresPayload = {
+  keystores: KeyStore[];
+  expected?: KeyStore[];
+};
+
+// RECORD_PENDING_TRANSACTION payload: a dApp transaction the node has
+// accepted, stored as pending for the account that sent it.
+export type RecordPendingTransactionPayload = {
+  accountAddress: string;
+  entry: TransactionHistoryEntry;
 };
 
 export type DecryptedKeyType = {
@@ -61,6 +77,14 @@ export const LOCK_MANAGER_MESSAGES = {
   UPDATE_AUTO_LOCK: "LOCK_MANAGER_UPDATE_AUTO_LOCK",
   SEND_TX_NOTIFICATION: "SEND_TX_NOTIFICATION",
   RESET_OUTDATED_STORAGE: "RESET_OUTDATED_STORAGE",
+  // A window writes a whole new keystore list (a password change, or the
+  // stronger KDF parameters an unlock applies) through the same queue as
+  // new accounts. See replaceKeystores().
+  REPLACE_KEYSTORES: "LOCK_MANAGER_REPLACE_KEYSTORES",
+  // An approval window hands over the pending history entry of a dApp
+  // transaction the node has accepted. The worker writes it, so the entry is
+  // kept when the window closes right after answering the dApp.
+  RECORD_PENDING_TRANSACTION: "LOCK_MANAGER_RECORD_PENDING_TRANSACTION",
   // A throttled ping the open surfaces send on pointer/keyboard/focus
   // activity, purely so the auto-lock timer can tell "the user is actively
   // using an open surface" apart from automated traffic (keep-alive ticks,
@@ -499,6 +523,63 @@ class LockManager {
     return result;
   }
 
+  /**
+   * Replaces the stored keystore list in the keystore queue, so it is
+   * ordered with new accounts and with every other replacement.
+   *
+   * An unlock that re-encrypted keystores with stronger KDF parameters
+   * passes the list it decrypted as `expected`. Its derivations take
+   * seconds, and meanwhile another window may have changed the password or
+   * added an account; writing the upgraded list then would put the wallet
+   * back under the old password or drop the account. So the list is written
+   * only while storage still holds exactly what the unlock read, and is
+   * otherwise left alone: the unlock itself has succeeded either way, and
+   * the upgrade is tried again at the next one.
+   */
+  static async replaceKeystores(
+    payload: ReplaceKeystoresPayload,
+  ): Promise<{ replaced: boolean }> {
+    const { keystores, expected } = payload ?? {};
+    if (!Array.isArray(keystores) || keystores.length === 0) {
+      throw new Error("Refusing to replace the keystores with an empty list");
+    }
+    if (expected !== undefined && !Array.isArray(expected)) {
+      throw new Error("The expected keystore list is not a list");
+    }
+    return this.queueKeystoreOp(async () => {
+      if (expected !== undefined) {
+        const stored = await StorageUtil.getKeystores();
+        if (JSON.stringify(stored) !== JSON.stringify(expected)) {
+          return { replaced: false };
+        }
+      }
+      await StorageUtil.setKeystores(keystores);
+      return { replaced: true };
+    });
+  }
+
+  /**
+   * Stores the pending history entry of a dApp transaction. Only a pending
+   * entry is taken: its outcome is filled in later by the window, or by the
+   * history's own poller.
+   */
+  static async recordPendingTransaction(
+    payload: RecordPendingTransactionPayload,
+  ) {
+    const { accountAddress, entry } = payload ?? {};
+    if (
+      typeof accountAddress !== "string" ||
+      !accountAddress ||
+      typeof entry?.transactionHash !== "string" ||
+      !entry.transactionHash ||
+      entry.pendingStatus !== "pending"
+    ) {
+      throw new Error("Refusing a pending transaction entry that is not one");
+    }
+    await StorageUtil.setTransactionHistoryEntry(accountAddress, entry);
+    return { success: true };
+  }
+
   static async encryptAccount(accountData: EncryptAccountType) {
     const { password: rawPassword, seed } = accountData;
     const password = rawPassword.normalize("NFC");
@@ -679,6 +760,12 @@ class LockManager {
       result = LockManager.getWalletPassword();
     } else if (message.name === LOCK_MANAGER_MESSAGES.ENCRYPT_ACCOUNT) {
       result = await LockManager.encryptAccount(message?.data ?? {});
+    } else if (message.name === LOCK_MANAGER_MESSAGES.REPLACE_KEYSTORES) {
+      result = await LockManager.replaceKeystores(message?.data);
+    } else if (
+      message.name === LOCK_MANAGER_MESSAGES.RECORD_PENDING_TRANSACTION
+    ) {
+      result = await LockManager.recordPendingTransaction(message?.data);
     } else if (message.name === LOCK_MANAGER_MESSAGES.USER_ACTIVITY) {
       result = { success: true };
     }

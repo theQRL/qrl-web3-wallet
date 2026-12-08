@@ -96,6 +96,27 @@ describe("FreshWallet", () => {
     expect(resetButton).toBeEnabled();
   });
 
+  it("offers no removal while the backup export is still running", async () => {
+    let finishExport!: () => void;
+    exportWalletBackup.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finishExport = resolve;
+        }),
+    );
+    const { exportButton, resetButton, confirm } = renderScreen();
+    await userEvent.click(confirm);
+    expect(resetButton).toBeEnabled();
+
+    await userEvent.click(exportButton);
+    expect(resetButton).toBeDisabled();
+
+    finishExport();
+    await waitFor(() => {
+      expect(resetButton).toBeEnabled();
+    });
+  });
+
   it("reports a failed export", async () => {
     exportWalletBackup.mockRejectedValue(new Error("no storage"));
     const { exportButton } = renderScreen();

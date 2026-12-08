@@ -601,7 +601,7 @@ describe("QrlSendTransactionForContent", () => {
           },
           addToResponseData: mockAddToResponseData,
           transactionHistoryStore: {
-            addTransaction: mockAddTransaction,
+            recordPendingTransaction: mockAddTransaction,
             updateTransaction: mockUpdateTransaction,
           },
         }),
@@ -673,6 +673,88 @@ describe("QrlSendTransactionForContent", () => {
       });
     });
 
+    it("should answer the dApp without waiting for the history write, and update the entry only after it", async () => {
+      let resolveReceipt!: (receipt: Record<string, unknown>) => void;
+      const receiptPromise = new Promise<Record<string, unknown>>(
+        (resolve) => {
+          resolveReceipt = resolve;
+        },
+      );
+      const mockSendSignedTransaction = vi
+        .fn<any>()
+        .mockImplementation(() =>
+          attachEmitter(receiptPromise, "0xslowhistoryhash"),
+        );
+      const mockAddToResponseData = vi.fn();
+      let finishHistoryWrite!: () => void;
+      const mockRecordPending = vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            finishHistoryWrite = resolve;
+          }),
+      );
+      const mockUpdateTransaction = vi.fn(async () => {});
+
+      renderComponent(
+        createStoreWithCallback({
+          qrlStore: {
+            qrlInstance: {
+              getGasPrice: async () => BigInt(1000),
+              getTransactionCount: async () => 0,
+              getChainId: async () => 1,
+              accounts: {
+                signTransaction: async () => ({
+                  rawTransaction: "0xsignedraw",
+                }),
+              },
+              sendSignedTransaction: mockSendSignedTransaction,
+            } as any,
+          },
+          addToResponseData: mockAddToResponseData,
+          transactionHistoryStore: {
+            recordPendingTransaction: mockRecordPending,
+            updateTransaction: mockUpdateTransaction,
+          },
+        }),
+        { transactionType: SEND_TRANSACTION_TYPES.QRL_TRANSFER },
+      );
+
+      // The callback returns, so the dApp is answered, while the history
+      // write is still pending.
+      await act(async () => {
+        await capturedPermissionCallback!(true);
+      });
+      expect(mockAddToResponseData).toHaveBeenCalledWith({
+        transactionHash: "0xslowhistoryhash",
+      });
+      expect(mockRecordPending).toHaveBeenCalledTimes(1);
+
+      // A receipt that arrives first waits for the pending entry.
+      await act(async () => {
+        resolveReceipt({
+          transactionHash: "0xslowhistoryhash",
+          status: BigInt(1),
+          blockNumber: BigInt(1),
+          gasUsed: BigInt(21000),
+          effectiveGasPrice: BigInt(1),
+        });
+        await receiptPromise;
+      });
+      expect(mockUpdateTransaction).not.toHaveBeenCalled();
+
+      await act(async () => {
+        finishHistoryWrite();
+        await Promise.resolve();
+      });
+      await vi.waitFor(() => {
+        expect(mockUpdateTransaction).toHaveBeenCalledWith(
+          expect.any(String),
+          "0xslowhistoryhash",
+          expect.objectContaining({ pendingStatus: "confirmed" }),
+        );
+      });
+    });
+
     it("should update the pending history entry once the receipt resolves, while still open", async () => {
       let resolveReceipt!: (receipt: Record<string, unknown>) => void;
       const receiptPromise = new Promise<Record<string, unknown>>(
@@ -704,7 +786,7 @@ describe("QrlSendTransactionForContent", () => {
             } as any,
           },
           transactionHistoryStore: {
-            addTransaction: mockAddTransaction,
+            recordPendingTransaction: mockAddTransaction,
             updateTransaction: mockUpdateTransaction,
           },
         }),

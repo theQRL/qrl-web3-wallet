@@ -8,8 +8,8 @@ import AddQrlChainInfo from "./AddQrlChainInfo/AddQrlChainInfo";
 import { BlockchainBaseDataType } from "@/configuration/qrlBlockchainConfig";
 import StorageUtil from "@/utilities/storageUtil";
 import {
+  firstAcceptableUrl,
   includeChainForUrlOrigin,
-  isAcceptableUrl,
 } from "@/scripts/utils/restrictedMethodsMiddlewareUtils";
 
 const AddQrlChainContent = observer(() => {
@@ -38,8 +38,10 @@ const AddQrlChainContent = observer(() => {
           blockExplorerUrls: blockchain?.blockExplorerUrls,
           iconUrls: blockchain?.iconUrls,
           // The request is accepted when at least one URL is acceptable, so
-          // the live endpoint is the first URL that passes that check.
-          defaultRpcUrl: blockchain?.rpcUrls?.find(isAcceptableUrl) ?? "",
+          // the live endpoint is the first URL that passes that check, in
+          // the normalised form the check parsed (the HTTP provider refuses
+          // the surrounding whitespace that the check itself ignores).
+          defaultRpcUrl: firstAcceptableUrl(blockchain?.rpcUrls) ?? "",
           defaultBlockExplorerUrl: blockchain?.blockExplorerUrls?.[0] ?? "",
           defaultIconUrl: blockchain?.iconUrls?.[0] ?? "",
           isTestnet: false,

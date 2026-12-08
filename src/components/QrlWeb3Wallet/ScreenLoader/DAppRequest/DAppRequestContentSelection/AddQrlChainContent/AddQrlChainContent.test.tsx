@@ -143,6 +143,28 @@ describe("AddQrlChainContent", () => {
       },
     );
 
+    it("stores the URL without the whitespace the HTTP provider refuses", async () => {
+      const addChain = await approveWithRpcUrls([
+        " https://rpc.example/rpc ",
+        "https://other.example/rpc",
+      ]);
+
+      expect(addChain).toHaveBeenCalledWith(
+        expect.objectContaining({ defaultRpcUrl: "https://rpc.example/rpc" }),
+      );
+    });
+
+    it("skips a URL with credentials in it", async () => {
+      const addChain = await approveWithRpcUrls([
+        "https://user:secret@rpc.example/rpc",
+        "https://rpc.example/rpc",
+      ]);
+
+      expect(addChain).toHaveBeenCalledWith(
+        expect.objectContaining({ defaultRpcUrl: "https://rpc.example/rpc" }),
+      );
+    });
+
     it("keeps the first URL when it is acceptable", async () => {
       const addChain = await approveWithRpcUrls([
         "https://rpc.example/rpc",

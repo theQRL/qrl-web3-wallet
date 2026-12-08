@@ -229,7 +229,15 @@ export const revalidateAuthorizedDAppRequest = async (
   );
 };
 
-export const isAcceptableUrl = (urlString: string) => {
+/**
+ * Parses a URL a dApp offers for a chain and returns it in the normalised
+ * form `new URL` gives, or undefined when the wallet would not use it: HTTPS,
+ * or HTTP to localhost / 127.0.0.1, without credentials. Callers take the
+ * returned string, not the input: `new URL` trims surrounding whitespace that
+ * the HTTP provider refuses, so the input itself can pass this check and
+ * still not open.
+ */
+export const parseAcceptableUrl = (urlString: string): string | undefined => {
   try {
     const url = new URL(urlString);
 
@@ -237,19 +245,33 @@ export const isAcceptableUrl = (urlString: string) => {
       (url.protocol !== "http:" && url.protocol !== "https:") ||
       url.hostname.length === 0 ||
       url.pathname.length === 0 ||
-      url.hostname !== decodeURIComponent(url.hostname)
+      url.hostname !== decodeURIComponent(url.hostname) ||
+      url.username !== "" ||
+      url.password !== ""
     ) {
-      return false;
+      return undefined;
     }
 
-    return (
+    const isAllowed =
       url.hostname === "localhost" ||
       url.hostname === "127.0.0.1" ||
-      url.protocol === "https:"
-    );
+      url.protocol === "https:";
+    return isAllowed ? url.href : undefined;
   } catch {
-    return false;
+    return undefined;
   }
+};
+
+export const isAcceptableUrl = (urlString: string) =>
+  parseAcceptableUrl(urlString) !== undefined;
+
+/** The first of a chain's RPC URLs the wallet would use, normalised. */
+export const firstAcceptableUrl = (urls: readonly string[] = []) => {
+  for (const url of urls) {
+    const parsed = parseAcceptableUrl(url);
+    if (parsed !== undefined) return parsed;
+  }
+  return undefined;
 };
 
 const isStringList = (value: unknown): boolean =>

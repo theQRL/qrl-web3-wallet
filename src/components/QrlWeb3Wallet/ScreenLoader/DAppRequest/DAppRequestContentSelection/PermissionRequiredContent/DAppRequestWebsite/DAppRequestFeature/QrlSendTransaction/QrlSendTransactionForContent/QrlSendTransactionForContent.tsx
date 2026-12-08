@@ -141,10 +141,13 @@ const QrlSendTransactionForContent = observer(
         : 0;
     };
 
-    // Written as soon as the transaction is broadcast, so it shows up in
+    // Recorded as soon as the transaction is broadcast, so it shows up in
     // history (and is picked up by transactionHistoryStore's own
     // pending-transaction poller, see updatePendingTransactionHistory below)
-    // even if this approval surface closes before the receipt arrives.
+    // even if this approval surface closes before the receipt arrives. The
+    // service worker writes the entry: the message goes out synchronously
+    // here, so the write is not lost when this window closes right after
+    // answering the dApp.
     const recordPendingTransactionHistory = async ({
       from,
       to,
@@ -183,7 +186,7 @@ const QrlSendTransactionForContent = observer(
           pendingStatus: "pending",
           data: data ?? undefined,
         };
-        await transactionHistoryStore.addTransaction(from, entry);
+        await transactionHistoryStore.recordPendingTransaction(from, entry);
       } catch (error) {
         console.error(
           "QrlWeb3Wallet: Failed to record pending dApp transaction in history",
@@ -267,7 +270,12 @@ const QrlSendTransactionForContent = observer(
 
       addToResponseData({ transactionHash });
 
-      await recordPendingTransactionHistory({
+      // Not awaited: the dApp's answer goes out when this callback returns,
+      // and the node has already accepted the transaction. A history write
+      // that ran past the response deadline would turn that acceptance into
+      // a user rejection. The receipt update waits for the pending entry, so
+      // it never updates an entry that is not there yet.
+      const pendingEntryRecorded = recordPendingTransactionHistory({
         from,
         to,
         value,
@@ -278,6 +286,7 @@ const QrlSendTransactionForContent = observer(
 
       promiEvent.then(
         async (receipt) => {
+          await pendingEntryRecorded;
           await updatePendingTransactionHistory(
             from,
             transactionHash,

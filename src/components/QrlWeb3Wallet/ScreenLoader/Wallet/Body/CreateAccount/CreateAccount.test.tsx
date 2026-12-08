@@ -123,6 +123,71 @@ describe("CreateAccount", () => {
     expect(screen.queryByText("Keep this safe")).not.toBeInTheDocument();
   });
 
+  it("should store one account at a time, and allow a retry after a failure", async () => {
+    const created: string[] = [];
+    const encrypted: string[] = [];
+    let finishEncrypt!: () => void;
+    let failEncrypt!: () => void;
+    const account = (address: string) => ({
+      address,
+      seed: "",
+      sign: () => ({ messageHash: "", signature: "", message: "" }),
+      signTransaction: async () => ({
+        messageHash: "",
+        rawTransaction: "",
+        signature: "",
+        transactionHash: "",
+      }),
+      encrypt: async () => {
+        throw new Error("Not implemented");
+      },
+    });
+    renderComponent(
+      mockedStore({
+        lockStore: {
+          getWalletPassword: async () => "password",
+          encryptAccount: (acc: { address: string }) => {
+            encrypted.push(acc.address);
+            return new Promise<void>((resolve, reject) => {
+              finishEncrypt = resolve;
+              failEncrypt = () => reject(new Error("write failed"));
+            });
+          },
+        },
+        qrlStore: {
+          qrlInstance: {
+            accounts: {
+              create: () => {
+                const address = `Q${String(created.length)}`;
+                created.push(address);
+                return account(address);
+              },
+            },
+          },
+        },
+      }),
+    );
+    const createButton = screen.getByRole("button", { name: "Create account" });
+
+    await userEvent.click(createButton);
+    await waitFor(() => expect(encrypted).toEqual(["Q0"]));
+    // While the first account is stored, no second one can start.
+    expect(createButton).toBeDisabled();
+    await userEvent.click(createButton);
+    expect(encrypted).toEqual(["Q0"]);
+
+    // A failed write releases the guard, so the user can try again.
+    await act(async () => {
+      failEncrypt();
+    });
+    await waitFor(() => expect(createButton).toBeEnabled());
+    await userEvent.click(createButton);
+    await waitFor(() => expect(encrypted).toHaveLength(2));
+    await act(async () => {
+      finishEncrypt();
+    });
+  });
+
   it("should render the mnemonic display component once the account is created", async () => {
     renderComponent(
       mockedStore({

@@ -102,7 +102,9 @@ const FreshWallet = () => {
               className="w-full"
               type="button"
               variant="destructive"
-              disabled={!confirmed || resetting}
+              // Not while the backup export runs: removal would clear the
+              // storage it is still reading.
+              disabled={!confirmed || resetting || exporting}
               onClick={() => {
                 void startFresh();
               }}

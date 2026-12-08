@@ -45,6 +45,7 @@ class TransactionHistoryStore {
       pendingTransactions: computed,
       loadHistory: action.bound,
       addTransaction: action.bound,
+      recordPendingTransaction: action.bound,
       updateTransaction: action.bound,
       setFilter: action.bound,
       clearHistory: action.bound,
@@ -112,6 +113,22 @@ class TransactionHistoryStore {
         })
         .catch(() => {});
     }
+  }
+
+  /**
+   * Hands a pending dApp transaction to the service worker to store. The
+   * message is sent before this returns, so the entry is written even when
+   * the approval window closes before the worker answers. The returned
+   * promise settles once it is stored.
+   */
+  recordPendingTransaction(
+    accountAddress: string,
+    entry: TransactionHistoryEntry,
+  ): Promise<unknown> {
+    return browser.runtime.sendMessage({
+      name: LOCK_MANAGER_MESSAGES.RECORD_PENDING_TRANSACTION,
+      data: { accountAddress, entry },
+    });
   }
 
   async updateTransaction(
