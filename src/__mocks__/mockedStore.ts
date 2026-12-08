@@ -245,6 +245,7 @@ const mockedStoreValues: StoreType = {
     loadHistory: async (_accountAddress: string, _qrlInstance?: any) => {},
     addTransaction: async (_accountAddress: string, _entry: any) => {},
     recordPendingTransaction: async (_accountAddress: string, _entry: any) => {},
+    notifyTransactionOutcome: (_outcome: any) => {},
     updateTransaction: async (
       _accountAddress: string,
       _transactionHash: string,

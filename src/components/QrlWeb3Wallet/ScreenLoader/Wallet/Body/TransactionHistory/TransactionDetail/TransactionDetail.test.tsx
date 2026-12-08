@@ -364,6 +364,11 @@ describe("TransactionDetail", () => {
     });
 
     expect(mockSign).not.toHaveBeenCalled();
+    expect(
+      await screen.findByText(
+        "Could not retrieve account keys. Is the wallet unlocked?",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("should not call sendRawTransaction when signAndSend returns error", async () => {

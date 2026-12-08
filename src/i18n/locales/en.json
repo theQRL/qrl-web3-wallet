@@ -93,6 +93,7 @@
   "account.copy": "Copy",
   "account.done": "Done",
   "account.passwordUnavailable": "Your unlocked session expired. Nothing was saved. Unlock the wallet again and retry.",
+  "account.saveFailed": "The account could not be saved. Please try again.",
   "account.activationFailed": "The account was saved, but it could not be made the active account. Please try again.",
 
   "transfer.activeAccount": "Active account",
@@ -364,6 +365,12 @@
   "txDetail.estimating": "Estimating...",
   "txDetail.goBack": "Go Back",
   "txDetail.cancelTransaction": "Cancel Transaction",
+  "txDetail.broadcastError": "Broadcast error",
+  "txDetail.ledgerReplacementUnsupported": "Ledger replacement transactions are not yet supported.",
+  "txDetail.keysUnavailable": "Could not retrieve account keys. Is the wallet unlocked?",
+  "txDetail.noTransactionProduced": "Signing succeeded but no transaction was produced.",
+  "txDetail.speedUpFailed": "Speed up failed: {{error}}",
+  "txDetail.cancelFailed": "Cancel failed: {{error}}",
 
   "common.careful": "Careful!",
   "common.edit": "Edit",

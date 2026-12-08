@@ -62,7 +62,9 @@ const CreateAccount = observer(() => {
     try {
       await encryptAccount(account, password);
     } catch {
-      setFinalizeError(t("account.passwordUnavailable"));
+      // The password was there, so the session has not expired: storing
+      // the account failed, and whether any of it was written is unknown.
+      setFinalizeError(t("account.saveFailed"));
       release();
       return;
     }

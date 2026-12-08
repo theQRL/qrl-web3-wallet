@@ -108,6 +108,15 @@ describe("toTokenBaseUnits", () => {
     // Too large as well when it is written with decimal places, all zero.
     [`1${"0".repeat(79)}.0`, 0, "The amount is too large"],
     [`${"9".repeat(79)}.000`, 2, "The amount is too large"],
+    // 78 digits, but more than a uint256 holds.
+    ["9".repeat(78), 0, "The amount is too large"],
+    [`${"9".repeat(78)}.0`, 0, "The amount is too large"],
+    [(2n ** 256n).toString(), 0, "The amount is too large"],
+    [
+      "115792089237316195423570985008687907853269984665640564039457.584007913129639936",
+      18,
+      "The amount is too large",
+    ],
   ])(
     "refuses %s at once, whatever the size of its exponent",
     (amount, decimals, message) => {
@@ -119,8 +128,13 @@ describe("toTokenBaseUnits", () => {
     ["0e-100000000", 18, 0n],
     ["0.0e999999999", 18, 0n],
     ["1e59", 18, 10n ** 77n],
-    ["9".repeat(78), 0, BigInt("9".repeat(78))],
-    [`${"9".repeat(78)}.0`, 0, BigInt("9".repeat(78))],
+    [(2n ** 256n - 1n).toString(), 0, 2n ** 256n - 1n],
+    [`${(2n ** 256n - 1n).toString()}.0`, 0, 2n ** 256n - 1n],
+    [
+      "115792089237316195423570985008687907853269984665640564039457.584007913129639935",
+      18,
+      2n ** 256n - 1n,
+    ],
   ])(
     "converts %s at the edge of what a token amount can be",
     (amount, decimals, expected) => {

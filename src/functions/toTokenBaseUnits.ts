@@ -1,5 +1,15 @@
-// A uint256 has 78 decimal digits. An amount with more is no token amount.
+// A uint256 has at most 78 decimal digits. An amount with more is no token
+// amount, and is turned away before any number is built from it. One with
+// 78 digits can still be too large, so the value is checked as well.
 const MAX_BASE_UNIT_DIGITS = 78;
+const MAX_UINT256 = 2n ** 256n - 1n;
+
+const withinUint256 = (value: bigint): bigint => {
+  if (value > MAX_UINT256) {
+    throw new RangeError("The amount is too large");
+  }
+  return value;
+};
 
 /** One quanta is 10 ** 18 planck, as in the library's unit map. */
 export const QUANTA_DECIMALS = 18;
@@ -49,7 +59,7 @@ export const toTokenBaseUnits = (
     if (digits.length + shift > MAX_BASE_UNIT_DIGITS) {
       throw new RangeError("The amount is too large");
     }
-    return BigInt(digits) * 10n ** BigInt(shift);
+    return withinUint256(BigInt(digits) * 10n ** BigInt(shift));
   }
 
   // The point moves to the left: the digits it passes have to be zeros.
@@ -62,7 +72,7 @@ export const toTokenBaseUnits = (
   if (kept > MAX_BASE_UNIT_DIGITS) {
     throw new RangeError("The amount is too large");
   }
-  return BigInt(digits.slice(0, kept) || "0");
+  return withinUint256(BigInt(digits.slice(0, kept) || "0"));
 };
 
 /** Converts an amount of the native coin, in quanta, to planck. */

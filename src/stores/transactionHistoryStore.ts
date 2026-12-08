@@ -46,6 +46,7 @@ class TransactionHistoryStore {
       loadHistory: action.bound,
       addTransaction: action.bound,
       recordPendingTransaction: action.bound,
+      notifyTransactionOutcome: action.bound,
       updateTransaction: action.bound,
       setFilter: action.bound,
       clearHistory: action.bound,
@@ -101,18 +102,33 @@ class TransactionHistoryStore {
     await StorageUtil.setTransactionHistoryEntry(accountAddress, entry);
     await this.loadHistory(accountAddress);
     if (entry.pendingStatus === "confirmed" || entry.pendingStatus === "failed") {
-      browser.runtime
-        .sendMessage({
-          name: LOCK_MANAGER_MESSAGES.SEND_TX_NOTIFICATION,
-          data: {
-            status: entry.pendingStatus,
-            amount: entry.amount,
-            tokenSymbol: entry.tokenSymbol,
-            txHash: entry.transactionHash,
-          },
-        })
-        .catch(() => {});
+      this.notifyTransactionOutcome({
+        status: entry.pendingStatus,
+        amount: entry.amount,
+        tokenSymbol: entry.tokenSymbol,
+        txHash: entry.transactionHash,
+      });
     }
+  }
+
+  /**
+   * Asks the service worker to show the notification for a transaction that
+   * was mined (it honours the user's notification setting). Every path that
+   * learns an outcome sends it: an entry added already settled, the poller,
+   * and a dApp transaction whose receipt arrives while its window is open.
+   */
+  notifyTransactionOutcome(outcome: {
+    status: "confirmed" | "failed";
+    amount: number;
+    tokenSymbol: string;
+    txHash: string;
+  }) {
+    browser.runtime
+      .sendMessage({
+        name: LOCK_MANAGER_MESSAGES.SEND_TX_NOTIFICATION,
+        data: outcome,
+      })
+      .catch(() => {});
   }
 
   /**
@@ -186,17 +202,12 @@ class TransactionHistoryStore {
                 ).toString(),
               },
             );
-            browser.runtime
-              .sendMessage({
-                name: LOCK_MANAGER_MESSAGES.SEND_TX_NOTIFICATION,
-                data: {
-                  status: newStatus,
-                  amount: tx.amount,
-                  tokenSymbol: tx.tokenSymbol,
-                  txHash: tx.transactionHash,
-                },
-              })
-              .catch(() => {});
+            this.notifyTransactionOutcome({
+              status: newStatus,
+              amount: tx.amount,
+              tokenSymbol: tx.tokenSymbol,
+              txHash: tx.transactionHash,
+            });
           }
         } catch (error) {
           console.error(

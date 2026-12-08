@@ -142,6 +142,55 @@ describe("ImportAccount", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("should say the account could not be saved, not that the session expired, when storing it fails", async () => {
+    const setActiveAccount = vi.fn(async () => {});
+    renderComponent(
+      mockedStore({
+        lockStore: {
+          getWalletPassword: async () => "password",
+          encryptAccount: async () => {
+            throw new Error("storage write failed");
+          },
+        },
+        qrlStore: {
+          setActiveAccount,
+          qrlInstance: {
+            accounts: {
+              seedToAccount: () => ({
+                address: "Q2090E9F38771876FB6Fc51a6b464121d3cC093A1",
+                seed: "",
+                sign: () => ({ messageHash: "", signature: "" }),
+                signTransaction: async () => ({
+                  messageHash: "",
+                  rawTransaction: "",
+                  signature: "",
+                  transactionHash: "",
+                }),
+                encrypt: async () => {
+                  throw new Error("Not implemented");
+                },
+              }),
+            },
+          },
+        },
+      }),
+    );
+
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "mnemonicPhrases" }),
+      "knight paddy india glow play chew lame mature sock ill deadly olive blink marble breach hey mile mature tacit mean polo crawl khaya stud number speed viking windy jump subtle mildew sewage",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Import account" }));
+
+    expect(
+      await screen.findByText("The account could not be saved. Please try again."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Your unlocked session expired/),
+    ).not.toBeInTheDocument();
+    expect(setActiveAccount).not.toHaveBeenCalled();
+  });
+
   it("should display the account import success component on successful submit", async () => {
     renderComponent(
       mockedStore({

@@ -769,6 +769,7 @@ describe("QrlSendTransactionForContent", () => {
         );
       const mockAddTransaction = vi.fn(async () => {});
       const mockUpdateTransaction = vi.fn(async () => {});
+      const mockNotify = vi.fn();
 
       renderComponent(
         createStoreWithCallback({
@@ -788,6 +789,7 @@ describe("QrlSendTransactionForContent", () => {
           transactionHistoryStore: {
             recordPendingTransaction: mockAddTransaction,
             updateTransaction: mockUpdateTransaction,
+            notifyTransactionOutcome: mockNotify,
           },
         }),
         { transactionType: SEND_TRANSACTION_TYPES.QRL_TRANSFER },
@@ -797,6 +799,7 @@ describe("QrlSendTransactionForContent", () => {
         await capturedPermissionCallback!(true);
       });
       expect(mockUpdateTransaction).not.toHaveBeenCalled();
+      expect(mockNotify).not.toHaveBeenCalled();
 
       await act(async () => {
         resolveReceipt({
@@ -813,6 +816,10 @@ describe("QrlSendTransactionForContent", () => {
         expect.any(String),
         "0xminedtxhash",
         expect.objectContaining({ pendingStatus: "confirmed", status: true }),
+      );
+      // The completion notification the wallet's own sends get.
+      expect(mockNotify).toHaveBeenCalledWith(
+        expect.objectContaining({ status: "confirmed", txHash: "0xminedtxhash" }),
       );
     });
 
@@ -836,6 +843,7 @@ describe("QrlSendTransactionForContent", () => {
         },
       );
       const mockUpdateTransaction = vi.fn(async () => {});
+      const mockNotify = vi.fn();
       const logged = vi.spyOn(console, "error").mockImplementation(() => {});
 
       renderComponent(
@@ -860,6 +868,7 @@ describe("QrlSendTransactionForContent", () => {
           transactionHistoryStore: {
             recordPendingTransaction: vi.fn(async () => {}),
             updateTransaction: mockUpdateTransaction,
+            notifyTransactionOutcome: mockNotify,
           },
         }),
         { transactionType: SEND_TRANSACTION_TYPES.QRL_TRANSFER },
@@ -888,8 +897,12 @@ describe("QrlSendTransactionForContent", () => {
             }),
           ); },
         );
+        expect(mockNotify).toHaveBeenCalledWith(
+          expect.objectContaining({ status: "failed", txHash: "0xrevertedhash" }),
+        );
       } else {
         expect(mockUpdateTransaction).not.toHaveBeenCalled();
+        expect(mockNotify).not.toHaveBeenCalled();
       }
       logged.mockRestore();
     });

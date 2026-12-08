@@ -208,20 +208,30 @@ const QrlSendTransactionForContent = observer(
       from: string,
       transactionHash: string,
       receipt: DAppTransactionReceipt,
+      summary: { amount: number; tokenSymbol: string },
     ) => {
       try {
         const isSuccess = receipt.status?.toString() === "1";
+        const pendingStatus = isSuccess ? "confirmed" : "failed";
         await transactionHistoryStore.updateTransaction(
           from,
           transactionHash,
           {
-            pendingStatus: isSuccess ? "confirmed" : "failed",
+            pendingStatus,
             status: isSuccess,
             blockNumber: receipt.blockNumber?.toString() ?? "",
             gasUsed: receipt.gasUsed?.toString() ?? "",
             effectiveGasPrice: (receipt.effectiveGasPrice ?? 0).toString(),
           },
         );
+        // The outcome is known here, so the notification goes from here, as
+        // it would from the poller had this window closed first.
+        transactionHistoryStore.notifyTransactionOutcome({
+          status: pendingStatus,
+          amount: summary.amount,
+          tokenSymbol: summary.tokenSymbol,
+          txHash: transactionHash,
+        });
       } catch (error) {
         console.error(
           "QrlWeb3Wallet: Failed to record confirmed dApp transaction in history",
@@ -278,6 +288,10 @@ const QrlSendTransactionForContent = observer(
       // that ran past the response deadline would turn that acceptance into
       // a user rejection. The receipt update waits for the pending entry, so
       // it never updates an entry that is not there yet.
+      const summary = {
+        amount: amountFor(value, isQrlTransfer),
+        tokenSymbol: blockchain?.nativeCurrency?.symbol ?? "QRL",
+      };
       const pendingEntryRecorded = recordPendingTransactionHistory({
         from,
         to,
@@ -294,6 +308,7 @@ const QrlSendTransactionForContent = observer(
             from,
             transactionHash,
             receipt as DAppTransactionReceipt,
+            summary,
           );
         },
         async (error) => {
@@ -316,6 +331,7 @@ const QrlSendTransactionForContent = observer(
               from,
               transactionHash,
               receipt,
+              summary,
             );
           }
         },

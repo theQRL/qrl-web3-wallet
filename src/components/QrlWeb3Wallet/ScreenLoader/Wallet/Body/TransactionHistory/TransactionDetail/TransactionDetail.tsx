@@ -167,14 +167,14 @@ const TransactionDetail = observer(() => {
       // Determine signing method
       const isLedger = await StorageUtil.isLedgerAccount(transaction.from);
       if (isLedger) {
-        setActionError("Ledger replacement transactions are not yet supported.");
+        setActionError(t("txDetail.ledgerReplacementUnsupported"));
         setIsProcessing(false);
         return;
       }
 
       const seed = await lockStore.getAccountSeed(transaction.from);
       if (!seed) {
-        setActionError("Could not retrieve account keys. Is the wallet unlocked?");
+        setActionError(t("txDetail.keysUnavailable"));
         setIsProcessing(false);
         return;
       }
@@ -193,7 +193,7 @@ const TransactionDetail = observer(() => {
       }
 
       if (!result.rawTransaction || !result.transactionHash) {
-        setActionError("Signing succeeded but no transaction was produced.");
+        setActionError(t("txDetail.noTransactionProduced"));
         setIsProcessing(false);
         return;
       }
@@ -281,7 +281,14 @@ const TransactionDetail = observer(() => {
       // Navigate back to history immediately
       navigate(-1);
     } catch (error) {
-      setActionError(`${action === "speed-up" ? "Speed up" : "Cancel"} failed: ${error}`);
+      setActionError(
+        t(
+          action === "speed-up"
+            ? "txDetail.speedUpFailed"
+            : "txDetail.cancelFailed",
+          { error: String(error) },
+        ),
+      );
       setIsProcessing(false);
     }
   };
@@ -427,7 +434,7 @@ const TransactionDetail = observer(() => {
             {errorMessage && (
               <>
                 <div className="rounded-md border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-500">
-                  <div className="mb-1 font-medium">Broadcast error</div>
+                  <div className="mb-1 font-medium">{t("txDetail.broadcastError")}</div>
                   <div className="break-words">{errorMessage}</div>
                 </div>
                 <Separator />
