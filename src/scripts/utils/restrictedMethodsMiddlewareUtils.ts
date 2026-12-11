@@ -376,7 +376,7 @@ export const checkWalletAddQrlChainParams = async (
   const rpcUrls = chainData?.rpcUrls;
   if (
     !rpcUrls ||
-    !Array.isArray(rpcUrls) ||
+    !isStringList(rpcUrls) ||
     rpcUrls.length === 0 ||
     !rpcUrls.find((rpcUrl) => isAcceptableUrl(rpcUrl))
   ) {
