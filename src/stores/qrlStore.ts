@@ -328,7 +328,7 @@ class QrlStore {
         overrides?.tier === "advanced" && overrides.gasLimit
           ? overrides.gasLimit
           : NATIVE_TOKEN_UNITS_OF_GAS;
-      const nonce = await this.qrlInstance?.getTransactionCount(from);
+      const nonce = await this.qrlInstance?.getTransactionCount(from, "pending");
       // Exact for the amount as typed. The library's own conversion takes
       // a number, which rounds a long amount, and refuses one below
       // 0.000001 because it prints as 1e-7.
@@ -623,7 +623,7 @@ class QrlStore {
             : transferCall
                 .estimateGas({ from })
                 .catch(() => null),
-          this.qrlInstance?.getTransactionCount(from),
+          this.qrlInstance?.getTransactionCount(from, "pending"),
         ]);
         const { maxFeePerGas, maxPriorityFeePerGas } = gasFeeData;
         let gasLimit = useAdvancedGas
@@ -755,7 +755,7 @@ class QrlStore {
           overrides?.tier === "advanced" && overrides.gasLimit
             ? overrides.gasLimit
             : QRC_20_TOKEN_UNITS_OF_GAS;
-        const nonce = await this.qrlInstance?.getTransactionCount(from);
+        const nonce = await this.qrlInstance?.getTransactionCount(from, "pending");
         const encodedData = contractTransfer.encodeABI();
         const transactionObject = {
           from,

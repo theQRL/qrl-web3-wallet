@@ -11,10 +11,12 @@ const QRL_MAINNET_DATA = {
   iconUrls: ["icons/chains/zond_mainnet.svg"],
 };
 
+// QRL v2.0 RC1 Testnet. The chain ID is the one in the testnet's genesis.json
+// (32382); the endpoint is the public RPC node.
 const QRL_TESTNET_DATA = {
-  chainId: "0x539",
-  chainName: "QRL 2.0 Testnet",
-  rpcUrls: ["http://209.250.255.226:8545"],
+  chainId: "0x7e7e",
+  chainName: "QRL v2.0 RC1 Testnet",
+  rpcUrls: ["https://rc1-rpc.qrl.dev:8545"],
   blockExplorerUrls: ["https://www.theqrl.org/markets/"],
   nativeCurrency: {
     name: "Quanta",
@@ -59,6 +61,38 @@ export const QRL_BLOCKCHAINS: BlockchainDataType[] = [
 ];
 
 export const DEFAULT_BLOCKCHAIN = QRL_BLOCKCHAINS[1]; // Testnet
+
+/**
+ * Brings a chain list saved by an earlier build in line with the chains this
+ * build ships with.
+ *
+ * - A saved built-in chain that this build no longer ships (an earlier
+ *   testnet) is removed: its network is gone.
+ * - A built-in chain missing from the saved list is added, in the built-in
+ *   order, ahead of the custom chains.
+ * - Everything else is kept as saved, including edits to a built-in chain and
+ *   a custom chain that already uses a built-in chain's ID.
+ */
+export const reconcileBlockchains = (
+  stored: unknown[],
+): BlockchainDataType[] => {
+  const sameId = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const isBuiltIn = (chainId: string) =>
+    QRL_BLOCKCHAINS.some((chain) => sameId(chain.chainId, chainId));
+  const isChain = (chain: unknown): chain is BlockchainDataType =>
+    typeof chain === "object" &&
+    chain !== null &&
+    "chainId" in chain &&
+    typeof chain.chainId === "string";
+  const kept = stored
+    .filter(isChain)
+    .filter((chain) => chain.isCustomChain || isBuiltIn(chain.chainId));
+  const builtIns = QRL_BLOCKCHAINS.map(
+    (chain) =>
+      kept.find((saved) => sameId(saved.chainId, chain.chainId)) ?? chain,
+  );
+  return [...builtIns, ...kept.filter((chain) => !builtIns.includes(chain))];
+};
 
 // Earlier builds wrote these placeholders into saved chains automatically.
 export const getSubscriptionRpcUrl = (url?: string): string | undefined => {
