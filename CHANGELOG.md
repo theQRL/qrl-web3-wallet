@@ -1,3 +1,9 @@
+## [1.0.1](https://github.com/theQRL/qrl-web3-wallet/compare/v1.0.0...v1.0.1) (2026-12-12)
+
+### Bug Fixes
+
+* RC1 release config ([#61](https://github.com/theQRL/qrl-web3-wallet/issues/61)) ([ff8306e](https://github.com/theQRL/qrl-web3-wallet/commit/ff8306ee1b8ba62073a5eae9c183bf1ad3fb8cce))
+
 ## [1.0.0](https://github.com/theQRL/qrl-web3-wallet/compare/v0.3.0...v1.0.0) (2026-12-08)
 
 ### ⚠ BREAKING CHANGES

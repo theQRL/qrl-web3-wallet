@@ -2,7 +2,7 @@
   "name": "qrl-web3-wallet",
   "description": "A browser extension, for creating accounts, signing transactions and sending transactions over the QRL blockchain.",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "engines": {
     "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
