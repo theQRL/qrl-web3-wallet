@@ -62,6 +62,32 @@ export const QRL_BLOCKCHAINS: BlockchainDataType[] = [
 
 export const DEFAULT_BLOCKCHAIN = QRL_BLOCKCHAINS[1]; // Testnet
 
+const isText = (value: unknown) => typeof value === "string" && value !== "";
+const isListOrAbsent = (value: unknown) =>
+  value === undefined || value === null || Array.isArray(value);
+
+/**
+ * True when a saved entry has everything the wallet needs to show the chain
+ * and connect to it. The lists and the currency may be absent: a chain added
+ * by a dApp is saved without the ones the dApp left out.
+ */
+const isCompleteChain = (chain: object) => {
+  const entry: Partial<Record<keyof BlockchainDataType, unknown>> = chain;
+  return (
+    isText(entry.chainId) &&
+    isText(entry.chainName) &&
+    isText(entry.defaultRpcUrl) &&
+    typeof entry.isCustomChain === "boolean" &&
+    isListOrAbsent(entry.rpcUrls) &&
+    isListOrAbsent(entry.blockExplorerUrls) &&
+    isListOrAbsent(entry.iconUrls) &&
+    (entry.nativeCurrency === undefined ||
+      entry.nativeCurrency === null ||
+      (typeof entry.nativeCurrency === "object" &&
+        !Array.isArray(entry.nativeCurrency)))
+  );
+};
+
 /**
  * Brings a chain list saved by an earlier build in line with the chains this
  * build ships with.
@@ -70,6 +96,8 @@ export const DEFAULT_BLOCKCHAIN = QRL_BLOCKCHAINS[1]; // Testnet
  *   testnet) is removed: its network is gone.
  * - A built-in chain missing from the saved list is added, in the built-in
  *   order, ahead of the custom chains.
+ * - An entry that is not a complete chain is dropped; for a built-in chain
+ *   the shipped definition then takes its place.
  * - Everything else is kept as saved, including edits to a built-in chain and
  *   a custom chain that already uses a built-in chain's ID.
  */
@@ -80,10 +108,7 @@ export const reconcileBlockchains = (
   const isBuiltIn = (chainId: string) =>
     QRL_BLOCKCHAINS.some((chain) => sameId(chain.chainId, chainId));
   const isChain = (chain: unknown): chain is BlockchainDataType =>
-    typeof chain === "object" &&
-    chain !== null &&
-    "chainId" in chain &&
-    typeof chain.chainId === "string";
+    typeof chain === "object" && chain !== null && isCompleteChain(chain);
   const kept = stored
     .filter(isChain)
     .filter((chain) => chain.isCustomChain || isBuiltIn(chain.chainId));

@@ -84,6 +84,54 @@ describe("reconcileBlockchains", () => {
     ]);
   });
 
+  it.each([
+    ["only a chain ID", { chainId: testnet.chainId }],
+    ["no endpoint", { ...testnet, defaultRpcUrl: undefined }],
+    ["an empty endpoint", { ...testnet, defaultRpcUrl: "" }],
+    ["no name", { ...testnet, chainName: 7 }],
+    ["no custom-chain flag", { ...testnet, isCustomChain: undefined }],
+    ["a malformed URL list", { ...testnet, rpcUrls: "https://x.example" }],
+    ["a malformed currency", { ...testnet, nativeCurrency: "QRL" }],
+  ])(
+    "replaces a saved built-in chain with %s by the shipped one",
+    (_, entry) => {
+      expect(reconcileBlockchains([mainnet, entry, custom])).toEqual([
+        mainnet,
+        testnet,
+        custom,
+      ]);
+    },
+  );
+
+  it("drops an incomplete custom chain", () => {
+    const { defaultRpcUrl: _omitted, ...incomplete } = custom;
+    expect(reconcileBlockchains([mainnet, testnet, incomplete])).toEqual([
+      mainnet,
+      testnet,
+    ]);
+  });
+
+  it("keeps a dApp-added chain saved without its optional details", () => {
+    const fromDApp = {
+      chainId: "0xabc",
+      chainName: "From a dApp",
+      nativeCurrency: null,
+      rpcUrls: ["https://rpc.example"],
+      blockExplorerUrls: undefined,
+      iconUrls: undefined,
+      defaultRpcUrl: "https://rpc.example",
+      defaultBlockExplorerUrl: "",
+      defaultIconUrl: "",
+      isTestnet: false,
+      isCustomChain: true,
+    };
+    expect(reconcileBlockchains([mainnet, testnet, fromDApp])).toEqual([
+      mainnet,
+      testnet,
+      fromDApp,
+    ]);
+  });
+
   it("restores the built-in chains to an empty or damaged list", () => {
     expect(reconcileBlockchains([])).toEqual(QRL_BLOCKCHAINS);
     expect(
