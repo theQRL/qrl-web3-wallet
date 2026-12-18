@@ -5,6 +5,10 @@ import { ExtendedSeed, Seed, newMLDSA87Descriptor } from "@theqrl/wallet.js";
 import { decrypt, encrypt } from "@theqrl/web3-qrl-accounts";
 import { bytesToHex } from "@theqrl/web3-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  RECOMMENDED_KEYSTORE_KDF_PARAMS,
+  shouldUpgradeKeystoreParams,
+} from "@/scripts/lockManager/keystoreParams";
 import type { ChangePasswordWorkerResponse } from "./changePasswordWorker";
 import { encryptVerified } from "./encryptVerified";
 import type { UnlockWorkerResponse } from "./unlockWorker";
@@ -179,6 +183,11 @@ describe("the upgrade of a weak keystore at unlock", () => {
     const [upgraded] = result.upgradedKeystores ?? [];
     expect(upgraded).not.toEqual(weak);
     expect((await decrypt(upgraded, PASSWORD)).seed).toBe(SEED);
+    expect(upgraded.crypto.kdf).toBe("argon2id");
+    expect(upgraded.crypto.kdfparams).toMatchObject(
+      RECOMMENDED_KEYSTORE_KDF_PARAMS,
+    );
+    expect(shouldUpgradeKeystoreParams(upgraded)).toBe(false);
   });
 
   it.each([
