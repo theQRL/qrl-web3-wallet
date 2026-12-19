@@ -1,3 +1,9 @@
+## [1.0.2](https://github.com/theQRL/qrl-web3-wallet/compare/v1.0.1...v1.0.2) (2026-12-19)
+
+### Bug Fixes
+
+* **dapp:** refuse wallet_addQRLChain rpcUrls with a non-string entry ([#60](https://github.com/theQRL/qrl-web3-wallet/issues/60)) ([46dde2e](https://github.com/theQRL/qrl-web3-wallet/commit/46dde2ea712de72b914ffe7e229eaa7f3e025c33)), closes [#49](https://github.com/theQRL/qrl-web3-wallet/issues/49)
+
 ## [1.0.1](https://github.com/theQRL/qrl-web3-wallet/compare/v1.0.0...v1.0.1) (2026-12-12)
 
 ### Bug Fixes
