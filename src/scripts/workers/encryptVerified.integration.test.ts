@@ -188,6 +188,11 @@ describe("the upgrade of a weak keystore at unlock", () => {
       RECOMMENDED_KEYSTORE_KDF_PARAMS,
     );
     expect(shouldUpgradeKeystoreParams(upgraded)).toBe(false);
+    // The upgrade is a fresh encryption, not a re-wrap of the weak keystore.
+    expect(upgraded.crypto.kdfparams.salt).not.toBe(weak.crypto.kdfparams.salt);
+    expect(upgraded.crypto.cipherparams.iv).not.toBe(
+      weak.crypto.cipherparams.iv,
+    );
   });
 
   it.each([
