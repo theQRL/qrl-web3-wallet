@@ -1,7 +1,7 @@
 import StorageUtil, { LockState } from "@/utilities/storageUtil";
 import type { TransactionHistoryEntry } from "@/types/transactionHistory";
 import { Bytes, KeyStore } from "@theqrl/web3";
-import { decrypt, encrypt } from "@theqrl/web3-qrl-accounts";
+import { decrypt, encrypt } from "./keystore";
 import { getMnemonicFromHexSeed } from "@/functions/getMnemonicFromHexSeed";
 import { EXTENSION_MESSAGES } from "../constants/streamConstants";
 import browser from "webextension-polyfill";

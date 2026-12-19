@@ -132,6 +132,7 @@
     "@radix-ui/react-select": "2.4.4",
     "@theqrl/qrl-cryptography": "0.3.3",
     "eth-phishing-detect": "1.2.0",
+    "hash-wasm": "4.12.0",
     "i18next": "27.2.11",
     "qrcode.react": "4.2.0",
     "react-i18next": "18.0.3"

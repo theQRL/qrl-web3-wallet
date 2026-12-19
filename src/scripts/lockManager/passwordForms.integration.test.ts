@@ -9,18 +9,33 @@ import LockManager from "./lockManager";
 
 // argon2id at its minimum cost: these tests check that every writer and
 // reader agree on a password, so the recommended cost adds nothing.
-vi.mock("@theqrl/qrl-cryptography/argon2id.js", async (importOriginal) => {
-  const actual =
-    await importOriginal<
-      typeof import("@theqrl/qrl-cryptography/argon2id.js")
-    >();
-  const derive = (password: Uint8Array, salt: Uint8Array) =>
+async function minimumCostArgon2id() {
+  const actual = await vi.importActual<
+    typeof import("@theqrl/qrl-cryptography/argon2id.js")
+  >("@theqrl/qrl-cryptography/argon2id.js");
+  return (password: Uint8Array, salt: Uint8Array) =>
     actual.argon2idSync(password, salt, 1, 8, 1, 32);
+}
+vi.mock("@theqrl/qrl-cryptography/argon2id.js", async () => {
+  const derive = await minimumCostArgon2id();
   return {
     argon2id: async (password: Uint8Array, salt: Uint8Array) =>
       derive(password, salt),
-    argon2idSync: (password: Uint8Array, salt: Uint8Array) =>
-      derive(password, salt),
+    argon2idSync: derive,
+  };
+});
+
+// The same derivation on the WebAssembly path.
+vi.mock("hash-wasm", async () => {
+  const derive = await minimumCostArgon2id();
+  return {
+    argon2id: async ({
+      password,
+      salt,
+    }: {
+      password: Uint8Array;
+      salt: Uint8Array;
+    }) => derive(password, salt),
   };
 });
 
@@ -72,7 +87,6 @@ const PASSWORDS = [
   "lone\ud800sur",
   "päss🔐",
 ];
-
 
 let stored: KeyStore[] = [];
 
@@ -225,7 +239,6 @@ describe("an empty password", () => {
       seeds: [SEED_A],
     });
   }, 120000);
-
 });
 
 describe("accepted passwords", () => {

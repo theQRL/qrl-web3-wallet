@@ -21,37 +21,44 @@ const fault = vi.hoisted(() => ({
 
 // argon2id at its minimum cost: these tests check what is written and read
 // back, so the recommended cost adds nothing.
-vi.mock("@theqrl/qrl-cryptography/argon2id.js", async (importOriginal) => {
-  const actual =
-    await importOriginal<
-      typeof import("@theqrl/qrl-cryptography/argon2id.js")
-    >();
-  const derive = (password: Uint8Array, salt: Uint8Array) =>
+async function minimumCostArgon2id() {
+  const actual = await vi.importActual<
+    typeof import("@theqrl/qrl-cryptography/argon2id.js")
+  >("@theqrl/qrl-cryptography/argon2id.js");
+  return (password: Uint8Array, salt: Uint8Array) =>
     actual.argon2idSync(password, salt, 1, 8, 1, 32);
+}
+vi.mock("@theqrl/qrl-cryptography/argon2id.js", async () => {
+  const derive = await minimumCostArgon2id();
   return {
     argon2id: async (password: Uint8Array, salt: Uint8Array) =>
       derive(password, salt),
-    argon2idSync: (password: Uint8Array, salt: Uint8Array) =>
-      derive(password, salt),
+    argon2idSync: derive,
   };
 });
 
-// The real library, with a writer that can be made to encrypt another seed,
+// The same derivation on the WebAssembly path.
+vi.mock("hash-wasm", async () => {
+  const derive = await minimumCostArgon2id();
+  return {
+    argon2id: async ({
+      password,
+      salt,
+    }: {
+      password: Uint8Array;
+      salt: Uint8Array;
+    }) => derive(password, salt),
+  };
+});
+
+// The real wallet code, with a writer that can be made to encrypt another seed,
 // to encrypt under another password, or to fail.
-vi.mock("@theqrl/web3-qrl-accounts", async (importOriginal) => {
+vi.mock("../lockManager/keystore", async (importOriginal) => {
   const actual =
-    await importOriginal<typeof import("@theqrl/web3-qrl-accounts")>();
-  const faultyEncrypt: typeof actual.encrypt = async (
-    seed,
-    password,
-    options,
-  ) => {
+    await importOriginal<typeof import("../lockManager/keystore")>();
+  const faultyEncrypt: typeof actual.encrypt = async (seed, password) => {
     if (fault.fails) throw new Error("The writer failed");
-    return actual.encrypt(
-      fault.seed ?? seed,
-      fault.password ?? password,
-      options,
-    );
+    return actual.encrypt(fault.seed ?? seed, fault.password ?? password);
   };
   return { ...actual, encrypt: faultyEncrypt };
 });
@@ -185,6 +192,9 @@ describe("the upgrade of a weak keystore at unlock", () => {
     expect(result.upgradedKeystores).toHaveLength(1);
     const [upgraded] = result.upgradedKeystores ?? [];
     expect(upgraded).not.toEqual(weak);
+    expect(upgraded.crypto.kdfparams).toMatchObject(
+      RECOMMENDED_KEYSTORE_KDF_PARAMS,
+    );
     expect((await decrypt(upgraded, PASSWORD)).seed).toBe(SEED);
     expect(upgraded.crypto.kdf).toBe("argon2id");
     expect(upgraded.crypto.kdfparams).toMatchObject(
