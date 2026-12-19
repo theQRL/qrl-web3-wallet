@@ -45,6 +45,24 @@ describe("wallet_addQRLChain optional fields", () => {
     },
   );
 
+  it.each([
+    [["https://rpc.example/rpc", 42]],
+    [["https://rpc.example/rpc", {}]],
+    [["https://rpc.example/rpc", null]],
+    [[42, "https://rpc.example/rpc"]],
+  ])("refuses rpcUrls with a non-string entry: %j", async (rpcUrls) => {
+    const result = await check({ rpcUrls });
+    expect(result.canProceed).toBe(false);
+    expect(result.proceedError?.code).toBe(-32602);
+  });
+
+  it("accepts rpcUrls whose extra string entries are not acceptable URLs", async () => {
+    const result = await check({
+      rpcUrls: ["https://rpc.example/rpc", "http://rpc.example/rpc"],
+    });
+    expect(result.canProceed).toBe(true);
+  });
+
   it("accepts a request without the optional lists", async () => {
     const { canProceed } = await checkWalletAddQrlChainParams({
       chainName: "Example",
