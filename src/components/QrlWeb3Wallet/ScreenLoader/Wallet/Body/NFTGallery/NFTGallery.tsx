@@ -1,9 +1,10 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/UI/Card";
+import { ROUTES } from "@/router/router";
 import { useStore } from "@/stores/store";
 import { Image } from "lucide-react";
 import { observer } from "mobx-react-lite";
 import { useEffect, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import BackButton from "../../../Shared/BackButton/BackButton";
 import CircuitBackground from "../../../Shared/CircuitBackground/CircuitBackground";
@@ -12,6 +13,7 @@ import NFTGalleryItem from "./NFTGalleryItem";
 const NFTGallery = observer(() => {
   const { t } = useTranslation();
   const { state } = useLocation();
+  const navigate = useNavigate();
   const { qrlStore } = useStore();
   const { getOwnedNftTokenIds, activeAccount, qrlConnection } = qrlStore;
   const { accountAddress } = activeAccount;
@@ -23,7 +25,15 @@ const NFTGallery = observer(() => {
   const [tokenIds, setTokenIds] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
+  // A page reopened by RouteMonitor has no route state to say which collection.
   useEffect(() => {
+    if (!contractAddress) {
+      void navigate(ROUTES.HOME);
+    }
+  }, [contractAddress]);
+
+  useEffect(() => {
+    if (!contractAddress) return;
     let cancelled = false;
     (async () => {
       setIsLoading(true);
@@ -37,6 +47,8 @@ const NFTGallery = observer(() => {
       cancelled = true;
     };
   }, [contractAddress, accountAddress, blockchain]);
+
+  if (!contractAddress) return null;
 
   return (
     <>

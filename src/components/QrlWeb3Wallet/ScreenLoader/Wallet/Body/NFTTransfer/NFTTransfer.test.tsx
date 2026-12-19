@@ -4,7 +4,7 @@ import { QRL_EXAMPLE_ADDRESS } from "@/constants/address";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import NFTTransfer from "./NFTTransfer";
 
 vi.mock("@/utilities/storageUtil", () => ({
@@ -248,5 +248,20 @@ describe("NFTTransfer", () => {
         data: "0x42842e0e",
       }),
     );
+  });
+
+  it("returns to the home screen when opened without route state", async () => {
+    render(
+      <StoreProvider value={mockedStore()}>
+        <MemoryRouter initialEntries={["/nft-transfer"]}>
+          <Routes>
+            <Route path="/" element={<div>Home screen</div>} />
+            <Route path="/nft-transfer" element={<NFTTransfer />} />
+          </Routes>
+        </MemoryRouter>
+      </StoreProvider>,
+    );
+
+    expect(await screen.findByText("Home screen")).toBeInTheDocument();
   });
 });
