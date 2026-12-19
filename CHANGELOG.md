@@ -1,3 +1,9 @@
+## [1.0.3](https://github.com/theQRL/qrl-web3-wallet/compare/v1.0.2...v1.0.3) (2026-12-19)
+
+### Performance Improvements
+
+* **crypto:** run Argon2id in WebAssembly one account at a time ([#27](https://github.com/theQRL/qrl-web3-wallet/issues/27)) ([72fc00d](https://github.com/theQRL/qrl-web3-wallet/commit/72fc00de0f8ffa4d81ddb2f40e1aa83fe3b25099))
+
 ## [1.0.2](https://github.com/theQRL/qrl-web3-wallet/compare/v1.0.1...v1.0.2) (2026-12-19)
 
 ### Bug Fixes
