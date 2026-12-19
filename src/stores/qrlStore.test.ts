@@ -65,6 +65,8 @@ describe("QrlStore token amounts", () => {
   const storeOnMockNode = () => {
     // The call data of every gas estimate the node was asked for.
     const estimated: string[] = [];
+    // The parameters of every nonce the node was asked for.
+    const nonceRequests: unknown[] = [];
     const { qrl } = new Web3({
       request: async ({
         method,
@@ -75,7 +77,10 @@ describe("QrlStore token amounts", () => {
       }) => {
         if (method === "qrl_chainId") return "0x301825";
         if (method === "net_version") return "3151909";
-        if (method === "qrl_getTransactionCount") return "0x3";
+        if (method === "qrl_getTransactionCount") {
+          nonceRequests.push(params);
+          return "0x3";
+        }
         if (method === "qrl_estimateGas") {
           const [transaction]: unknown[] = Array.isArray(params) ? params : [];
           const callData = callDataOf(transaction);
@@ -94,7 +99,7 @@ describe("QrlStore token amounts", () => {
     runInAction(() => {
       store.qrlInstance = qrl;
     });
-    return { store, qrl, estimated };
+    return { store, qrl, estimated, nonceRequests };
   };
 
   // transfer(address,uint256): the amount is the last 32 bytes of the call.
@@ -199,6 +204,70 @@ describe("QrlStore token amounts", () => {
       expect(valueIn(result.rawTransaction)).toBe(expected);
     },
   );
+
+  // A transaction still waiting for a block has to be counted, or the next
+  // one signed reuses its nonce.
+  describe("nonce", () => {
+    const expectPendingNonceFor = (requests: unknown[], sender: string) => {
+      expect(requests).toHaveLength(1);
+      const [address, block]: unknown[] = Array.isArray(requests[0])
+        ? requests[0]
+        : [];
+      expect(String(address).toLowerCase()).toBe(sender.toLowerCase());
+      expect(block).toBe("pending");
+    };
+
+    it("is read at the pending block for a native transfer", async () => {
+      const { store, qrl, nonceRequests } = storeOnMockNode();
+      const account = qrl.accounts.create();
+
+      const result = await store.signNativeToken(
+        account.address,
+        to,
+        "1",
+        account.seed,
+      );
+
+      expect(result.error).toBe("");
+      expect(result.nonce).toBe(3);
+      expectPendingNonceFor(nonceRequests, account.address);
+    });
+
+    it("is read at the pending block for a token transfer", async () => {
+      const { store, qrl, nonceRequests } = storeOnMockNode();
+      const account = qrl.accounts.create();
+
+      const result = await store.signQrc20Token(
+        account.address,
+        to,
+        "1",
+        account.seed,
+        token,
+        18,
+      );
+
+      expect(result.error).toBe("");
+      expect(result.nonce).toBe(3);
+      expectPendingNonceFor(nonceRequests, account.address);
+    });
+
+    it("is read at the pending block for an NFT transfer", async () => {
+      const { store, qrl, nonceRequests } = storeOnMockNode();
+      const account = qrl.accounts.create();
+
+      const result = await store.signNftTransfer(
+        account.address,
+        to,
+        "7",
+        account.seed,
+        token,
+      );
+
+      expect(result.error).toBe("");
+      expect(result.nonce).toBe(3);
+      expectPendingNonceFor(nonceRequests, account.address);
+    });
+  });
 
   const pendingTransfer = (
     from: string,

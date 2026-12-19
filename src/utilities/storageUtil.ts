@@ -2,6 +2,7 @@ import {
   BlockchainDataType,
   DEFAULT_BLOCKCHAIN,
   QRL_BLOCKCHAINS,
+  reconcileBlockchains,
 } from "@/configuration/qrlBlockchainConfig";
 import {
   ConnectedAccountsDataType,
@@ -281,8 +282,12 @@ class StorageUtil {
     const storedBlockchains = (
       await browser.storage.local.get(BLOCKCHAINS_IDENTIFIER)
     )?.[BLOCKCHAINS_IDENTIFIER];
-    return (storedBlockchains?.[ALL_BLOCKCHAINS_IDENTIFIER] ??
-      QRL_BLOCKCHAINS) as BlockchainDataType[];
+    const stored: unknown = storedBlockchains?.[ALL_BLOCKCHAINS_IDENTIFIER];
+    // A list saved by an earlier build can hold a testnet that no longer
+    // exists and lack the current one.
+    return Array.isArray(stored)
+      ? reconcileBlockchains(stored)
+      : QRL_BLOCKCHAINS;
   }
 
   /**

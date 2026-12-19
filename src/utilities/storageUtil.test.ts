@@ -55,6 +55,8 @@ vi.mock("@/configuration/qrlBlockchainConfig", () => ({
       iconUrls: [],
     },
   ],
+  // Covered by qrlBlockchainConfig.test.ts; here the saved list is used as is.
+  reconcileBlockchains: (stored: unknown[]) => stored,
 }));
 
 vi.mock("@theqrl/web3", () => ({

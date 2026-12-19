@@ -135,7 +135,7 @@ const NFTTransfer = observer(() => {
       );
       const encodedData = transferCall.encodeABI();
       const { maxFeePerGas, maxPriorityFeePerGas } = await getGasFeeData();
-      const nonce = await qrlInstance.getTransactionCount(accountAddress);
+      const nonce = await qrlInstance.getTransactionCount(accountAddress, "pending");
       const chainId = await qrlInstance.getChainId();
 
       const common = Common.custom({ chainId: Number(chainId) });

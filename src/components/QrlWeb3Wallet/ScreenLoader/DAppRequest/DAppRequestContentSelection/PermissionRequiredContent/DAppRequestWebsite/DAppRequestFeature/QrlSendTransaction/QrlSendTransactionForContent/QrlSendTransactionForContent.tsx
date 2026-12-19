@@ -361,7 +361,7 @@ const QrlSendTransactionForContent = observer(
           data,
           gas,
           value,
-          nonce: await qrlInstance?.getTransactionCount(from),
+          nonce: await qrlInstance?.getTransactionCount(from, "pending"),
           ...(await typeTwoFeeFields(type)),
         };
 
@@ -449,7 +449,7 @@ const QrlSendTransactionForContent = observer(
           to,
           gas,
           value,
-          nonce: await qrlInstance?.getTransactionCount(from),
+          nonce: await qrlInstance?.getTransactionCount(from, "pending"),
           ...(await typeTwoFeeFields(type)),
         };
 
