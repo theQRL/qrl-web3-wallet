@@ -2,7 +2,7 @@ import { mockedStore } from "@/__mocks__/mockedStore";
 import { StoreProvider } from "@/stores/store";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import NFTGallery from "./NFTGallery";
 
 vi.mock("./NFTGalleryItem", () => {
@@ -81,5 +81,20 @@ describe("NFTGallery", () => {
     });
 
     expect(screen.getByTestId("backButtonTestId")).toBeInTheDocument();
+  });
+
+  it("returns to the home screen when opened without route state", async () => {
+    render(
+      <StoreProvider value={mockedStore()}>
+        <MemoryRouter initialEntries={["/nft-gallery"]}>
+          <Routes>
+            <Route path="/" element={<div>Home screen</div>} />
+            <Route path="/nft-gallery" element={<NFTGallery />} />
+          </Routes>
+        </MemoryRouter>
+      </StoreProvider>,
+    );
+
+    expect(await screen.findByText("Home screen")).toBeInTheDocument();
   });
 });

@@ -14,7 +14,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import BackButton from "../../../Shared/BackButton/BackButton";
 import CircuitBackground from "../../../Shared/CircuitBackground/CircuitBackground";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 const NFTDetail = () => {
   const { t } = useTranslation();
@@ -31,6 +31,16 @@ const NFTDetail = () => {
 
   const { prefix, addressSplit } =
     StringUtil.getSplitAddress(contractAddress);
+
+  // A page reopened by RouteMonitor has no route state to say which NFT.
+  const hasRouteState = !!contractAddress && !!tokenId;
+  useEffect(() => {
+    if (!hasRouteState) {
+      void navigate(ROUTES.HOME, { replace: true });
+    }
+  }, [hasRouteState]);
+
+  if (!hasRouteState) return null;
 
   return (
     <>

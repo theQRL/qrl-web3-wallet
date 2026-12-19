@@ -344,6 +344,16 @@ const NFTTransfer = observer(() => {
 
   const [imageError, setImageError] = useState(false);
 
+  // A page reopened by RouteMonitor has no route state to say which NFT.
+  const hasRouteState = !!contractAddress && !!tokenId;
+  useEffect(() => {
+    if (!hasRouteState) {
+      void navigate(ROUTES.HOME, { replace: true });
+    }
+  }, [hasRouteState]);
+
+  if (!hasRouteState) return null;
+
   return (
     <Form {...form}>
       <form className="w-full" onSubmit={handleSubmit(onSubmit)}>
