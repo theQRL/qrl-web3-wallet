@@ -6,7 +6,7 @@
  * lifecycle issues (Chrome can't kill a worker that runs inside the popup).
  */
 
-import { decrypt } from "@theqrl/web3-qrl-accounts";
+import { decrypt } from "../lockManager/keystore";
 import { getMnemonicFromHexSeed } from "@/functions/getMnemonicFromHexSeed";
 import { shouldUpgradeKeystoreParams } from "@/scripts/lockManager/keystoreParams";
 import type { KeyStore } from "@theqrl/web3";

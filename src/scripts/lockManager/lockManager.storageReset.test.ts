@@ -52,7 +52,7 @@ vi.mock("webextension-polyfill", () => ({
 }));
 
 vi.mock("@theqrl/web3", () => ({ Bytes: {} }));
-vi.mock("@theqrl/web3-qrl-accounts", () => ({
+vi.mock("./keystore", () => ({
   decrypt: vi.fn(),
   encrypt: vi.fn(),
 }));

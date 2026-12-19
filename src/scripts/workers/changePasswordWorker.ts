@@ -9,7 +9,7 @@
  * Runs in a dedicated thread so the popup UI stays responsive.
  */
 
-import { decrypt } from "@theqrl/web3-qrl-accounts";
+import { decrypt } from "../lockManager/keystore";
 import { getMnemonicFromHexSeed } from "@/functions/getMnemonicFromHexSeed";
 import { encryptVerified } from "./encryptVerified";
 import type { KeyStore } from "@theqrl/web3";

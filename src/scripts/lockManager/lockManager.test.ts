@@ -61,7 +61,7 @@ vi.mock("webextension-polyfill", () => ({
 }));
 
 vi.mock("@theqrl/web3", () => ({ Bytes: class {} }));
-vi.mock("@theqrl/web3-qrl-accounts", () => ({
+vi.mock("./keystore", () => ({
   decrypt: vi.fn(),
   encrypt: vi.fn(),
 }));
@@ -70,7 +70,7 @@ vi.mock("@/functions/getMnemonicFromHexSeed", () => ({
 }));
 
 import browser from "webextension-polyfill";
-import { encrypt } from "@theqrl/web3-qrl-accounts";
+import { encrypt } from "./keystore";
 import StorageUtil, { STORAGE_SCHEMA_VERSION } from "@/utilities/storageUtil";
 import LockManager, { LOCK_MANAGER_MESSAGES } from "./lockManager";
 import type { DecryptedKeyType } from "./lockManager";

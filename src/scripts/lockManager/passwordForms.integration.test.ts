@@ -10,16 +10,27 @@ import LockManager from "./lockManager";
 
 // A fast stand-in for argon2id: these tests check that every writer and
 // reader agree on a password, so the cost of the real KDF adds nothing.
-vi.mock("@theqrl/qrl-cryptography/argon2id.js", () => {
-  const derive = (password: Uint8Array, salt: Uint8Array) =>
-    new Uint8Array(createHash("sha256").update(password).update(salt).digest());
-  return {
-    argon2id: async (password: Uint8Array, salt: Uint8Array) =>
-      derive(password, salt),
-    argon2idSync: (password: Uint8Array, salt: Uint8Array) =>
-      derive(password, salt),
-  };
-});
+function derive(password: Uint8Array, salt: Uint8Array) {
+  return new Uint8Array(
+    createHash("sha256").update(password).update(salt).digest(),
+  );
+}
+vi.mock("@theqrl/qrl-cryptography/argon2id.js", () => ({
+  argon2id: async (password: Uint8Array, salt: Uint8Array) =>
+    derive(password, salt),
+  argon2idSync: derive,
+}));
+
+// Use the same inexpensive derivation on the WebAssembly path.
+vi.mock("hash-wasm", () => ({
+  argon2id: async ({
+    password,
+    salt,
+  }: {
+    password: Uint8Array;
+    salt: Uint8Array;
+  }) => derive(password, salt),
+}));
 
 vi.mock("webextension-polyfill", () => ({
   default: {
@@ -69,7 +80,6 @@ const PASSWORDS = [
   "lone\ud800sur",
   "päss🔐",
 ];
-
 
 let stored: KeyStore[] = [];
 
@@ -222,7 +232,6 @@ describe("an empty password", () => {
       seeds: [SEED_A],
     });
   }, 120000);
-
 });
 
 describe("accepted passwords", () => {

@@ -1,5 +1,6 @@
 import type { KeyStore } from "@theqrl/web3";
-import { decrypt, encrypt } from "@theqrl/web3-qrl-accounts";
+import { decrypt } from "@theqrl/web3-qrl-accounts";
+import { encrypt } from "../lockManager/keystore";
 
 /**
  * Encrypts an account's seed again and reads the result back before anyone
@@ -11,6 +12,7 @@ export const encryptVerified = async (
   password: string,
 ): Promise<KeyStore> => {
   const keystore = await encrypt(account.seed, password);
+  // Verify with the independent web3 reader before replacing the original.
   const readBack = await decrypt(keystore, password);
   if (readBack.seed !== account.seed || readBack.address !== account.address) {
     throw new Error("The rewritten keystore does not read back to the account");

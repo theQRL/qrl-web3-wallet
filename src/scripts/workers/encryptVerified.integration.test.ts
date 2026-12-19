@@ -6,6 +6,7 @@ import { decrypt, encrypt } from "@theqrl/web3-qrl-accounts";
 import { bytesToHex } from "@theqrl/web3-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangePasswordWorkerResponse } from "./changePasswordWorker";
+import { RECOMMENDED_KEYSTORE_KDF_PARAMS } from "../lockManager/keystoreParams";
 import { encryptVerified } from "./encryptVerified";
 import type { UnlockWorkerResponse } from "./unlockWorker";
 
@@ -18,33 +19,36 @@ const fault = vi.hoisted(() => ({
 
 // A fast stand-in for argon2id: these tests check what is written and read
 // back, so the cost of the real KDF adds nothing.
-vi.mock("@theqrl/qrl-cryptography/argon2id.js", () => {
-  const derive = (password: Uint8Array, salt: Uint8Array) =>
-    new Uint8Array(createHash("sha256").update(password).update(salt).digest());
-  return {
-    argon2id: async (password: Uint8Array, salt: Uint8Array) =>
-      derive(password, salt),
-    argon2idSync: (password: Uint8Array, salt: Uint8Array) =>
-      derive(password, salt),
-  };
-});
+function derive(password: Uint8Array, salt: Uint8Array) {
+  return new Uint8Array(
+    createHash("sha256").update(password).update(salt).digest(),
+  );
+}
+vi.mock("@theqrl/qrl-cryptography/argon2id.js", () => ({
+  argon2id: async (password: Uint8Array, salt: Uint8Array) =>
+    derive(password, salt),
+  argon2idSync: derive,
+}));
 
-// The real library, with a writer that can be made to encrypt another seed,
-// to encrypt under another password, or to fail.
-vi.mock("@theqrl/web3-qrl-accounts", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("@theqrl/web3-qrl-accounts")>();
-  const faultyEncrypt: typeof actual.encrypt = async (
-    seed,
+// Use the same inexpensive derivation on the WebAssembly path.
+vi.mock("hash-wasm", () => ({
+  argon2id: async ({
     password,
-    options,
-  ) => {
+    salt,
+  }: {
+    password: Uint8Array;
+    salt: Uint8Array;
+  }) => derive(password, salt),
+}));
+
+// The real wallet code, with a writer that can be made to encrypt another seed,
+// to encrypt under another password, or to fail.
+vi.mock("../lockManager/keystore", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../lockManager/keystore")>();
+  const faultyEncrypt: typeof actual.encrypt = async (seed, password) => {
     if (fault.fails) throw new Error("The writer failed");
-    return actual.encrypt(
-      fault.seed ?? seed,
-      fault.password ?? password,
-      options,
-    );
+    return actual.encrypt(fault.seed ?? seed, fault.password ?? password);
   };
   return { ...actual, encrypt: faultyEncrypt };
 });
@@ -178,6 +182,9 @@ describe("the upgrade of a weak keystore at unlock", () => {
     expect(result.upgradedKeystores).toHaveLength(1);
     const [upgraded] = result.upgradedKeystores ?? [];
     expect(upgraded).not.toEqual(weak);
+    expect(upgraded.crypto.kdfparams).toMatchObject(
+      RECOMMENDED_KEYSTORE_KDF_PARAMS,
+    );
     expect((await decrypt(upgraded, PASSWORD)).seed).toBe(SEED);
   });
 
