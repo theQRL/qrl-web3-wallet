@@ -28,7 +28,7 @@ const NFTGallery = observer(() => {
   // A page reopened by RouteMonitor has no route state to say which collection.
   useEffect(() => {
     if (!contractAddress) {
-      void navigate(ROUTES.HOME);
+      void navigate(ROUTES.HOME, { replace: true });
     }
   }, [contractAddress]);
 

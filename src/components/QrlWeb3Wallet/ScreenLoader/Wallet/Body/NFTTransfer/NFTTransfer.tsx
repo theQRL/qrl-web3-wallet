@@ -348,7 +348,7 @@ const NFTTransfer = observer(() => {
   const hasRouteState = !!contractAddress && !!tokenId;
   useEffect(() => {
     if (!hasRouteState) {
-      void navigate(ROUTES.HOME);
+      void navigate(ROUTES.HOME, { replace: true });
     }
   }, [hasRouteState]);
 
