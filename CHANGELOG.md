@@ -1,3 +1,9 @@
+## [1.0.4](https://github.com/theQRL/qrl-web3-wallet/compare/v1.0.3...v1.0.4) (2026-12-19)
+
+### Bug Fixes
+
+* **nft:** return home when an NFT screen reopens without its route state ([#65](https://github.com/theQRL/qrl-web3-wallet/issues/65)) ([a4e1820](https://github.com/theQRL/qrl-web3-wallet/commit/a4e1820df7f981e65a9f82b5aaa9e459b0019079))
+
 ## [1.0.3](https://github.com/theQRL/qrl-web3-wallet/compare/v1.0.2...v1.0.3) (2026-12-19)
 
 ### Performance Improvements
