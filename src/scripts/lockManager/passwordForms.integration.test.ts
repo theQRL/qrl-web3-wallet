@@ -1,5 +1,4 @@
 // @vitest-environment node
-import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { KeyStore } from "@theqrl/web3";
 import { ExtendedSeed, Seed, newMLDSA87Descriptor } from "@theqrl/wallet.js";
@@ -8,11 +7,15 @@ import type { DecryptedKey } from "@/scripts/workers/unlockWorker";
 import StorageUtil from "@/utilities/storageUtil";
 import LockManager from "./lockManager";
 
-// A fast stand-in for argon2id: these tests check that every writer and
-// reader agree on a password, so the cost of the real KDF adds nothing.
-vi.mock("@theqrl/qrl-cryptography/argon2id.js", () => {
+// argon2id at its minimum cost: these tests check that every writer and
+// reader agree on a password, so the recommended cost adds nothing.
+vi.mock("@theqrl/qrl-cryptography/argon2id.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("@theqrl/qrl-cryptography/argon2id.js")
+    >();
   const derive = (password: Uint8Array, salt: Uint8Array) =>
-    new Uint8Array(createHash("sha256").update(password).update(salt).digest());
+    actual.argon2idSync(password, salt, 1, 8, 1, 32);
   return {
     argon2id: async (password: Uint8Array, salt: Uint8Array) =>
       derive(password, salt),
