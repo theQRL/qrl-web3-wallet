@@ -1,6 +1,5 @@
-// ERC-721 interface ID: 0x80ac58cd
-// ERC-721 Enumerable interface ID: 0x780e9d63
-// ERC-165 (supportsInterface) interface ID: 0x01ffc9a7
+// Interface IDs are the XOR of Keccak-512 function selectors, as Hyperion
+// computes type(I).interfaceId. They are not the Ethereum (Keccak-256) values.
 
 export const QRC_721_CONTRACT_ABI = [
   // ERC-165
@@ -111,8 +110,8 @@ export const QRC_721_CONTRACT_ABI = [
   },
 ] as const;
 
-export const ERC_721_INTERFACE_ID = "0x80ac58cd";
-export const ERC_721_ENUMERABLE_INTERFACE_ID = "0x780e9d63";
+export const ERC_721_INTERFACE_ID = "0x3a8c2d9a";
+export const ERC_721_ENUMERABLE_INTERFACE_ID = "0xe90ed9c5";
 
 export const NFT_UNITS_OF_GAS = 150000;
 export const NFT_ITEMS_DISPLAY_LIMIT = 4;

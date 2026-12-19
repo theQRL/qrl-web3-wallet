@@ -1,5 +1,4 @@
 // @vitest-environment node
-import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { KeyStore } from "@theqrl/web3";
 import { ExtendedSeed, Seed, newMLDSA87Descriptor } from "@theqrl/wallet.js";
@@ -8,29 +7,37 @@ import type { DecryptedKey } from "@/scripts/workers/unlockWorker";
 import StorageUtil from "@/utilities/storageUtil";
 import LockManager from "./lockManager";
 
-// A fast stand-in for argon2id: these tests check that every writer and
-// reader agree on a password, so the cost of the real KDF adds nothing.
-function derive(password: Uint8Array, salt: Uint8Array) {
-  return new Uint8Array(
-    createHash("sha256").update(password).update(salt).digest(),
-  );
+// argon2id at its minimum cost: these tests check that every writer and
+// reader agree on a password, so the recommended cost adds nothing.
+async function minimumCostArgon2id() {
+  const actual = await vi.importActual<
+    typeof import("@theqrl/qrl-cryptography/argon2id.js")
+  >("@theqrl/qrl-cryptography/argon2id.js");
+  return (password: Uint8Array, salt: Uint8Array) =>
+    actual.argon2idSync(password, salt, 1, 8, 1, 32);
 }
-vi.mock("@theqrl/qrl-cryptography/argon2id.js", () => ({
-  argon2id: async (password: Uint8Array, salt: Uint8Array) =>
-    derive(password, salt),
-  argon2idSync: derive,
-}));
+vi.mock("@theqrl/qrl-cryptography/argon2id.js", async () => {
+  const derive = await minimumCostArgon2id();
+  return {
+    argon2id: async (password: Uint8Array, salt: Uint8Array) =>
+      derive(password, salt),
+    argon2idSync: derive,
+  };
+});
 
-// Use the same inexpensive derivation on the WebAssembly path.
-vi.mock("hash-wasm", () => ({
-  argon2id: async ({
-    password,
-    salt,
-  }: {
-    password: Uint8Array;
-    salt: Uint8Array;
-  }) => derive(password, salt),
-}));
+// The same derivation on the WebAssembly path.
+vi.mock("hash-wasm", async () => {
+  const derive = await minimumCostArgon2id();
+  return {
+    argon2id: async ({
+      password,
+      salt,
+    }: {
+      password: Uint8Array;
+      salt: Uint8Array;
+    }) => derive(password, salt),
+  };
+});
 
 vi.mock("webextension-polyfill", () => ({
   default: {

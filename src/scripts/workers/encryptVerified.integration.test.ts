@@ -1,12 +1,14 @@
 // @vitest-environment node
-import { createHash } from "node:crypto";
 import type { KeyStore } from "@theqrl/web3";
 import { ExtendedSeed, Seed, newMLDSA87Descriptor } from "@theqrl/wallet.js";
 import { decrypt, encrypt } from "@theqrl/web3-qrl-accounts";
 import { bytesToHex } from "@theqrl/web3-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  RECOMMENDED_KEYSTORE_KDF_PARAMS,
+  shouldUpgradeKeystoreParams,
+} from "@/scripts/lockManager/keystoreParams";
 import type { ChangePasswordWorkerResponse } from "./changePasswordWorker";
-import { RECOMMENDED_KEYSTORE_KDF_PARAMS } from "../lockManager/keystoreParams";
 import { encryptVerified } from "./encryptVerified";
 import type { UnlockWorkerResponse } from "./unlockWorker";
 
@@ -17,29 +19,37 @@ const fault = vi.hoisted(() => ({
   fails: false,
 }));
 
-// A fast stand-in for argon2id: these tests check what is written and read
-// back, so the cost of the real KDF adds nothing.
-function derive(password: Uint8Array, salt: Uint8Array) {
-  return new Uint8Array(
-    createHash("sha256").update(password).update(salt).digest(),
-  );
+// argon2id at its minimum cost: these tests check what is written and read
+// back, so the recommended cost adds nothing.
+async function minimumCostArgon2id() {
+  const actual = await vi.importActual<
+    typeof import("@theqrl/qrl-cryptography/argon2id.js")
+  >("@theqrl/qrl-cryptography/argon2id.js");
+  return (password: Uint8Array, salt: Uint8Array) =>
+    actual.argon2idSync(password, salt, 1, 8, 1, 32);
 }
-vi.mock("@theqrl/qrl-cryptography/argon2id.js", () => ({
-  argon2id: async (password: Uint8Array, salt: Uint8Array) =>
-    derive(password, salt),
-  argon2idSync: derive,
-}));
+vi.mock("@theqrl/qrl-cryptography/argon2id.js", async () => {
+  const derive = await minimumCostArgon2id();
+  return {
+    argon2id: async (password: Uint8Array, salt: Uint8Array) =>
+      derive(password, salt),
+    argon2idSync: derive,
+  };
+});
 
-// Use the same inexpensive derivation on the WebAssembly path.
-vi.mock("hash-wasm", () => ({
-  argon2id: async ({
-    password,
-    salt,
-  }: {
-    password: Uint8Array;
-    salt: Uint8Array;
-  }) => derive(password, salt),
-}));
+// The same derivation on the WebAssembly path.
+vi.mock("hash-wasm", async () => {
+  const derive = await minimumCostArgon2id();
+  return {
+    argon2id: async ({
+      password,
+      salt,
+    }: {
+      password: Uint8Array;
+      salt: Uint8Array;
+    }) => derive(password, salt),
+  };
+});
 
 // The real wallet code, with a writer that can be made to encrypt another seed,
 // to encrypt under another password, or to fail.
@@ -186,6 +196,16 @@ describe("the upgrade of a weak keystore at unlock", () => {
       RECOMMENDED_KEYSTORE_KDF_PARAMS,
     );
     expect((await decrypt(upgraded, PASSWORD)).seed).toBe(SEED);
+    expect(upgraded.crypto.kdf).toBe("argon2id");
+    expect(upgraded.crypto.kdfparams).toMatchObject(
+      RECOMMENDED_KEYSTORE_KDF_PARAMS,
+    );
+    expect(shouldUpgradeKeystoreParams(upgraded)).toBe(false);
+    // The upgrade is a fresh encryption, not a re-wrap of the weak keystore.
+    expect(upgraded.crypto.kdfparams.salt).not.toBe(weak.crypto.kdfparams.salt);
+    expect(upgraded.crypto.cipherparams.iv).not.toBe(
+      weak.crypto.cipherparams.iv,
+    );
   });
 
   it.each([

@@ -501,7 +501,7 @@ class QrlStore {
           }
         } else if (balance > 0) {
           // TODO: contract does not implement the optional QRC-721 Enumerable
-          // extension (supportsInterface(0x780e9d63) == false), so we cannot
+          // extension (supportsInterface(0xe90ed9c5) == false), so we cannot
           // call tokenOfOwnerByIndex to enumerate the user's holdings.
           //
           // Implement a Transfer-event scan fallback here:
