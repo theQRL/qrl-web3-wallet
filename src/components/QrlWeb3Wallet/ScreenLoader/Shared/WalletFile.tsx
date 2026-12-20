@@ -9,6 +9,7 @@ import {
 } from "@/components/UI/Dialog";
 import { Input } from "@/components/UI/Input";
 import {
+  decryptBackupAccount,
   decryptWalletFile,
   downloadWalletFile,
   encryptWalletFile,
@@ -98,11 +99,7 @@ export function WalletFileDialog(props: ExportProps | ImportProps) {
         if (!file) return;
         const seed = file.encrypted
           ? backup
-            ? // Stored wallet passwords were normalized before encryption.
-              await decryptWalletFile(
-                backup[backupIndex],
-                password.normalize("NFC"),
-              )
+            ? await decryptBackupAccount(backup[backupIndex], password)
             : await decryptWalletFile(file.file, password)
           : file.hexSeed;
         if (!mounted.current) return;
