@@ -1,5 +1,5 @@
 import { scryptAsync } from "@noble/hashes/scrypt.js";
-import { hexToBytes } from "@noble/hashes/utils.js";
+import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import { z } from "zod";
 import { isValidChecksumAddress } from "@theqrl/wallet.js";
 import { seedToAccount } from "@theqrl/web3-qrl-accounts";
@@ -103,7 +103,10 @@ const encryptedFile = z.union([
 
 type Header = Omit<z.infer<typeof latchFile>, "ciphertext">;
 const encoder = new TextEncoder();
-async function deriveKey(password: string, { kdf }: Header) {
+async function deriveKey(
+  password: string,
+  kdf: Pick<Header["kdf"], "n" | "r" | "p" | "salt">,
+) {
   const secret = encoder.encode(password);
   try {
     const key = await scryptAsync(secret, hexToBytes(kdf.salt), {
@@ -154,7 +157,7 @@ export async function decryptWalletFile(value: unknown, password: string) {
     return "0x" + seed.parse(account.seed.slice(2));
   }
   const { ciphertext, ...header } = file;
-  const key = await deriveKey(password, header);
+  const key = await deriveKey(password, header.kdf);
   const plain = new Uint8Array(
     await crypto.subtle.decrypt(
       parameters(header),
@@ -184,6 +187,66 @@ export async function decryptWalletFile(value: unknown, password: string) {
   }
 }
 
+// Backup-only compatibility for the scrypt profile in keystoreParams.test.
+// Keep the v1 seed, address, cipher and tag checks. Never emit this profile.
+const scryptBackupKey = nativeFile.extend({
+  crypto: nativeFile.shape.crypto.extend({
+    kdf: z.literal("scrypt"),
+    kdfparams: z
+      .object({
+        n: z.literal(8192),
+        r: z.literal(8),
+        p: z.literal(1),
+        dklen: z.literal(32),
+        salt: hex(32),
+      })
+      .strict(),
+  }),
+});
+const backupKey = z.union([nativeFile, scryptBackupKey]);
+
+export async function decryptBackupAccount(value: unknown, password: string) {
+  const entry = backupKey.parse(value);
+  const normalized = password.normalize("NFC");
+  const c = entry.crypto;
+  if (c.kdf === "argon2id") return decryptWalletFile(entry, normalized);
+  if (!normalized || normalized.length > 1024)
+    throw Error("Invalid file password");
+
+  const key = await deriveKey(normalized, c.kdfparams);
+  const plain = new Uint8Array(
+    await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: hexToBytes(c.cipherparams.iv), tagLength: 128 },
+      key,
+      hexToBytes(c.ciphertext),
+    ),
+  );
+  try {
+    const hexSeed = "0x" + seed.parse(bytesToHex(plain));
+    if (
+      seedToAccount(hexSeed).address.toLowerCase() !==
+      entry.address.toLowerCase()
+    )
+      throw Error("Inconsistent backup address");
+    return hexSeed;
+  } finally {
+    plain.fill(0);
+  }
+}
+
+// Settings > Export Backup stores encrypted software keys alongside public
+// metadata. Only keystores are authoritative for account recovery.
+const extensionBackup = z
+  .object({
+    version: z.literal("0.1.1"),
+    exportedAt: z.string(),
+    keystores: z.array(backupKey).nonempty(),
+    accounts: z.array(z.string()),
+    activeChain: z.object({ chainId: z.string(), chainName: z.string() }),
+  })
+  .strict()
+  .transform(({ keystores }) => ({ keystores }));
+
 // Only recognize this extension's old plaintext download. Never fall back
 // to unencrypted fields when an encrypted envelope fails authentication.
 const recoveryFile = z
@@ -197,8 +260,13 @@ const recoveryFile = z
   .strict();
 
 export async function readWalletFile(file: File) {
-  if (file.size > 16384) throw Error("Wallet file too large");
+  // Multi-account backups can exceed the single-account limit.
+  if (file.size > 1024 * 1024) throw Error("Wallet backup too large");
   const value: unknown = JSON.parse(await file.text());
+  if (value && typeof value === "object" && "keystores" in value) {
+    return { encrypted: true as const, file: extensionBackup.parse(value) };
+  }
+  if (file.size > 16384) throw Error("Wallet file too large");
   const legacy = recoveryFile.safeParse(value);
   if (!legacy.success)
     return { encrypted: true as const, file: encryptedFile.parse(value) };

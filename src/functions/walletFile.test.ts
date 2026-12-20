@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { createCipheriv, scryptSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { seedToAccount } from "@theqrl/web3-qrl-accounts";
 import native from "./fixtures/go-qrl-v1.json";
@@ -6,6 +7,7 @@ import light from "./fixtures/go-qrl-light-v1.json";
 import latch from "./fixtures/latch-wallets.json";
 import { getMnemonicFromHexSeed } from "./getMnemonicFromHexSeed";
 import {
+  decryptBackupAccount,
   decryptWalletFile,
   encryptWalletFile,
   readWalletFile,
@@ -172,6 +174,111 @@ describe("Gateway wallet files", () => {
       readWalletFile(file({ ...fixture, kdf: { ...fixture.kdf, n: 2 ** 24 } })),
     ).rejects.toThrow();
     await expect(readWalletFile(file("a".repeat(16385)))).rejects.toThrow();
+  });
+
+  it("recovers both accounts from a mixed backup and restricts scrypt to backup import", async () => {
+    // Synthetic test account, encrypted independently with Node's crypto API.
+    const salt = Buffer.alloc(32, 1);
+    const iv = Buffer.alloc(12, 2);
+    const params = {
+      n: 8192,
+      r: 8,
+      p: 1,
+      dklen: 32,
+      salt: salt.toString("hex"),
+    };
+    const raw = "test cafe\u0301 backup password";
+    const key = scryptSync(raw.normalize("NFC"), salt, 32, {
+      N: params.n,
+      r: 8,
+      p: 1,
+    });
+    const cipher = createCipheriv("aes-256-gcm", key, iv);
+    const ciphertext = Buffer.concat([
+      cipher.update(Buffer.from(seed.slice(2), "hex")),
+      cipher.final(),
+      cipher.getAuthTag(),
+    ]).toString("hex");
+    const legacy = {
+      ...light,
+      address: seedToAccount(seed).address,
+      crypto: {
+        cipher: "aes-256-gcm",
+        cipherparams: { iv: iv.toString("hex") },
+        ciphertext,
+        kdf: "scrypt",
+        kdfparams: params,
+      },
+    };
+    const backup = (entry: unknown) =>
+      file({
+        version: "0.1.1",
+        exportedAt: new Date().toISOString(),
+        keystores: [entry, light],
+        accounts: [legacy.address, light.address],
+        activeChain: { chainId: "0x1", chainName: "Test" },
+      });
+    const parsed = await readWalletFile(backup(legacy));
+    if (!parsed.encrypted || !("keystores" in parsed.file))
+      throw Error("Expected a backup");
+    const [first, second] = parsed.file.keystores;
+    expect(await decryptBackupAccount(first, raw)).toBe(seed);
+    expect(await decryptBackupAccount(second, goPassword)).toBe(
+      await decryptWalletFile(light, goPassword),
+    );
+    await expect(readWalletFile(file(legacy))).rejects.toThrow();
+    await expect(decryptBackupAccount(first, "wrong")).rejects.toThrow();
+    await expect(
+      decryptBackupAccount({ ...legacy, address: light.address }, raw),
+    ).rejects.toThrow(/address/);
+    for (const patch of [
+      { kdf: "unknown" },
+      { ciphertext: "00" },
+      { extra: true },
+      { kdfparams: { ...params, n: 2 ** 30 } },
+      { kdfparams: { ...params, dklen: 16 } },
+    ])
+      await expect(
+        readWalletFile(
+          backup({ ...legacy, crypto: { ...legacy.crypto, ...patch } }),
+        ),
+      ).rejects.toThrow();
+  });
+
+  it("bounds extension backups and validates their keystores before import", async () => {
+    const backup = {
+      version: "0.1.1",
+      exportedAt: new Date().toISOString(),
+      keystores: Array(32).fill(native),
+      accounts: [native.address],
+      activeChain: { chainId: "0x1", chainName: "Test" },
+    };
+    expect(file(backup).size).toBeGreaterThan(16384);
+    expect(await readWalletFile(file(backup))).toMatchObject({
+      encrypted: true,
+      file: { keystores: backup.keystores },
+    });
+    for (const patch of [
+      { version: "0.1.2" },
+      { keystores: [] },
+      { keystores: [native, fixture] },
+      {
+        keystores: [
+          {
+            ...native,
+            crypto: {
+              ...native.crypto,
+              kdfparams: { ...native.crypto.kdfparams, m: 2 ** 30 },
+            },
+          },
+        ],
+      },
+      { "Private Information": { "Hex Seed": seed } },
+      { accounts: ["x".repeat(1024 * 1024)] },
+    ])
+      await expect(
+        readWalletFile(file({ ...backup, ...patch })),
+      ).rejects.toThrow();
   });
 
   it("recognizes the old extension download without allowing plaintext fallback", async () => {

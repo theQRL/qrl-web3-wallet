@@ -107,6 +107,84 @@ describe("WalletFileDialog", () => {
     });
   });
 
+  it("imports a 1.0.4 Export Backup using the old extension password", async () => {
+    vi.stubGlobal("crypto", webcrypto);
+    const user = userEvent.setup();
+    const onImport = vi.fn(async () => {});
+    render(<WalletFileDialog onImport={onImport} />);
+    await user.click(
+      screen.getByRole("button", { name: "Import wallet file" }),
+    );
+    await user.upload(
+      screen.getByLabelText("Import wallet file", { selector: "input" }),
+      walletFile({
+        version: "0.1.1",
+        exportedAt: "2026-12-20T12:00:00.000Z",
+        keystores: [light],
+        accounts: [light.address],
+        activeChain: { chainId: "0x7e7e", chainName: "QRL v2.0 RC1 Testnet" },
+      }),
+    );
+    await user.type(
+      await screen.findByLabelText("Backup wallet password"),
+      "QRL public fixture 2026",
+    );
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    await waitFor(() => {
+      expect(onImport).toHaveBeenCalledTimes(1);
+    });
+    expect(onImport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        address: expect.stringMatching(
+          new RegExp("^" + light.address + "$", "i"),
+        ),
+      }),
+    );
+  });
+
+  it("recovers only the selected keystore and ignores backup account labels", async () => {
+    vi.stubGlobal("crypto", webcrypto);
+    const user = userEvent.setup();
+    const onImport = vi.fn(async () => {});
+    const other = "Q" + "01".repeat(64);
+    render(<WalletFileDialog onImport={onImport} />);
+    await user.click(
+      screen.getByRole("button", { name: "Import wallet file" }),
+    );
+    await user.upload(
+      screen.getByLabelText("Import wallet file", { selector: "input" }),
+      walletFile({
+        version: "0.1.1",
+        exportedAt: new Date().toISOString(),
+        keystores: [{ ...light, address: other }, light],
+        accounts: [other],
+        activeChain: { chainId: "0x1", chainName: "Test" },
+      }),
+    );
+    const selector = await screen.findByRole("combobox");
+    await user.type(
+      screen.getByLabelText("Backup wallet password"),
+      "QRL public fixture 2026",
+    );
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /Incorrect passphrase/,
+    );
+    expect(onImport).not.toHaveBeenCalled();
+    await user.selectOptions(selector, "1");
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    await waitFor(() => {
+      expect(onImport).toHaveBeenCalledTimes(1);
+    });
+    expect(onImport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        address: expect.stringMatching(
+          new RegExp("^" + light.address + "$", "i"),
+        ),
+      }),
+    );
+  });
+
   it("rejects a legacy file whose address does not match its seed", async () => {
     const user = userEvent.setup();
     const onImport = vi.fn(async () => {});
