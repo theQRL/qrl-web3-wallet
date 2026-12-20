@@ -59,7 +59,7 @@ describe("AddOrImportAccount", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "You can either add a new account, or import an existing account using your mnemonic phrases.",
+        "Create an account or import one with recovery words or a wallet file.",
       ),
     ).toBeInTheDocument();
     const addAccountButton = screen.getByRole("button", {

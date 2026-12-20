@@ -21,11 +21,11 @@ import FullAddress from "@/components/QrlWeb3Wallet/ScreenLoader/Shared/FullAddr
 import { getMnemonicFromHexSeed } from "@/functions/getMnemonicFromHexSeed";
 import withSuspense from "@/functions/withSuspense";
 import { Web3BaseWalletAccount } from "@theqrl/web3";
-import { ArrowRight, HardDriveDownload, Undo } from "lucide-react";
+import { ArrowRight, Undo } from "lucide-react";
 import { lazy } from "react";
 import { useTranslation } from "react-i18next";
 import HexSeedListing from "./HexSeedListing/HexSeedListing";
-import StringUtil from "@/utilities/stringUtil";
+import { WalletFileDialog } from "@/components/QrlWeb3Wallet/ScreenLoader/Shared/WalletFile";
 
 const MnemonicWordListing = withSuspense(
   lazy(
@@ -49,10 +49,6 @@ const MnemonicDisplay = ({
   const accountAddress = account?.address;
   const accountHexSeed = account?.seed;
   const mnemonicPhrases = getMnemonicFromHexSeed(accountHexSeed);
-
-  const onDownload = () => {
-    if (account) StringUtil.downloadRecoveryPhrases(account);
-  };
 
   const cardDescription = t('mnemonic.description');
   const continueWarning = t('mnemonic.continueWarning');
@@ -79,16 +75,8 @@ const MnemonicDisplay = ({
         <HexSeedListing hexSeed={accountHexSeed} />
         <MnemonicWordListing mnemonic={mnemonicPhrases} />
       </CardContent>
-      <CardFooter className="gap-4">
-        <Button
-          className="w-full"
-          type="button"
-          variant="constructive"
-          onClick={onDownload}
-        >
-          <HardDriveDownload className="mr-2 h-4 w-4" />
-          {t('mnemonic.download')}
-        </Button>
+      <CardFooter className="flex-col gap-4">
+        {account && <WalletFileDialog address={account.address} seed={account.seed} />}
         <Dialog>
           <DialogTrigger asChild>
             <Button className="w-full" type="button">

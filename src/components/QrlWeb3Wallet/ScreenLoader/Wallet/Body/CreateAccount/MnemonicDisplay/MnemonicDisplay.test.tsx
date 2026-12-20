@@ -53,10 +53,10 @@ describe("MnemonicDisplay", () => {
     // tail-5`. Truncation in prose reads as a definitive identifier while
     // conveying almost none of one, so the address is rendered in full below.
     expect(screen.getByRole("paragraph")).toHaveTextContent(
-      "Don't lose these mnemonic phrases. Download them right now. You may need them someday to import or recover your new account",
+      "Keep your recovery words private. Write them down offline or download an encrypted wallet file.",
     );
     expect(screen.getByRole("paragraph")).not.toHaveTextContent("...");
-    const downloadButton = screen.getByRole("button", { name: "Download" });
+    const downloadButton = screen.getByRole("button", { name: "Download encrypted wallet" });
     expect(downloadButton).toBeInTheDocument();
     expect(downloadButton).toBeEnabled();
     const continueButton = screen.getByRole("button", { name: "Continue" });
@@ -73,7 +73,7 @@ describe("MnemonicDisplay", () => {
     });
     expect(
       screen.getByText(
-        "It is highly recommended that you continue after downloading the recovery mnemonic phrases. If you already have, please continue.",
+        "Before continuing, make sure you have a recovery copy and its passphrase.",
       ),
     ).toBeInTheDocument();
     const confirmContinueButton = screen.getByRole("button", {
@@ -87,24 +87,20 @@ describe("MnemonicDisplay", () => {
     expect(mockedMnemonicNotedFunction).toHaveBeenCalledTimes(1);
   });
 
-  it("should download the mnemonic phrases on clicking the download button", async () => {
+  it("requires a matching file passphrase before downloading", async () => {
     renderComponent();
-
-    const mockedCreateObjectURLFunction = vi.fn();
-    Object.defineProperty(URL, "createObjectURL", {
-      value: mockedCreateObjectURLFunction,
-      writable: true,
-    });
-    const mockedRevokeObjectURLFunction = vi.fn();
-    Object.defineProperty(URL, "revokeObjectURL", {
-      value: mockedRevokeObjectURLFunction,
-      writable: true,
-    });
-    const downloadButton = screen.getByRole("button", { name: "Download" });
-    await act(async () => {
-      await userEvent.click(downloadButton);
-    });
-    expect(mockedCreateObjectURLFunction).toBeCalledTimes(1);
-    expect(mockedRevokeObjectURLFunction).toBeCalledTimes(1);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Download encrypted wallet" }));
+    const button = screen.getByRole("button", { name: "Download" });
+    expect(button).toBeDisabled();
+    const password = screen.getByLabelText("File passphrase");
+    const confirmation = screen.getByLabelText("Confirm file passphrase");
+    await user.type(password, "short");
+    await user.type(confirmation, "short");
+    expect(button).toBeDisabled();
+    await user.type(password, " but getting longer");
+    expect(button).toBeDisabled();
+    await user.type(confirmation, " but getting longer");
+    expect(button).toBeEnabled();
   });
 });

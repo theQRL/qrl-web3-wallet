@@ -1,10 +1,7 @@
+import { WalletFileDialog } from "@/components/QrlWeb3Wallet/ScreenLoader/Shared/WalletFile";
+import { useStore } from "@/stores/store";
 import { Button } from "@/components/UI/Button";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/UI/Card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/UI/Card";
 import { exportWalletBackup } from "@/functions/exportWalletBackup";
 import { ROUTES } from "@/router/router";
 import { Download, MoveLeft } from "lucide-react";
@@ -15,6 +12,8 @@ import { useNavigate } from "react-router-dom";
 import CircuitBackground from "../../../Shared/CircuitBackground/CircuitBackground";
 
 const SettingsData = observer(() => {
+  const { qrlStore, lockStore, ledgerStore } = useStore();
+  const address = qrlStore.activeAccount.accountAddress;
   const navigate = useNavigate();
   const { t } = useTranslation();
   const [exporting, setExporting] = useState(false);
@@ -43,6 +42,25 @@ const SettingsData = observer(() => {
               {t("settings.data.title")}
             </CardTitle>
           </CardHeader>
+          {address && !ledgerStore.isLedgerAccount(address) && (
+            <CardContent>
+              <p className="mb-3 text-xs text-muted-foreground">
+                {t("walletFile.active")}
+              </p>
+              <WalletFileDialog
+                key={address}
+                address={address}
+                getSeed={async (password) => {
+                  if (
+                    password.normalize("NFC") !==
+                    (await lockStore.getWalletPassword())
+                  )
+                    return "";
+                  return lockStore.getAccountSeed(address);
+                }}
+              />
+            </CardContent>
+          )}
           <CardContent>
             <p className="mb-3 text-xs text-muted-foreground">
               {t("settings.data.exportDescription")}
@@ -54,7 +72,9 @@ const SettingsData = observer(() => {
               disabled={exporting}
             >
               <Download className="mr-1 h-3.5 w-3.5" />
-              {exporting ? t("settings.data.exportingButton") : t("settings.data.exportButton")}
+              {exporting
+                ? t("settings.data.exportingButton")
+                : t("settings.data.exportButton")}
             </Button>
           </CardContent>
         </Card>

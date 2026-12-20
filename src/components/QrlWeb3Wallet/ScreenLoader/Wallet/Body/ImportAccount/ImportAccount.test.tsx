@@ -6,10 +6,14 @@ import userEvent from "@testing-library/user-event";
 import { Transaction } from "@theqrl/web3";
 import { MemoryRouter } from "react-router-dom";
 import ImportAccount from "./ImportAccount";
+import { getMnemonicFromHexSeed } from "@/functions/getMnemonicFromHexSeed";
+import { seedToAccount } from "@theqrl/web3-qrl-accounts";
 
 vi.mock(
   "@/components/QrlWeb3Wallet/ScreenLoader/Wallet/Body/ImportAccount/AccountImportSuccess/AccountImportSuccess",
-  () => ({ default: () => <div>Mocked Account Import Success</div> }),
+  () => ({ default: ({ account }: { account: { address: string } }) => (
+    <div data-address={account.address}>Mocked Account Import Success</div>
+  ) }),
 );
 
 describe("ImportAccount", () => {
@@ -235,5 +239,100 @@ describe("ImportAccount", () => {
         screen.getByText("Mocked Account Import Success"),
       ).toBeInTheDocument();
     });
+  });
+
+  const seed = "0x010000" + "bb".repeat(48);
+  const address = seedToAccount(seed).address;
+  async function importFile() {
+    const text = JSON.stringify({
+      "Public Information": { Address: address },
+      "Private Information": {
+        "Hex Seed": seed,
+        "Mnemonic Phrases": getMnemonicFromHexSeed(seed),
+      },
+    });
+    const file = new File([text], "wallet.json");
+    Object.defineProperty(file, "text", { value: async () => text });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Import wallet file" }),
+    );
+    await userEvent.upload(
+      screen.getByLabelText("Import wallet file", { selector: "input" }),
+      file,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Import" }));
+  }
+
+  it.each([
+    ["password", /session expired/i],
+    ["encryption", /could not be saved/i],
+    ["activation", /could not be made the active account/i],
+  ] as const)(
+    "keeps the file dialog open after %s failure and allows retry",
+    async (stage, message) => {
+      const fail = vi
+        .fn()
+        .mockRejectedValueOnce(Error("private storage details"));
+      renderComponent(
+        mockedStore({
+          lockStore: {
+            getWalletPassword: async () => {
+              if (stage === "password") await fail();
+              return "password";
+            },
+            encryptAccount: async () => {
+              if (stage === "encryption") await fail();
+            },
+          },
+          qrlStore: {
+            setActiveAccount: async () => {
+              if (stage === "activation") await fail();
+            },
+          },
+        }),
+      );
+      await importFile();
+      expect(await screen.findByRole("dialog")).toHaveTextContent(message);
+      await userEvent.click(screen.getByRole("button", { name: "Import" }));
+      expect(
+        await screen.findByText("Mocked Account Import Success"),
+      ).toHaveAttribute("data-address", address);
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    },
+  );
+
+  it("shows the completed mnemonic account even if a later file import fails", async () => {
+    const first = seedToAccount("0x010000" + "aa".repeat(48));
+    let finish!: () => void;
+    const activation = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const activate = vi.fn(async (value?: string) => {
+      if (value === first.address) return activation;
+      throw Error("activation failed");
+    });
+    renderComponent(
+      mockedStore({
+        qrlStore: {
+          qrlInstance: { accounts: { seedToAccount: () => first } },
+          setActiveAccount: activate,
+        },
+      }),
+    );
+    await pasteMnemonic();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Import account" }),
+    );
+    await waitFor(() => {
+      expect(activate).toHaveBeenCalledWith(first.address);
+    });
+    await importFile();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /account was saved/i,
+    );
+    finish();
+    expect(
+      await screen.findByText("Mocked Account Import Success"),
+    ).toHaveAttribute("data-address", first.address);
   });
 });

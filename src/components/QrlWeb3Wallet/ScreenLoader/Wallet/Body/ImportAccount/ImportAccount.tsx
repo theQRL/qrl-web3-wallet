@@ -1,3 +1,7 @@
+import {
+  WalletFileDialog,
+  WalletImportError,
+} from "@/components/QrlWeb3Wallet/ScreenLoader/Shared/WalletFile";
 import { Alert, AlertDescription } from "@/components/UI/Alert";
 import { Button } from "@/components/UI/Button";
 import {
@@ -54,11 +58,49 @@ const FormSchema = z.object({
 const ImportAccount = observer(() => {
   const { t } = useTranslation();
   const [account, setAccount] = useState<Web3BaseWalletAccount>();
-  const [hasAccountImported, setHasAccountImported] = useState(false);
   const [finalizeError, setFinalizeError] = useState("");
   const { lockStore, qrlStore } = useStore();
   const { encryptAccount, getWalletPassword } = lockStore;
   const { qrlInstance, setActiveAccount } = qrlStore;
+
+  async function saveAccount(
+    account: Web3BaseWalletAccount,
+  ): Promise<{ success: true } | { success: false; message: string }> {
+    setFinalizeError("");
+    window.scrollTo(0, 0);
+    // Fail closed before touching storage: the wallet can read as
+    // unlocked (its decrypted keys self-healed from session storage
+    // after a service-worker restart) while the memory-only wallet
+    // password is gone. Checking it, and persisting the keystore,
+    // before setActiveAccount means a spent session never leaves the
+    // imported address in the accounts list pointing at a keystore
+    // that was never written.
+    let password: string;
+    try {
+      password = await getWalletPassword();
+    } catch {
+      return { success: false, message: t("account.passwordUnavailable") };
+    }
+    try {
+      await encryptAccount(account, password);
+    } catch {
+      // The password was there, so the session has not expired: storing
+      // the account failed, and whether any of it was written is unknown.
+      return { success: false, message: t("account.saveFailed") };
+    }
+    try {
+      await setActiveAccount(account.address);
+    } catch {
+      return { success: false, message: t("account.activationFailed") };
+    }
+    setAccount(account);
+    return { success: true };
+  }
+
+  async function importFile(account: Web3BaseWalletAccount) {
+    const result = await saveAccount(account);
+    if (!result.success) throw new WalletImportError(result.message);
+  }
 
   async function onSubmit(formData: z.infer<typeof FormSchema>) {
     setFinalizeError("");
@@ -67,32 +109,8 @@ const ImportAccount = observer(() => {
         getHexSeedFromMnemonic(formData.mnemonicPhrases.trim()),
       );
       if (account) {
-        window.scrollTo(0, 0);
-        // Fail closed before touching storage: the wallet can read as
-        // unlocked (its decrypted keys self-healed from session storage
-        // after a service-worker restart) while the memory-only wallet
-        // password is gone. Checking it, and persisting the keystore,
-        // before setActiveAccount means a spent session never leaves the
-        // imported address in the accounts list pointing at a keystore
-        // that was never written.
-        let password: string;
-        try {
-          password = await getWalletPassword();
-        } catch {
-          setFinalizeError(t("account.passwordUnavailable"));
-          return;
-        }
-        setAccount(account);
-        try {
-          await encryptAccount(account, password);
-        } catch {
-          // The password was there, so the session has not expired: storing
-          // the account failed, and whether any of it was written is unknown.
-          setFinalizeError(t("account.saveFailed"));
-          return;
-        }
-        await setActiveAccount(account.address);
-        setHasAccountImported(true);
+        const result = await saveAccount(account);
+        if (!result.success) setFinalizeError(result.message);
       } else {
         control.setError("mnemonicPhrases", {
           message: t('importAccount.importFailed'),
@@ -124,7 +142,7 @@ const ImportAccount = observer(() => {
     <>
       <CircuitBackground />
       <div className="relative z-10 p-8">
-        {hasAccountImported ? (
+        {account ? (
           <AccountImportSuccess account={account} />
         ) : (
           <Form {...form}>
@@ -168,7 +186,7 @@ const ImportAccount = observer(() => {
                   />
                   <MnemonicWordListing mnemonic={watch().mnemonicPhrases} />
                 </CardContent>
-                <CardFooter>
+                <CardFooter className="flex-col gap-3">
                   <Button
                     disabled={isSubmitting || !isValid}
                     className="w-full"
@@ -181,6 +199,7 @@ const ImportAccount = observer(() => {
                     )}
                     {isSubmitting ? t('importAccount.importing') : t('importAccount.button')}
                   </Button>
+                  <WalletFileDialog onImport={importFile} />
                 </CardFooter>
               </Card>
             </form>

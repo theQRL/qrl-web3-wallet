@@ -1,3 +1,5 @@
+import { mockedStore } from "@/__mocks__/mockedStore";
+import { StoreProvider } from "@/stores/store";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -22,11 +24,13 @@ vi.mock("webextension-polyfill", () => ({
 describe("SettingsData", () => {
   afterEach(cleanup);
 
-  const renderComponent = () =>
+  const renderComponent = (store = mockedStore()) =>
     render(
-      <MemoryRouter>
-        <SettingsData />
-      </MemoryRouter>,
+      <StoreProvider value={store}>
+        <MemoryRouter>
+          <SettingsData />
+        </MemoryRouter>
+      </StoreProvider>,
     );
 
   it("should render the Data heading", () => {
@@ -43,11 +47,21 @@ describe("SettingsData", () => {
     ).toBeInTheDocument();
   });
 
+  it("only offers file export for software accounts", () => {
+    renderComponent(
+      mockedStore({ ledgerStore: { isLedgerAccount: () => true } }),
+    );
+    expect(
+      screen.queryByText("Download encrypted wallet"),
+    ).not.toBeInTheDocument();
+    cleanup();
+    renderComponent();
+    expect(screen.getByText("Download encrypted wallet")).toBeInTheDocument();
+  });
+
   it("should render the description text", () => {
     renderComponent();
 
-    expect(
-      screen.getByText(/Export encrypted keystores/),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/Export encrypted keystores/)).toBeInTheDocument();
   });
 });
