@@ -184,6 +184,19 @@ export async function decryptWalletFile(value: unknown, password: string) {
   }
 }
 
+// Settings > Export Backup stores encrypted software keys alongside public
+// metadata. Only keystores are authoritative for account recovery.
+const extensionBackup = z
+  .object({
+    version: z.literal("0.1.1"),
+    exportedAt: z.string(),
+    keystores: z.array(nativeFile).nonempty(),
+    accounts: z.array(z.string()),
+    activeChain: z.object({ chainId: z.string(), chainName: z.string() }),
+  })
+  .strict()
+  .transform(({ keystores }) => ({ keystores }));
+
 // Only recognize this extension's old plaintext download. Never fall back
 // to unencrypted fields when an encrypted envelope fails authentication.
 const recoveryFile = z
@@ -197,8 +210,13 @@ const recoveryFile = z
   .strict();
 
 export async function readWalletFile(file: File) {
-  if (file.size > 16384) throw Error("Wallet file too large");
+  // Multi-account backups can exceed the single-account limit.
+  if (file.size > 1024 * 1024) throw Error("Wallet backup too large");
   const value: unknown = JSON.parse(await file.text());
+  if (value && typeof value === "object" && "keystores" in value) {
+    return { encrypted: true as const, file: extensionBackup.parse(value) };
+  }
+  if (file.size > 16384) throw Error("Wallet file too large");
   const legacy = recoveryFile.safeParse(value);
   if (!legacy.success)
     return { encrypted: true as const, file: encryptedFile.parse(value) };

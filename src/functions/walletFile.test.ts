@@ -174,6 +174,42 @@ describe("Gateway wallet files", () => {
     await expect(readWalletFile(file("a".repeat(16385)))).rejects.toThrow();
   });
 
+  it("bounds extension backups and validates their keystores before import", async () => {
+    const backup = {
+      version: "0.1.1",
+      exportedAt: new Date().toISOString(),
+      keystores: Array(32).fill(native),
+      accounts: [native.address],
+      activeChain: { chainId: "0x1", chainName: "Test" },
+    };
+    expect(file(backup).size).toBeGreaterThan(16384);
+    expect(await readWalletFile(file(backup))).toMatchObject({
+      encrypted: true,
+      file: { keystores: backup.keystores },
+    });
+    for (const patch of [
+      { version: "0.1.2" },
+      { keystores: [] },
+      { keystores: [native, fixture] },
+      {
+        keystores: [
+          {
+            ...native,
+            crypto: {
+              ...native.crypto,
+              kdfparams: { ...native.crypto.kdfparams, m: 2 ** 30 },
+            },
+          },
+        ],
+      },
+      { "Private Information": { "Hex Seed": seed } },
+      { accounts: ["x".repeat(1024 * 1024)] },
+    ])
+      await expect(
+        readWalletFile(file({ ...backup, ...patch })),
+      ).rejects.toThrow();
+  });
+
   it("recognizes the old extension download without allowing plaintext fallback", async () => {
     const legacy = {
       "Private Information": {

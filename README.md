@@ -78,7 +78,7 @@ Use `qrlkey inspect <file>` to check a downloaded file with go-qrl. The separate
 
 Select **Import wallet file** during setup or on the account import screen. You can choose native standard or light keystores, including extensionless files. Older Latch v1 individual wallets (bare or wrapped) and this extension’s plaintext recovery JSON remain importable. The wallet verifies the recovered account against the file’s address when present and stores it under your extension password. Check the address before using it. Older plaintext files still expose the seed to anyone who can read them.
 
-**Export Backup** saves the extension’s stored keystores and account list separately. It is not a single-account wallet file. Ledger keys stay on the device.
+**Export Backup** saves the extension’s encrypted keystores and public account list in `qrl-wallet-backup-YYYY-MM-DD.json`. To recover from a backup made in 1.0.4 or 1.1.0, choose **Import wallet file**, select the backup and check the full account address. Enter the extension password you used when making the backup. For multiple software accounts, repeat the import for each one. Each recovered account is encrypted under your current extension password. Network settings and public-only entries are ignored. Ledger keys stay on the device.
 
 ## :dna: Features list
 

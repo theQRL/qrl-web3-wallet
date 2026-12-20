@@ -46,6 +46,11 @@ export function WalletFileDialog(props: ExportProps | ImportProps) {
   const [open, setOpen] = useState(false);
   const [file, setFile] =
     useState<Awaited<ReturnType<typeof readWalletFile>>>();
+  const [backupIndex, setBackupIndex] = useState(0);
+  const backup =
+    file?.encrypted && "keystores" in file.file
+      ? file.file.keystores
+      : undefined;
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [walletPassword, setWalletPassword] = useState("");
@@ -72,6 +77,7 @@ export function WalletFileDialog(props: ExportProps | ImportProps) {
     setFile(undefined);
     setPassword("");
     setError("");
+    setBackupIndex(0);
     if (!selected) return;
     setBusy(true);
     try {
@@ -91,7 +97,13 @@ export function WalletFileDialog(props: ExportProps | ImportProps) {
       if ("onImport" in props) {
         if (!file) return;
         const seed = file.encrypted
-          ? await decryptWalletFile(file.file, password)
+          ? backup
+            ? // Stored wallet passwords were normalized before encryption.
+              await decryptWalletFile(
+                backup[backupIndex],
+                password.normalize("NFC"),
+              )
+            : await decryptWalletFile(file.file, password)
           : file.hexSeed;
         if (!mounted.current) return;
         const account = seedToAccount(seed);
@@ -200,6 +212,35 @@ export function WalletFileDialog(props: ExportProps | ImportProps) {
         ) : (
           <FullAddress address={props.address} className="font-mono text-xs" />
         )}
+        {backup && (
+          <div className="flex flex-col gap-2 text-sm">
+            <p>{t("walletFile.backupHelp")}</p>
+            {backup.length > 1 && (
+              <label>
+                {t("walletFile.backupAccount")}
+                <select
+                  className="block w-full rounded border bg-background p-2"
+                  value={backupIndex}
+                  disabled={busy}
+                  onChange={(event) => {
+                    setBackupIndex(Number(event.target.value));
+                    setError("");
+                  }}
+                >
+                  {backup.map((entry, index) => (
+                    <option key={`${String(index)}-${entry.id}`} value={index}>
+                      {index + 1} / {backup.length}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <FullAddress
+              address={backup[backupIndex].address}
+              className="font-mono text-xs"
+            />
+          </div>
+        )}
         {file && !file.encrypted && (
           <p className="text-sm">{t("walletFile.plaintext")}</p>
         )}
@@ -219,7 +260,7 @@ export function WalletFileDialog(props: ExportProps | ImportProps) {
         )}
         {(!importing || file?.encrypted) && (
           <label className="text-sm">
-            {t("walletFile.passphrase")}
+            {t(backup ? "walletFile.backupPassword" : "walletFile.passphrase")}
             <Input
               type="password"
               autoComplete={importing ? "off" : "new-password"}
