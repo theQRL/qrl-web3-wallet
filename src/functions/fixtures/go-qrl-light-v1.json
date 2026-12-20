@@ -1,0 +1,18 @@
+{
+  "address": "Qd5812f6cf4a0f645aa620cd57319a0ed649dd8f5519a9dde7770ae5b0e49e547985f35eb972a2a07041561aa39c65a3991478f9b1e6749e05277dcf58a9a8b72",
+  "crypto": {
+    "cipher": "aes-256-gcm",
+    "ciphertext": "489d523331b65060def7dc282070024a29a90f140509f888172c38ec9d4b2718491cb25e2dd1361474dd1c6bb547481c65b94c6fde36f064c75d8f78400bce1a017950",
+    "cipherparams": { "iv": "23760a23769b506e6951ea1a" },
+    "kdf": "argon2id",
+    "kdfparams": {
+      "dklen": 32,
+      "m": 4096,
+      "p": 1,
+      "salt": "e5b38a82ac6af6a95396397129d075e75cf3ac03f498c32286c699d6bd4f84ee",
+      "t": 8
+    }
+  },
+  "id": "2814a441-ac7e-4749-b311-a2d274a89879",
+  "version": 1
+}

@@ -36,15 +36,15 @@ const Onboarding = observer(() => {
   };
 
   const addAnAccountToWallet = async (account: Web3BaseWalletAccount) => {
-    setActiveAccount(account.address);
     // From here this page is creating the wallet. The wallet reads as
     // unlocked once its first keystore is written, which is before the user
-    // has downloaded the recovery phrases, so the page holds the onboarding
+    // has saved an encrypted wallet file, so the page holds the onboarding
     // on screen until its completed step. A page that has not come this far
     // gives way to a wallet that another page creates.
     lockStore.setOnboarding(true);
     try {
       await encryptAccount(account, password);
+      await setActiveAccount(account.address);
     } catch (error) {
       lockStore.setOnboarding(false);
       throw error;

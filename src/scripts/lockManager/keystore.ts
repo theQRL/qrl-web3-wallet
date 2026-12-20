@@ -67,8 +67,8 @@ async function deriveOnce(options: Derivation): Promise<Derived> {
   }
 }
 
-// The caller must pass a password that is already NFC-normalised (the
-// unlock and change-password workers do). This module encodes it as is.
+// Encode exactly what the caller supplies. Internal wallet passwords are
+// NFC-normalized upstream. Portable go-qrl keyfiles use the original UTF-8.
 //
 // Resolves to undefined when WebAssembly cannot run here: the caller then
 // uses web3. Rejects with KeystoreKdfMemoryError when the 256 MiB allocation

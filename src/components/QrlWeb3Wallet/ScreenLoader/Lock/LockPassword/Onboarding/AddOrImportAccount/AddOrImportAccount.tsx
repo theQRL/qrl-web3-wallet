@@ -30,13 +30,12 @@ import { Label } from "@/components/UI/Label";
 import MnemonicWordListing from "@/components/QrlWeb3Wallet/ScreenLoader/Wallet/Body/CreateAccount/MnemonicDisplay/MnemonicWordListing/MnemonicWordListing";
 import { getHexSeedFromMnemonic } from "@/functions/getHexSeedFromMnemonic";
 import { useStore } from "@/stores/store";
-import StringUtil from "@/utilities/stringUtil";
+import { WalletFileDialog } from "@/components/QrlWeb3Wallet/ScreenLoader/Shared/WalletFile";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { TFunction } from "i18next";
 import Web3, { Web3BaseWalletAccount } from "@theqrl/web3";
 import {
   Download,
-  HardDriveDownload,
   MoveRight,
   Plus,
   Undo,
@@ -69,14 +68,12 @@ const AddOrImportAccount = observer(
     const { t } = useTranslation();
     const FormSchema = createFormSchema(t);
 
+    const [creating, setCreating] = useState(false);
+    const [createError, setCreateError] = useState(false);
     const [open, setOpen] = useState(false);
     const [addedAccount, setAddedAccount] = useState<
       Web3BaseWalletAccount | undefined
     >();
-
-    const onDownload = () => {
-      if (addedAccount) StringUtil.downloadRecoveryPhrases(addedAccount);
-    };
 
     const form = useForm<z.infer<typeof FormSchema>>({
       resolver: zodResolver(FormSchema),
@@ -95,10 +92,18 @@ const AddOrImportAccount = observer(
     } = form;
 
     const onAddAccount = async () => {
-      const { qrl } = new Web3();
-      const account = qrl?.accounts?.create();
-      setAddedAccount(account);
-      await addAnAccountToWallet(account);
+      setCreating(true);
+      setCreateError(false);
+      try {
+        const account = new Web3().qrl.accounts.create();
+        setAddedAccount(account);
+        await addAnAccountToWallet(account);
+      } catch {
+        setAddedAccount(undefined);
+        setCreateError(true);
+      } finally {
+        setCreating(false);
+      }
     };
 
     const onImportAccount = async (account: Web3BaseWalletAccount) => {
@@ -112,9 +117,9 @@ const AddOrImportAccount = observer(
           getHexSeedFromMnemonic(formData.mnemonicPhrases.trim()),
         );
         if (account) {
+          await onImportAccount(account);
           setOpen(false);
           form.reset();
-          onImportAccount(account);
         } else {
           control.setError("mnemonicPhrases", {
             message: t("onboarding.account.importError"),
@@ -127,7 +132,7 @@ const AddOrImportAccount = observer(
       }
     }
 
-    const revoceryPhrasesDescription = t("onboarding.account.recoveryDescription");
+    const recoveryDescription = t("onboarding.account.recoveryDescription");
     const continueWarning = t("onboarding.account.continueDialogWarning");
 
     return (
@@ -149,16 +154,8 @@ const AddOrImportAccount = observer(
               {addedAccount ? (
                 <div className="flex w-full flex-col gap-4">
                   <div className="flex flex-col gap-2">
-                    <div>{revoceryPhrasesDescription}</div>
-                    <Button
-                      className="w-full"
-                      type="button"
-                      variant="constructive"
-                      onClick={onDownload}
-                    >
-                      <HardDriveDownload className="mr-2 h-4 w-4" />
-                      {t("onboarding.account.downloadButton")}
-                    </Button>
+                    <div>{recoveryDescription}</div>
+                    <WalletFileDialog address={addedAccount.address} seed={addedAccount.seed} />
                   </div>
                   <Dialog>
                     <DialogTrigger asChild>
@@ -211,7 +208,8 @@ const AddOrImportAccount = observer(
             </>
           ) : (
             <>
-              <Button className="w-full" onClick={onAddAccount}>
+              {createError && <p role="alert" className="text-destructive">{t("account.saveFailed")}</p>}
+              <Button className="w-full" disabled={creating} onClick={onAddAccount}>
                 <Plus className="mr-2 h-4 w-4" />
                 {t("onboarding.account.createButton")}
               </Button>
@@ -225,6 +223,7 @@ const AddOrImportAccount = observer(
                     <Button
                       className="w-full"
                       type="button"
+                      disabled={creating}
                       onClick={() => {
                         form.reset();
                         setOpen(true);
@@ -288,6 +287,7 @@ const AddOrImportAccount = observer(
                   </Dialog>
                 </form>
               </Form>
+              {!creating && <WalletFileDialog onImport={onImportAccount} />}
             </>
           )}
         </CardFooter>

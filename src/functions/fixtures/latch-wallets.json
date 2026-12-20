@@ -1,0 +1,32 @@
+{
+  "correct": {
+    "format": "qrl-latch-encrypted",
+    "version": 1,
+    "purpose": "wallet",
+    "cipher": "AES-256-GCM",
+    "kdf": {
+      "name": "scrypt",
+      "n": 65536,
+      "r": 8,
+      "p": 1,
+      "salt": "6ec6eb4e85d78243f79e9bc0e88071237ddd1ff4c1ab03ba8c81498f10ef3237"
+    },
+    "iv": "550cb88109b2ddbaee02d0be",
+    "ciphertext": "f595c754ab55bec70045d9e37d47f88868be6daca7897c0a99ea6bdbd213673c00407dc2c3de1e73849f405f9a1b4c9af5c4e560d04ad5c1a7b8a55d6ac57f17ee44f003829477f5136b16e4cd3dae6c29d03d439797581a624184b902828bf9ade5ef1740ffe05a51c0825c682981bbe5e7bca1db26c761f90f1ec36aaa6e0d82932b4262edf0a01e6e75ea46518a2533efb1e47f7d6e97c6316a4fd38147bd5c07c6284413600816c600a103e2ace009e2898e6f5ccdad3a3c4ec48faa53fb35d97c8afc311ca34487b1e2245a3fff55bf37c1b0f5e84fb552eea684ac3553fb010c7f5a83f9cde2b455e93833be2fe9a405d597316373898f6714e064f6652367e1ebace03b8d8d94c99b148e2dbbe395a88c"
+  },
+  "wrong": {
+    "format": "qrl-latch-encrypted",
+    "version": 1,
+    "purpose": "wallet",
+    "cipher": "AES-256-GCM",
+    "kdf": {
+      "name": "scrypt",
+      "n": 65536,
+      "r": 8,
+      "p": 1,
+      "salt": "c0173c637d4db19ccbd8a36e94069226e83fb691984c82297d8924172487bc93"
+    },
+    "iv": "e3410801f4947fd239a17c2d",
+    "ciphertext": "86b1564c005f6f37b83161fdc761d88ec7b68fb8aa1feea42a8bb8fd24e06e9092a991c5aba07dc56063b32da949556d8759358d4e0c455caed69aca575001eb893ed39d98954a73357ec78b6f2e0bd4291f9f56ce5334ac0f6eb187d89f337896fe98472d1eedf66034d52f364837b41e2879b851186907930f25786bf53634c4f149a31fee2ab1cc306aeaebd3f8a68967e3735393420f9837dbf39fde8edb6d7484ab9be28d810de20fe7c505b2aba1e9ef4b206605b4e42ba40bac90bf5b2045de36ec4e001937e6a8bbc081fbb9f456c165b3c2109ef2374ee1ce725ebafbdf12af6d708d8d15c8b7973d1fb7c8f1eb699861633114272a7915a52af049340891206c343c03ca2b98e28a0595a201ff78ff"
+  }
+}
