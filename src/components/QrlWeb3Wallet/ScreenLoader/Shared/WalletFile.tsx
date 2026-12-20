@@ -32,6 +32,9 @@ type ExportProps =
       getSeed: (walletPassword: string) => Promise<string>;
     };
 
+// Only display translated import failures, never raw storage errors.
+export class WalletImportError extends Error {}
+
 type ImportProps = {
   onImport: (account: Web3BaseWalletAccount) => Promise<void>;
 };
@@ -101,8 +104,12 @@ export function WalletFileDialog(props: ExportProps | ImportProps) {
         }
         try {
           await props.onImport(account);
-        } catch {
-          setError(t("account.saveFailed"));
+        } catch (error) {
+          setError(
+            error instanceof WalletImportError
+              ? error.message
+              : t("account.saveFailed"),
+          );
           return;
         }
       } else {

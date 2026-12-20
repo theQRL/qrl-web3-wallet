@@ -55,12 +55,19 @@ const createFormSchema = (t: TFunction) =>
   });
 
 type AddOrImportAccountProps = {
+  activating?: boolean;
+  retryActivation?: () => void;
   selectStep: (step: OnboardingStepType) => void;
   addAnAccountToWallet: (account: Web3BaseWalletAccount) => Promise<void>;
 };
 
 const AddOrImportAccount = observer(
-  ({ selectStep, addAnAccountToWallet }: AddOrImportAccountProps) => {
+  ({
+    selectStep,
+    addAnAccountToWallet,
+    activating,
+    retryActivation,
+  }: AddOrImportAccountProps) => {
     const { qrlStore } = useStore();
     const { activeAccount } = qrlStore;
     const { accountAddress } = activeAccount;
@@ -131,6 +138,19 @@ const AddOrImportAccount = observer(
         });
       }
     }
+
+    if (activating) return <Card aria-busy="true">{t("walletFile.busy")}</Card>;
+    if (retryActivation)
+      return (
+        <Card>
+          <CardContent role="alert">{t("account.activationFailed")}</CardContent>
+          <CardFooter>
+            <Button type="button" onClick={retryActivation}>
+              {t("account.retryActivation")}
+            </Button>
+          </CardFooter>
+        </Card>
+      );
 
     const recoveryDescription = t("onboarding.account.recoveryDescription");
     const continueWarning = t("onboarding.account.continueDialogWarning");

@@ -106,6 +106,7 @@
   "account.done": "Fertig",
   "account.passwordUnavailable": "Deine entsperrte Sitzung ist abgelaufen. Es wurde nichts gespeichert. Entsperre die Wallet erneut und versuche es noch einmal.",
   "account.saveFailed": "Das Konto konnte nicht gespeichert werden. Bitte versuche es erneut.",
+  "account.retryActivation": "Aktivierung erneut versuchen",
   "account.activationFailed": "Das Konto wurde gespeichert, konnte aber nicht als aktives Konto festgelegt werden. Bitte versuche es erneut.",
 
   "transfer.activeAccount": "Aktives Konto",

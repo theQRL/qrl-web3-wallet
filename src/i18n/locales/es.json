@@ -106,6 +106,7 @@
   "account.done": "Listo",
   "account.passwordUnavailable": "Tu sesión desbloqueada expiró. No se guardó nada. Desbloquea la billetera de nuevo y vuelve a intentarlo.",
   "account.saveFailed": "No se pudo guardar la cuenta. Inténtalo de nuevo.",
+  "account.retryActivation": "Reintentar activación",
   "account.activationFailed": "La cuenta se guardó, pero no se pudo establecer como cuenta activa. Inténtalo de nuevo.",
 
   "transfer.activeAccount": "Cuenta activa",

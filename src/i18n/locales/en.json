@@ -106,6 +106,7 @@
   "account.done": "Done",
   "account.passwordUnavailable": "Your unlocked session expired. Nothing was saved. Unlock the wallet again and retry.",
   "account.saveFailed": "The account could not be saved. Please try again.",
+  "account.retryActivation": "Retry activation",
   "account.activationFailed": "The account was saved, but it could not be made the active account. Please try again.",
 
   "transfer.activeAccount": "Active account",

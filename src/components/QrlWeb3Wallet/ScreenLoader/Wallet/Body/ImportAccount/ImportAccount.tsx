@@ -1,4 +1,7 @@
-import { WalletFileDialog } from "@/components/QrlWeb3Wallet/ScreenLoader/Shared/WalletFile";
+import {
+  WalletFileDialog,
+  WalletImportError,
+} from "@/components/QrlWeb3Wallet/ScreenLoader/Shared/WalletFile";
 import { Alert, AlertDescription } from "@/components/UI/Alert";
 import { Button } from "@/components/UI/Button";
 import {
@@ -55,13 +58,14 @@ const FormSchema = z.object({
 const ImportAccount = observer(() => {
   const { t } = useTranslation();
   const [account, setAccount] = useState<Web3BaseWalletAccount>();
-  const [hasAccountImported, setHasAccountImported] = useState(false);
   const [finalizeError, setFinalizeError] = useState("");
   const { lockStore, qrlStore } = useStore();
   const { encryptAccount, getWalletPassword } = lockStore;
   const { qrlInstance, setActiveAccount } = qrlStore;
 
-  async function saveAccount(account: Web3BaseWalletAccount) {
+  async function saveAccount(
+    account: Web3BaseWalletAccount,
+  ): Promise<{ success: true } | { success: false; message: string }> {
     setFinalizeError("");
     window.scrollTo(0, 0);
     // Fail closed before touching storage: the wallet can read as
@@ -75,25 +79,27 @@ const ImportAccount = observer(() => {
     try {
       password = await getWalletPassword();
     } catch {
-      setFinalizeError(t("account.passwordUnavailable"));
-      return;
+      return { success: false, message: t("account.passwordUnavailable") };
     }
-    setAccount(account);
     try {
       await encryptAccount(account, password);
     } catch {
       // The password was there, so the session has not expired: storing
       // the account failed, and whether any of it was written is unknown.
-      setFinalizeError(t("account.saveFailed"));
-      return;
+      return { success: false, message: t("account.saveFailed") };
     }
     try {
       await setActiveAccount(account.address);
     } catch {
-      setFinalizeError(t("account.activationFailed"));
-      return;
+      return { success: false, message: t("account.activationFailed") };
     }
-    setHasAccountImported(true);
+    setAccount(account);
+    return { success: true };
+  }
+
+  async function importFile(account: Web3BaseWalletAccount) {
+    const result = await saveAccount(account);
+    if (!result.success) throw new WalletImportError(result.message);
   }
 
   async function onSubmit(formData: z.infer<typeof FormSchema>) {
@@ -103,7 +109,8 @@ const ImportAccount = observer(() => {
         getHexSeedFromMnemonic(formData.mnemonicPhrases.trim()),
       );
       if (account) {
-        await saveAccount(account);
+        const result = await saveAccount(account);
+        if (!result.success) setFinalizeError(result.message);
       } else {
         control.setError("mnemonicPhrases", {
           message: t('importAccount.importFailed'),
@@ -135,7 +142,7 @@ const ImportAccount = observer(() => {
     <>
       <CircuitBackground />
       <div className="relative z-10 p-8">
-        {hasAccountImported ? (
+        {account ? (
           <AccountImportSuccess account={account} />
         ) : (
           <Form {...form}>
@@ -192,7 +199,7 @@ const ImportAccount = observer(() => {
                     )}
                     {isSubmitting ? t('importAccount.importing') : t('importAccount.button')}
                   </Button>
-                  <WalletFileDialog onImport={saveAccount} />
+                  <WalletFileDialog onImport={importFile} />
                 </CardFooter>
               </Card>
             </form>
