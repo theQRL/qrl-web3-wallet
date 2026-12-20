@@ -1,3 +1,9 @@
+## [1.1.0](https://github.com/theQRL/qrl-web3-wallet/compare/v1.0.4...v1.1.0) (2026-12-20)
+
+### Features
+
+* add encrypted wallet downloads ([#66](https://github.com/theQRL/qrl-web3-wallet/issues/66)) ([07d959b](https://github.com/theQRL/qrl-web3-wallet/commit/07d959b343063f05efe14db7cf6cb37bac907b20))
+
 ## [1.0.4](https://github.com/theQRL/qrl-web3-wallet/compare/v1.0.3...v1.0.4) (2026-12-19)
 
 ### Bug Fixes
