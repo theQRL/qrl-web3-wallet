@@ -1,3 +1,9 @@
+## [1.1.1](https://github.com/theQRL/qrl-web3-wallet/compare/v1.1.0...v1.1.1) (2026-12-20)
+
+### Bug Fixes
+
+* import wallet backups from older versions ([#67](https://github.com/theQRL/qrl-web3-wallet/issues/67)) ([fa5d390](https://github.com/theQRL/qrl-web3-wallet/commit/fa5d390e33a735331464e2e74840614c512fd7fb))
+
 ## [1.1.0](https://github.com/theQRL/qrl-web3-wallet/compare/v1.0.4...v1.1.0) (2026-12-20)
 
 ### Features
