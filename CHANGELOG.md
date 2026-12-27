@@ -1,3 +1,9 @@
+## [1.1.2](https://github.com/theQRL/qrl-web3-wallet/compare/v1.1.1...v1.1.2) (2026-12-27)
+
+### Bug Fixes
+
+* harden wallet against security audit findings ([#68](https://github.com/theQRL/qrl-web3-wallet/issues/68)) ([0b369c6](https://github.com/theQRL/qrl-web3-wallet/commit/0b369c6484041687296f01df4d7ea46f7385f2fc))
+
 ## [1.1.1](https://github.com/theQRL/qrl-web3-wallet/compare/v1.1.0...v1.1.1) (2026-12-20)
 
 ### Bug Fixes
