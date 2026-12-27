@@ -32,12 +32,12 @@ describe("WatchAssetVerification", () => {
       qrlStore: {
         getQrc20TokenDetails: async () => ({
           token: {
-            balance: 2,
+            balance: "2",
             decimals: 18n,
             image: "testImage",
             name: "Test Name",
             symbol: "TST",
-            totalSupply: 100,
+            totalSupply: "100",
           },
           error: "",
         }),
@@ -85,12 +85,12 @@ describe("WatchAssetVerification", () => {
         qrlStore: {
           getQrc20TokenDetails: async () => ({
             token: {
-              balance: 2,
+              balance: "2",
               decimals: 18n,
               image: "testImage",
               name: "Test Name",
               symbol: "NOMATCH",
-              totalSupply: 100,
+              totalSupply: "100",
             },
             error: "",
           }),
@@ -107,4 +107,66 @@ describe("WatchAssetVerification", () => {
       ).toBeInTheDocument();
     });
   });
+
+  const renderWithDecimals = (requested: unknown, onChain: bigint) =>
+    renderComponent(
+      mockedStore({
+        dAppRequestStore: {
+          dAppRequestData: {
+            params: [
+              {
+                options: {
+                  address: `Q${"ab".repeat(64)}`,
+                  symbol: "TST",
+                  decimals: requested as never,
+                },
+              },
+            ],
+          },
+        },
+        qrlStore: {
+          getQrc20TokenDetails: async () => ({
+            token: {
+              balance: "2",
+              decimals: onChain,
+              image: "",
+              name: "Test Name",
+              symbol: "TST",
+              totalSupply: "100",
+            },
+            error: "",
+          }),
+        },
+      }),
+    );
+
+  it("should verify a token with 0 decimals (CIPH-QRLWEXT-39)", async () => {
+    renderWithDecimals(0, 0n);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          "Ensure you understand what you are doing before adding the token.",
+        ),
+      ).toBeInTheDocument();
+    });
+  });
+
+  it.each([
+    ["an object", { valueOf: () => 18 }],
+    ["a list", [18]],
+    ["a fraction", 1.5],
+    ["text", "eighteen"],
+  ])(
+    "should report a mismatch, and not throw, for decimals that are %s (CIPH-QRLWEXT-15)",
+    async (_label, decimals) => {
+      renderWithDecimals(decimals, 18n);
+
+      await waitFor(() => {
+        expect(
+          screen.getByText(/The token decimals did not match/),
+        ).toBeInTheDocument();
+      });
+    },
+  );
 });

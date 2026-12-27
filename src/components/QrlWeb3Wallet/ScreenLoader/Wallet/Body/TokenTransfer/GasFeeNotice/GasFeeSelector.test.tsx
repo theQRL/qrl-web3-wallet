@@ -1,4 +1,4 @@
-import { mockedStore } from "@/__mocks__/mockedStore";
+import { mockedStoreWithFees as mockedStore } from "@/components/QrlWeb3Wallet/ScreenLoader/Wallet/Body/TokenTransfer/__mocks__/mockedStoreWithFees";
 import { StoreProvider } from "@/stores/store";
 import {
   afterEach,
@@ -350,5 +350,234 @@ describe("GasFeeSelector", () => {
     });
 
     expect(screen.getByText("Gas fee")).toBeInTheDocument();
+  });
+
+  describe("fee quote for signing (CIPH-QRLWEXT-3)", () => {
+    const quoteFor = (tip: bigint) => ({
+      gasLimit: 21000,
+      maxFeePerGas: 10_000_000_000n + tip,
+      maxPriorityFeePerGas: tip,
+    });
+    // One quote per tier, told apart by the tip.
+    const getNativeTokenFeeQuote = async ({ tier }: { tier: string }) => {
+      const tip = { low: 1n, market: 2n, aggressive: 3n }[tier] ?? 0n;
+      return { quote: quoteFor(tip), fee: `0.00${tip.toString()}` };
+    };
+
+    it("should report the fee values of the displayed cost of the selected tier", async () => {
+      const onFeeQuoteChange = vi.fn<any>();
+      renderComponent(
+        mockedStore({ qrlStore: { getNativeTokenFeeQuote } as any }),
+        { onFeeQuoteChange },
+      );
+
+      await waitFor(() => {
+        expect(onFeeQuoteChange).toHaveBeenLastCalledWith(quoteFor(2n));
+      });
+      expect(screen.getByText("0.002 QRL")).toBeInTheDocument();
+
+      await userEvent.click(screen.getByText("Aggressive"));
+
+      expect(onFeeQuoteChange).toHaveBeenLastCalledWith(quoteFor(3n));
+    });
+
+    it("should report no fee values while the advanced fields are open", async () => {
+      const onFeeQuoteChange = vi.fn<any>();
+      renderComponent(
+        mockedStore({ qrlStore: { getNativeTokenFeeQuote } as any }),
+        { onFeeQuoteChange },
+      );
+      await waitFor(() => {
+        expect(onFeeQuoteChange).toHaveBeenLastCalledWith(quoteFor(2n));
+      });
+
+      await userEvent.click(screen.getByText("Advanced"));
+
+      await waitFor(() => {
+        expect(onFeeQuoteChange).toHaveBeenLastCalledWith(undefined);
+      });
+    });
+
+    it("should report no fee values when the costs could not be fetched", async () => {
+      const onFeeQuoteChange = vi.fn<any>();
+      const failing = vi.fn<any>(async () => {
+        throw new Error("RPC request failed");
+      });
+      renderComponent(
+        mockedStore({ qrlStore: { getNativeTokenFeeQuote: failing } as any }),
+        { onFeeQuoteChange },
+      );
+
+      await waitFor(() => { expect(failing).toHaveBeenCalled(); });
+      expect(onFeeQuoteChange).toHaveBeenLastCalledWith(undefined);
+      expect(onFeeQuoteChange).not.toHaveBeenCalledWith(
+        expect.objectContaining({ gasLimit: expect.anything() }),
+      );
+    });
+
+    it("should report the tier selected while the costs were loading", async () => {
+      const onFeeQuoteChange = vi.fn<any>();
+      const onGasFeeCalculated = vi.fn<any>();
+      let release: () => void = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const slowQuotes = async (overrides: { tier: string }) => {
+        await gate;
+        return getNativeTokenFeeQuote(overrides);
+      };
+      renderComponent(
+        mockedStore({ qrlStore: { getNativeTokenFeeQuote: slowQuotes } as any }),
+        { onFeeQuoteChange, onGasFeeCalculated },
+      );
+
+      // Market is selected when the requests start; Low when they finish.
+      await userEvent.click(screen.getByText("Low"));
+      expect(onFeeQuoteChange).toHaveBeenLastCalledWith(undefined);
+      await act(async () => {
+        release();
+      });
+
+      await waitFor(() => {
+        expect(onFeeQuoteChange).toHaveBeenLastCalledWith(quoteFor(1n));
+      });
+      expect(onGasFeeCalculated).toHaveBeenLastCalledWith("0.001");
+      expect(onFeeQuoteChange).not.toHaveBeenCalledWith(quoteFor(2n));
+    });
+
+    it("should clear the reported cost when Advanced is opened before the costs arrive", async () => {
+      const onGasFeeCalculated = vi.fn<any>();
+      // The tier costs never arrive.
+      const pendingQuotes = () => new Promise<never>(() => {});
+      renderComponent(
+        mockedStore({
+          qrlStore: { getNativeTokenFeeQuote: pendingQuotes } as any,
+        }),
+        { onGasFeeCalculated },
+      );
+      expect(onGasFeeCalculated).not.toHaveBeenCalled();
+
+      await userEvent.click(screen.getByText("Advanced"));
+
+      await waitFor(() => {
+        expect(onGasFeeCalculated).toHaveBeenLastCalledWith("");
+      });
+    });
+
+    it("should report no fee values when Advanced was opened while the costs were loading", async () => {
+      const onFeeQuoteChange = vi.fn<any>();
+      let release: () => void = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const slowQuotes = async (overrides: { tier: string }) => {
+        await gate;
+        return getNativeTokenFeeQuote(overrides);
+      };
+      renderComponent(
+        mockedStore({ qrlStore: { getNativeTokenFeeQuote: slowQuotes } as any }),
+        { onFeeQuoteChange },
+      );
+
+      await userEvent.click(screen.getByText("Advanced"));
+      await waitFor(() => {
+        expect(screen.getByText("Max priority fee (planck)")).toBeInTheDocument();
+      });
+      await act(async () => {
+        release();
+      });
+      await waitFor(() => {
+        expect(screen.getByText("0.002 QRL")).toBeInTheDocument();
+      });
+
+      expect(onFeeQuoteChange).toHaveBeenLastCalledWith(undefined);
+      expect(onFeeQuoteChange).not.toHaveBeenCalledWith(
+        expect.objectContaining({ gasLimit: expect.anything() }),
+      );
+    });
+
+    it("should report no fee values of the previous costs while new costs load", async () => {
+      const onFeeQuoteChange = vi.fn<any>();
+      let release: () => void = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let isSlow = false;
+      const quotes = async (overrides: { tier: string }) => {
+        if (isSlow) {
+          await gate;
+          const tip = { low: 11n, market: 12n, aggressive: 13n }[overrides.tier] ?? 0n;
+          return { quote: quoteFor(tip), fee: `0.0${tip.toString()}` };
+        }
+        return getNativeTokenFeeQuote(overrides);
+      };
+      const store = mockedStore({
+        qrlStore: { getNativeTokenFeeQuote: quotes } as any,
+      });
+      const view = renderComponent(store, { onFeeQuoteChange, refreshKey: 0 });
+      await waitFor(() => {
+        expect(onFeeQuoteChange).toHaveBeenLastCalledWith(quoteFor(2n));
+      });
+
+      // The costs are fetched again and do not arrive yet.
+      isSlow = true;
+      onFeeQuoteChange.mockClear();
+      view.rerender(
+        <StoreProvider value={store}>
+          <MemoryRouter>
+            <GasFeeSelector
+              {...defaultProps}
+              onFeeQuoteChange={onFeeQuoteChange}
+              refreshKey={1}
+            />
+          </MemoryRouter>
+        </StoreProvider>,
+      );
+      expect(onFeeQuoteChange).toHaveBeenLastCalledWith(undefined);
+
+      // Selecting a tier, or opening and closing Advanced, shows no cost:
+      // the fee values of the fetch before are not reported.
+      await userEvent.click(screen.getByText("Aggressive"));
+      await userEvent.click(screen.getByText("Advanced"));
+      await waitFor(() => {
+        expect(screen.getByText("Max priority fee (planck)")).toBeInTheDocument();
+      });
+      await userEvent.click(screen.getByText("Advanced"));
+      await waitFor(() => {
+        expect(
+          screen.queryByText("Max priority fee (planck)"),
+        ).not.toBeInTheDocument();
+      });
+      for (const [reported] of onFeeQuoteChange.mock.calls) {
+        expect(reported).toBeUndefined();
+      }
+
+      // The new costs arrive: the selected tier's new fee values are reported.
+      await act(async () => {
+        release();
+      });
+      await waitFor(() => {
+        expect(onFeeQuoteChange).toHaveBeenLastCalledWith(quoteFor(13n));
+      });
+    });
+
+    it("should fetch the costs again when the refresh key changes", async () => {
+      const quotes = vi.fn<any>(getNativeTokenFeeQuote);
+      const store = mockedStore({
+        qrlStore: { getNativeTokenFeeQuote: quotes } as any,
+      });
+      const view = renderComponent(store, { refreshKey: 0 });
+      await waitFor(() => { expect(quotes).toHaveBeenCalledTimes(3); });
+
+      view.rerender(
+        <StoreProvider value={store}>
+          <MemoryRouter>
+            <GasFeeSelector {...defaultProps} refreshKey={1} />
+          </MemoryRouter>
+        </StoreProvider>,
+      );
+
+      await waitFor(() => { expect(quotes).toHaveBeenCalledTimes(6); });
+    });
   });
 });

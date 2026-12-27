@@ -8,6 +8,7 @@ import {
 import { Button } from "@/components/UI/Button";
 import { Card, CardContent, CardFooter } from "@/components/UI/Card";
 import ChainBadge from "@/components/QrlWeb3Wallet/ScreenLoader/Wallet/Header/ChainBadge/ChainBadge";
+import { useApprovalArming } from "@/components/QrlWeb3Wallet/ScreenLoader/DAppRequest/useApprovalArming";
 import { useStore } from "@/stores/store";
 import { Check, Loader, X } from "lucide-react";
 import { observer } from "mobx-react-lite";
@@ -17,8 +18,11 @@ import DAppRequestWebsite from "./DAppRequestWebsite/DAppRequestWebsite";
 const PermissionRequiredContent = observer(() => {
   const { t } = useTranslation();
   const { dAppRequestStore } = useStore();
-  const { onPermission, canProceed, approvalProcessingStatus } =
+  const { onPermission, canProceed, approvalProcessingStatus, dAppRequestData } =
     dAppRequestStore;
+  // The confirm button stays disabled for a moment after the request
+  // appears and after the window regains focus. CIPH-QRLWEXT-16.
+  const { isArmed, isArmedNow } = useApprovalArming(dAppRequestData?.requestId);
   const { isProcessing, hasApproved } = approvalProcessingStatus;
   const isRejectionProcessing = isProcessing && !hasApproved;
   const isApprovalProcessing = isProcessing && hasApproved;
@@ -58,9 +62,11 @@ const PermissionRequiredContent = observer(() => {
           <Button
             className="w-full"
             type="button"
-            disabled={!canProceed || isProcessing}
+            disabled={!canProceed || isProcessing || !isArmed}
             aria-label="Yes"
-            onClick={() => onPermission(true)}
+            onClick={() => {
+              if (isArmedNow()) void onPermission(true);
+            }}
           >
             {isApprovalProcessing ? (
               <Loader className="mr-2 h-4 w-4 animate-spin" />

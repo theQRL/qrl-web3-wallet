@@ -25,6 +25,7 @@ describe("Settings", () => {
     expect(screen.getByText("Appearance")).toBeInTheDocument();
     expect(screen.getByText("Security")).toBeInTheDocument();
     expect(screen.getByText("Preferences")).toBeInTheDocument();
+    expect(screen.getByText("Connected sites")).toBeInTheDocument();
     expect(screen.getByText("Data")).toBeInTheDocument();
     expect(screen.getByText("About")).toBeInTheDocument();
   });

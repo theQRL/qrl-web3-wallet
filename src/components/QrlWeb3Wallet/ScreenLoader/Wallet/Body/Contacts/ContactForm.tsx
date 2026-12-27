@@ -11,13 +11,14 @@ import { Label } from "@/components/UI/Label";
 import type { Contact } from "@/types/contact";
 import AddressUtil from "@/utilities/addressUtil";
 import { zodResolver } from "@hookform/resolvers/zod";
+import type { TFunction } from "i18next";
 import { Save, X } from "lucide-react";
 import { useMemo } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
-const createContactFormSchema = (existingAddresses: string[]) =>
+const createContactFormSchema = (existingAddresses: string[], t: TFunction) =>
   z
     .object({
       name: z
@@ -31,6 +32,12 @@ const createContactFormSchema = (existingAddresses: string[]) =>
     })
     .refine((fields) => AddressUtil.isQrlAddress(fields.address), {
       message: "Address is invalid",
+      path: ["address"],
+    })
+    // Nobody holds the key of the zero address: a contact for it would only
+    // be a way to lose funds.
+    .refine((fields) => !AddressUtil.isZeroAddress(fields.address), {
+      message: t('contacts.errorZeroAddress'),
       path: ["address"],
     })
     .refine(
@@ -71,8 +78,8 @@ const ContactForm = ({
   );
 
   const schema = useMemo(
-    () => createContactFormSchema(addressesToCheck),
-    [addressesToCheck],
+    () => createContactFormSchema(addressesToCheck, t),
+    [addressesToCheck, t],
   );
 
   const form = useForm<z.infer<typeof schema>>({

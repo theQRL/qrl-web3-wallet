@@ -1,10 +1,30 @@
 import { mockedStore } from "@/__mocks__/mockedStore";
 import { StoreProvider } from "@/stores/store";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
 import PermissionRequiredContent from "./PermissionRequiredContent";
+
+// The confirm button is disabled for a moment after the request appears.
+// These tests skip that wait, except the ones about the wait itself.
+const arming = vi.hoisted(() => ({ useRealHook: false }));
+vi.mock(
+  "@/components/QrlWeb3Wallet/ScreenLoader/DAppRequest/useApprovalArming",
+  async (importOriginal) => {
+    const original =
+      await importOriginal<
+        typeof import("@/components/QrlWeb3Wallet/ScreenLoader/DAppRequest/useApprovalArming")
+      >();
+    return {
+      ...original,
+      useApprovalArming: (requestId?: string) =>
+        arming.useRealHook
+          ? original.useApprovalArming(requestId)
+          : { isArmed: true, isArmedNow: () => true },
+    };
+  },
+);
 
 vi.mock(
   "@/components/QrlWeb3Wallet/ScreenLoader/Wallet/Header/ChainBadge/ChainBadge",
@@ -96,5 +116,33 @@ describe("PermissionRequiredContent", () => {
     expect(
       screen.getByText("Please wait. This may take a while."),
     ).toBeInTheDocument();
+  });
+
+  it("should keep the Yes button disabled for a moment after the request appears (CIPH-QRLWEXT-16)", async () => {
+    arming.useRealHook = true;
+    try {
+      const mockedOnPermission = vi.fn(async () => {});
+      renderComponent(
+        mockedStore({
+          dAppRequestStore: {
+            onPermission: mockedOnPermission,
+            canProceed: true,
+          },
+        }),
+      );
+
+      const yesButton = screen.getByRole("button", { name: "Yes" });
+      expect(yesButton).toBeDisabled();
+      await userEvent.click(yesButton);
+      expect(mockedOnPermission).not.toHaveBeenCalled();
+      // Rejecting needs no wait.
+      expect(screen.getByRole("button", { name: "No" })).toBeEnabled();
+
+      await waitFor(() => expect(yesButton).toBeEnabled(), { timeout: 3000 });
+      await userEvent.click(yesButton);
+      expect(mockedOnPermission).toHaveBeenCalledWith(true);
+    } finally {
+      arming.useRealHook = false;
+    }
   });
 });

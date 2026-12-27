@@ -228,6 +228,26 @@ describe("StorageUtil", () => {
       expect(result).toBe("");
     });
 
+    it("should set the active account from the list only when none is stored", async () => {
+      await StorageUtil.setAllAccounts([ACCOUNT, ACCOUNT_2]);
+
+      await StorageUtil.setActiveAccountIfNone((accountList) => accountList[1]);
+      expect(await StorageUtil.getActiveAccount()).toBe(ACCOUNT_2);
+      expect(await StorageUtil.getAllAccounts()).toEqual([ACCOUNT, ACCOUNT_2]);
+
+      // A stored selection is kept, and the chooser is not asked.
+      const choose = vi.fn(() => ACCOUNT);
+      await StorageUtil.setActiveAccountIfNone(choose);
+      expect(choose).not.toHaveBeenCalled();
+      expect(await StorageUtil.getActiveAccount()).toBe(ACCOUNT_2);
+    });
+
+    it("should leave the record alone when no account is chosen", async () => {
+      await StorageUtil.setAllAccounts([ACCOUNT]);
+      await StorageUtil.setActiveAccountIfNone(() => undefined);
+      expect(await StorageUtil.getActiveAccount()).toBe("");
+    });
+
     it("should preserve all accounts when setting active account", async () => {
       await StorageUtil.setAllAccounts([ACCOUNT, ACCOUNT_2]);
       await StorageUtil.setActiveAccount(ACCOUNT);
@@ -464,6 +484,37 @@ describe("StorageUtil", () => {
       const result = await StorageUtil.getDAppsRequestData();
       expect(result).toBeUndefined();
     });
+
+    it("keeps a request that is published while an older one is being cleared", async () => {
+      const newerRequest = { method: "qrl_sendTransaction", requestId: "request-2" };
+      await StorageUtil.setDAppsRequestData(requestData);
+
+      // The clear has read nothing yet when the newer request is published.
+      const clearing = StorageUtil.clearDAppsRequestData(requestData.requestId);
+      const publishing = StorageUtil.setDAppsRequestData(newerRequest);
+      await Promise.all([clearing, publishing]);
+
+      expect(await StorageUtil.getDAppsRequestData()).toEqual(newerRequest);
+    });
+
+    it("does not let a request be stored between the check and the write of a clear", async () => {
+      const newerRequest = { method: "qrl_sendTransaction", requestId: "request-2" };
+      await StorageUtil.setDAppsRequestData(requestData);
+      // The newer request is published as soon as the clear has read the
+      // older one, before its write.
+      let publishing: Promise<void> | undefined;
+      const read = mockSession.get.getMockImplementation()!;
+      mockSession.get.mockImplementationOnce((key: string) => {
+        const stored = read(key);
+        publishing = StorageUtil.setDAppsRequestData(newerRequest);
+        return stored;
+      });
+
+      await StorageUtil.clearDAppsRequestData(requestData.requestId);
+      await publishing;
+
+      expect(await StorageUtil.getDAppsRequestData()).toEqual(newerRequest);
+    });
   });
 
   // ── DApps connected accounts ───────────────────────────────
@@ -548,6 +599,35 @@ describe("StorageUtil", () => {
     it("should return empty array when no ledger accounts", async () => {
       const result = await StorageUtil.getLedgerAccounts();
       expect(result).toEqual([]);
+    });
+
+    it("should update the stored ledger accounts", async () => {
+      await StorageUtil.setLedgerAccounts([ledgerAccount1]);
+      await StorageUtil.updateLedgerAccounts((accounts) => [
+        ...accounts,
+        ledgerAccount2,
+      ]);
+      expect(await StorageUtil.getLedgerAccounts()).toEqual([
+        ledgerAccount1,
+        ledgerAccount2,
+      ]);
+    });
+
+    it("should not lose a ledger account update made at the same time as another", async () => {
+      await Promise.all([
+        StorageUtil.updateLedgerAccounts((accounts) => [
+          ...accounts,
+          ledgerAccount1,
+        ]),
+        StorageUtil.updateLedgerAccounts((accounts) => [
+          ...accounts,
+          ledgerAccount2,
+        ]),
+      ]);
+      expect(await StorageUtil.getLedgerAccounts()).toEqual([
+        ledgerAccount1,
+        ledgerAccount2,
+      ]);
     });
 
     it("should clear ledger accounts", async () => {

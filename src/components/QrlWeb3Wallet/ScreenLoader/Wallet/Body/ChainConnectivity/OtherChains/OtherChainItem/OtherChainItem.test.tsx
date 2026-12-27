@@ -6,7 +6,14 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { ComponentProps } from "react";
 import { MemoryRouter } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
+import GrantUtil from "@/utilities/grantUtil";
+import StorageUtil from "@/utilities/storageUtil";
 import OtherChainItem from "./OtherChainItem";
+
+vi.mock("@/utilities/grantUtil", () => ({
+  __esModule: true,
+  default: { removeChainFromAllGrants: vi.fn(async () => {}) },
+}));
 
 vi.mock("@/utilities/storageUtil", async () => {
   const originalModule = await vi.importActual<
@@ -62,7 +69,7 @@ describe("OtherChains", () => {
         },
         defaultRpcUrl: "http://testDefaultRpcUrl",
         defaultBlockExplorerUrl: "http://testDefaultExplorerUrl",
-        defaultIconUrl: "http://testDefaultIconUrl",
+        defaultIconUrl: "https://icons.example/chain.png",
         isTestnet: false,
         defaultWsRpcUrl: "http://testDefaultRpcUrl",
         isCustomChain: true,
@@ -84,7 +91,7 @@ describe("OtherChains", () => {
     renderComponent();
 
     const img = screen.getByRole("img");
-    expect(img).toHaveAttribute("src", "http://testDefaultIconUrl");
+    expect(img).toHaveAttribute("src", "https://icons.example/chain.png");
     expect(img).toHaveAttribute("alt", "Test chain name");
     expect(screen.getByText("Test chain name")).toBeInTheDocument();
     expect(screen.getByText("Chain ID 5")).toBeInTheDocument();
@@ -117,6 +124,10 @@ describe("OtherChains", () => {
     expect(connectChainButton).toBeEnabled();
     await userEvent.click(connectChainButton);
     expect(mockedSelectBlockchain).toHaveBeenCalledTimes(1);
+    // Switching the wallet's chain writes no grant for the site in the
+    // active tab. CIPH-QRLWEXT-13.
+    expect(StorageUtil.setDAppsConnectedAccountsData).not.toHaveBeenCalled();
+    expect(StorageUtil.getDAppsConnectedAccountsData).not.toHaveBeenCalled();
   });
 
   it("should display more options on clicking the connect button", async () => {
@@ -238,5 +249,9 @@ describe("OtherChains", () => {
     expect(deleteConfirmationButton).toBeInTheDocument();
     await userEvent.click(deleteConfirmationButton);
     expect(mockedTriggerReRender).toHaveBeenCalledTimes(1);
+    // The chain leaves the grant of every site, not only that of the site
+    // in the active tab. CIPH-QRLWEXT-13.
+    expect(GrantUtil.removeChainFromAllGrants).toHaveBeenCalledTimes(1);
+    expect(GrantUtil.removeChainFromAllGrants).toHaveBeenCalledWith("0x5");
   });
 });

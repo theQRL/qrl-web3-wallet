@@ -48,33 +48,33 @@ describe("QRC20Tokens", () => {
           const tokenContracts = {
             "Q0000000000000000000000000000000000000000000000000000000028c4113a9d3a2e836f28c23ed8e3c1e7c243f56600000000000000000000000000000000": {
               token: {
-                balance: 12,
+                balance: "12",
                 decimals: BigInt(18),
                 name: "COIN1",
                 symbol: "CO1",
-                totalSupply: 100000,
+                totalSupply: "100000",
                 image: "",
               },
               error: "",
             },
             "Q00000000000000000000000000000000000000000000000000000000978918b7b544ad491d0b294cc6ac4d7bb0ef711200000000000000000000000000000000": {
               token: {
-                balance: 56,
+                balance: "56",
                 decimals: BigInt(18),
                 name: "COIN2",
                 symbol: "CO2",
-                totalSupply: 100000,
+                totalSupply: "100000",
                 image: "",
               },
               error: "",
             },
             "Q000000000000000000000000000000000000000000000000000000000db3981cb93db985e4e3a62ff695f7a1b242dd7c00000000000000000000000000000000": {
               token: {
-                balance: 96,
+                balance: "96",
                 decimals: BigInt(18),
                 name: "COIN3",
                 symbol: "CO3",
-                totalSupply: 100,
+                totalSupply: "100",
                 image: "",
               },
               error: "",

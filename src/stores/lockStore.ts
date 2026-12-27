@@ -4,6 +4,9 @@ import {
   KEEP_ALIVE_SESSION_KEY,
   LOCK_CLEANUP_FAILED,
   LOCK_MANAGER_MESSAGES,
+  type VerifyPasswordAndGetSeedResult,
+  WALLET_LOCKED_MESSAGE,
+  WALLET_PASSWORD_UNAVAILABLE_MESSAGE,
 } from "@/scripts/lockManager/lockManager";
 import type {
   ChangePasswordWorkerResponse,
@@ -42,6 +45,25 @@ const wasTaken = (answer: unknown) =>
 // so it changed nothing; the user can try again.
 export const PASSWORD_CHANGE_INTERRUPTED = "PASSWORD_CHANGE_INTERRUPTED";
 
+/**
+ * Thrown by encryptAccount when the service worker has no unlocked session
+ * to store the account under: the wallet is locked, or the worker was
+ * restarted and no longer holds the password (the keys come back from
+ * session storage, the password does not). Nothing was written; the user
+ * unlocks again and retries.
+ */
+export class WalletSessionExpiredError extends Error {
+  constructor() {
+    super("The unlocked session has expired");
+    this.name = "WalletSessionExpiredError";
+  }
+}
+
+const isSessionExpiredReport = (error: unknown) =>
+  error instanceof Error &&
+  (error.message.includes(WALLET_LOCKED_MESSAGE) ||
+    error.message.includes(WALLET_PASSWORD_UNAVAILABLE_MESSAGE));
+
 // The service worker's report that it locked the wallet and one of its
 // cleanup steps failed; see LockManager.lock().
 const isCleanupReport = (error: unknown) =>
@@ -72,7 +94,8 @@ class LockStore {
   /**
    * Cached copy of decrypted keys so the popup can offer them to the SW
    * if Chrome restarts it (losing its in-memory state).  Cleared on lock().
-   * The password is not kept here: see getWalletPassword().
+   * The password is not kept here, and the service worker does not hand
+   * its copy out: see encryptAccount().
    */
   private cachedKeys?: DecryptedKeyType[];
   /** Timestamp of the last USER_ACTIVITY ping sent, for throttling. */
@@ -81,9 +104,9 @@ class LockStore {
   constructor() {
     makeAutoObservable(this, {
       setOnboarding: action.bound,
-      getWalletPassword: action.bound,
       getMnemonicPhrases: action.bound,
       getAccountSeed: action.bound,
+      getAccountSeedWithPassword: action.bound,
       encryptAccount: action.bound,
       changePassword: action.bound,
       readLockState: action.bound,
@@ -251,23 +274,6 @@ class LockStore {
     });
   }
 
-  /**
-   * The service worker holds the password in memory only and loses it when
-   * Chrome restarts it, even though the decrypted keys come back from
-   * session storage (so the wallet still reads as unlocked). It rejects
-   * this message then, and the caller asks the user to unlock again.
-   *
-   * This window does not hand a copy of its own back. The service worker
-   * cannot check a password, and one that was changed in another window
-   * since this window unlocked would go under the next account: a wallet
-   * with keystores under two passwords does not unlock any more.
-   */
-  async getWalletPassword(): Promise<string> {
-    return await browser.runtime.sendMessage({
-      name: LOCK_MANAGER_MESSAGES.GET_WALLET_PASSWORD,
-    });
-  }
-
   async getMnemonicPhrases(accountAddress: string) {
     const decryptedKeys: DecryptedKeyType[] =
       await browser.runtime.sendMessage({
@@ -291,22 +297,72 @@ class LockStore {
     return accountKey?.seed ?? "";
   }
 
-  async encryptAccount(account: Web3BaseWalletAccount, password: string) {
+  /**
+   * The seed of an account for the export prompt. The service worker checks
+   * the typed wallet password by decrypting that account's stored keystore
+   * with it, and releases the seed only when that succeeds. Nothing is
+   * compared in this window, and the wallet password never leaves the
+   * service worker. See CIPH-QRLWEXT-24.
+   *
+   * @returns the seed, or "" when the password is not the wallet's.
+   * @throws when the wallet is locked or the request could not be answered.
+   */
+  async getAccountSeedWithPassword(accountAddress: string, password: string) {
+    if (!password) return "";
+    const answer: VerifyPasswordAndGetSeedResult | undefined =
+      await browser.runtime.sendMessage({
+        name: LOCK_MANAGER_MESSAGES.VERIFY_PASSWORD_AND_GET_SEED,
+        data: { address: accountAddress, password },
+      });
+    // Anything but a clear "verified" with a seed is not an answer: the
+    // caller reports it as a failed request, not as a wrong password.
+    if (typeof answer?.verified !== "boolean") {
+      throw new Error("The wallet password could not be checked");
+    }
+    return answer.verified && typeof answer.seed === "string"
+      ? answer.seed
+      : "";
+  }
+
+  /**
+   * Stores a new account as a keystore.
+   *
+   * The password is given by the onboarding only, for the first account of
+   * a new wallet. Every other caller leaves it out: the service worker
+   * stores the account under the password of the unlocked session, which it
+   * holds in memory only and loses when Chrome restarts it, even though the
+   * decrypted keys come back from session storage (so the wallet still
+   * reads as unlocked). It rejects this message then, which arrives here as
+   * WalletSessionExpiredError, and the caller asks the user to unlock
+   * again.
+   *
+   * No window holds the wallet password or can ask for it. The service
+   * worker cannot check a password a window hands back, and one that was
+   * changed in another window since this window unlocked would go under
+   * the next account: a wallet with keystores under two passwords does not
+   * unlock any more.
+   */
+  async encryptAccount(account: Web3BaseWalletAccount, password?: string) {
     // Never persist a keystore under an empty password. The service worker
     // refuses this too; failing here as well keeps the guarantee visible at
     // the call site and avoids a round trip for a request that can never
     // succeed.
-    if (!password) {
+    if (password !== undefined && !password) {
       throw new Error("Refusing to encrypt an account without a password");
     }
     const accountData: EncryptAccountType = {
       seed: account?.seed ?? "",
-      password,
+      ...(password === undefined ? {} : { password }),
     };
-    await browser.runtime.sendMessage({
-      name: LOCK_MANAGER_MESSAGES.ENCRYPT_ACCOUNT,
-      data: accountData,
-    });
+    try {
+      await browser.runtime.sendMessage({
+        name: LOCK_MANAGER_MESSAGES.ENCRYPT_ACCOUNT,
+        data: accountData,
+      });
+    } catch (error) {
+      if (isSessionExpiredReport(error)) throw new WalletSessionExpiredError();
+      throw error;
+    }
   }
 
   /**

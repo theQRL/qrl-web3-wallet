@@ -2,19 +2,19 @@
 #
 # zizmor (https://docs.zizmor.sh) is a static-analysis linter for GitHub
 # Actions workflow files. We run it as a CI gate
-# (.github/workflows/actionlint.yml) in --persona=pedantic mode at all
+# (.github/workflows/actionlint.yml) in --persona=auditor mode at all
 # severities — any new finding fails the build.
 #
 # Adding new exceptions to this file should be rare and well-justified;
 # the default is to fix the underlying finding in the workflow rather
 # than suppress it here.
-
+#
 rules:
-  unpinned-uses:
-    config:
-      policies:
-        # SLSA reusable workflows MUST be tag-pinned so the slsa-verifier
-        # can validate the generator's identity against the signed release.
-        # SHA-pinning here would break SLSA Level 3 provenance verification.
-        # https://github.com/slsa-framework/slsa-github-generator/blob/main/SECURITY.md
-        slsa-framework/slsa-github-generator/*: ref-pin
+  self-repository:
+    ignore:
+      # release.yml calls ci.yml as `./.github/workflows/ci.yml`. zizmor asks
+      # for the `$/...` form, which actionlint 1.7.12 (the other gate in
+      # actionlint.yml) rejects as a malformed reusable-workflow reference.
+      # Both forms name the workflow file at the commit being run, so there
+      # is no pinning difference. Remove this once actionlint accepts `$/`.
+      - release.yml

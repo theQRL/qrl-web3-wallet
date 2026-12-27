@@ -103,6 +103,40 @@ describe("reconcileBlockchains", () => {
     },
   );
 
+  it("lists a block explorer, not the markets page, for the built-in chains", () => {
+    for (const chain of QRL_BLOCKCHAINS) {
+      expect(chain.blockExplorerUrls).toEqual(["https://explorer.theqrl.org"]);
+      expect(chain.defaultBlockExplorerUrl).toBe("https://explorer.theqrl.org");
+    }
+  });
+
+  it("replaces the retired explorer URL on a saved built-in chain only", () => {
+    const retired = "https://www.theqrl.org/markets/";
+    const savedTestnet = {
+      ...testnet,
+      defaultRpcUrl: "https://my.node.example",
+      blockExplorerUrls: [retired, "https://other.example"],
+      defaultBlockExplorerUrl: retired,
+    };
+    const savedCustom = {
+      ...custom,
+      blockExplorerUrls: [retired],
+      defaultBlockExplorerUrl: retired,
+    };
+    expect(reconcileBlockchains([mainnet, savedTestnet, savedCustom])).toEqual([
+      mainnet,
+      {
+        ...savedTestnet,
+        blockExplorerUrls: [
+          "https://explorer.theqrl.org",
+          "https://other.example",
+        ],
+        defaultBlockExplorerUrl: "https://explorer.theqrl.org",
+      },
+      savedCustom,
+    ]);
+  });
+
   it("drops an incomplete custom chain", () => {
     const { defaultRpcUrl: _omitted, ...incomplete } = custom;
     expect(reconcileBlockchains([mainnet, testnet, incomplete])).toEqual([

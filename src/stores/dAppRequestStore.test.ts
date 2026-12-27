@@ -49,6 +49,9 @@ const grantsByOrigin: Record<
   { accounts: string[]; blockchains: unknown[] }
 > = {};
 
+/** The accounts the wallet holds. */
+const walletAccounts: string[] = ["Qalice"];
+
 vi.mock("@/utilities/storageUtil", () => ({
   __esModule: true,
   default: {
@@ -57,9 +60,11 @@ vi.mock("@/utilities/storageUtil", () => ({
       Promise.resolve(grantsByOrigin[origin]),
     ),
     clearDAppsConnectedAccountsData: vi.fn(() => Promise.resolve()),
+    getAllAccounts: vi.fn(() => Promise.resolve(walletAccounts)),
   },
 }));
 
+import browser from "webextension-polyfill";
 import DAppRequestStore from "./dAppRequestStore";
 
 const TRANSACTION_REQUEST: DAppRequestType = {
@@ -152,6 +157,44 @@ describe("DAppRequestStore — permission prompts seed from the requesting origi
     });
   });
 
+  it("leaves out a granted account the wallet no longer holds", async () => {
+    grantsByOrigin["https://dex.example"] = {
+      accounts: ["Qalice", "Qremoved"],
+      blockchains: [{ chainId: "0x1" }],
+    };
+    await setPendingRequest(store, {
+      ...CONNECT_REQUEST,
+      requestData: { senderData: { url: "https://dex.example/app" } } as never,
+    });
+
+    await expect(store.getRequestingOriginGrants()).resolves.toEqual({
+      accounts: ["Qalice"],
+      blockchains: [{ chainId: "0x1" }],
+    });
+  });
+
+  it("revokes the grant of any origin, not only the active tab's", async () => {
+    const set = vi.mocked(browser.storage.local.set);
+    vi.mocked(browser.storage.local.get).mockResolvedValueOnce({
+      DAPPS: {
+        ALL_DAPPS: {
+          "https://kept.example": { accounts: ["Qalice"], blockchains: [] },
+          "https://elsewhere.example": { accounts: ["Qalice"], blockchains: [] },
+        },
+      },
+    });
+
+    await store.revokeOrigin("https://elsewhere.example");
+
+    expect(set).toHaveBeenCalledWith({
+      DAPPS: {
+        ALL_DAPPS: {
+          "https://kept.example": { accounts: ["Qalice"], blockchains: [] },
+        },
+      },
+    });
+  });
+
   it("yields an empty selection when the sender url is missing or unparseable", async () => {
     await setPendingRequest(store, {
       ...CONNECT_REQUEST,
@@ -216,6 +259,35 @@ describe("DAppRequestStore — approval handler binding", () => {
         hasApproved: true,
         requestId: "request-A-transaction",
       }),
+    );
+  });
+
+  it("tells the service worker the approval has started before the handler runs", async () => {
+    await setPendingRequest(store, TRANSACTION_REQUEST);
+    const messagesWhenHandlerRan: unknown[] = [];
+    store.setOnPermissionCallBack(async () => {
+      const calls: unknown[][] = mockSendMessage.mock.calls;
+      messagesWhenHandlerRan.push(...calls.map((call) => call[0]));
+    }, TRANSACTION_REQUEST.requestId);
+
+    await store.onPermission(true);
+
+    expect(messagesWhenHandlerRan).toEqual([
+      {
+        action: "QRL_WALLET_DAPP_APPROVAL_STARTED",
+        requestId: "request-A-transaction",
+      },
+    ]);
+  });
+
+  it("sends no approval-started message for a rejection", async () => {
+    await setPendingRequest(store, TRANSACTION_REQUEST);
+    store.setOnPermissionCallBack(async () => undefined, TRANSACTION_REQUEST.requestId);
+
+    await store.onPermission(false);
+
+    expect(mockSendMessage).not.toHaveBeenCalledWith(
+      expect.objectContaining({ action: "QRL_WALLET_DAPP_APPROVAL_STARTED" }),
     );
   });
 

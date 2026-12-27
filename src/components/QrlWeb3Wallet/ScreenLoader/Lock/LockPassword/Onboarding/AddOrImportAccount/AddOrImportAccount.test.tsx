@@ -147,13 +147,60 @@ describe("AddOrImportAccount", () => {
     await user.paste(
       "harsh altar congo heater chilly spade buy pore money swiss trendy stable decade bosom ironic maxim slab grill chosen text pouch recent eric text injury cheese trek tsar fish rogue tempo differ",
     );
+    // CIPH-QRLWEXT-33: the field is kept away from spell checking,
+    // autocorrection and autofill.
+    expect(mnemonicPhrasesField).toHaveAttribute("spellcheck", "false");
+    expect(mnemonicPhrasesField).toHaveAttribute("autocorrect", "off");
+    expect(mnemonicPhrasesField).toHaveAttribute("autocapitalize", "off");
+    expect(mnemonicPhrasesField).toHaveAttribute("autocomplete", "off");
     await waitFor(() => expect(importButton).toBeEnabled());
     await user.click(importButton);
+    // The address the phrases give is shown first, and nothing is stored.
+    const confirmButton = await screen.findByRole("button", {
+      name: "Import this account",
+    });
+    expect(screen.getByRole("dialog")).toHaveTextContent("MockedAddress");
+    expect(mockedAddAnAccountToWallet).not.toHaveBeenCalled();
+    await user.click(confirmButton);
     expect(mockedAddAnAccountToWallet).toHaveBeenCalledTimes(1);
     expect(mockedAddAnAccountToWallet).toBeCalledWith({
       address: "MockedAddress",
       seed: "MockedSeed",
     });
+  });
+
+  it("should go back to the mnemonic phrases without importing when the address is not the expected one", async () => {
+    const user = userEvent.setup();
+    const mockedAddAnAccountToWallet = vi.fn(async () => {});
+    renderComponent(
+      mockedStore({ qrlStore: { activeAccount: { accountAddress: "" } } }),
+      {
+        selectStep: vi.fn(),
+        addAnAccountToWallet: mockedAddAnAccountToWallet,
+      },
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Import an existing account" }),
+    );
+    await user.click(screen.getByRole("textbox", { name: "mnemonicPhrases" }));
+    await user.paste(
+      "harsh altar congo heater chilly spade buy pore money swiss trendy stable decade bosom ironic maxim slab grill chosen text pouch recent eric text injury cheese trek tsar fish rogue tempo differ",
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Import" })).toBeEnabled(),
+    );
+    await user.click(screen.getByRole("button", { name: "Import" }));
+
+    await user.click(await screen.findByRole("button", { name: "Go back" }));
+
+    expect(
+      screen.getByRole<HTMLInputElement>("textbox", { name: "mnemonicPhrases" })
+        .value,
+    ).toContain("harsh altar congo");
+    expect(
+      screen.queryByRole("button", { name: "Import this account" }),
+    ).not.toBeInTheDocument();
+    expect(mockedAddAnAccountToWallet).not.toHaveBeenCalled();
   });
 
   it("should display the account address if account is available", async () => {

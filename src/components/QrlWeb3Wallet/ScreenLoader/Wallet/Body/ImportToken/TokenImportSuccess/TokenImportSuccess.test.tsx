@@ -19,11 +19,11 @@ describe("TokenImportSuccess", () => {
             contractAddress="Q000000000000000000000000000000000000000000000000000000000db3981cb93db985e4e3a62ff695f7a1b242dd7c00000000000000000000000000000000"
             onCancelImport={mockedOnCancelImport}
             token={{
-              balance: 25,
+              balance: "25",
               decimals: BigInt(18),
               name: "MOCK TOKEN",
               symbol: "MCK",
-              totalSupply: 100,
+              totalSupply: "100",
               image: "",
             }}
           />

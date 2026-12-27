@@ -1,5 +1,6 @@
 import { Button } from "@/components/UI/Button";
 import { Card, CardContent, CardFooter } from "@/components/UI/Card";
+import { useApprovalArming } from "@/components/QrlWeb3Wallet/ScreenLoader/DAppRequest/useApprovalArming";
 import { useStore } from "@/stores/store";
 import { Check, X } from "lucide-react";
 import { observer } from "mobx-react-lite";
@@ -19,6 +20,9 @@ const SwitchQrlChainContent = observer(() => {
     addToResponseData,
   } = dAppRequestStore;
   const { isProcessing } = approvalProcessingStatus;
+  // The confirm button stays disabled for a moment after the request
+  // appears and after the window regains focus. CIPH-QRLWEXT-16.
+  const { isArmed, isArmedNow } = useApprovalArming(dAppRequestData?.requestId);
 
   const paramObject = dAppRequestData?.params?.[0];
   const chainId = paramObject?.chainId;
@@ -66,9 +70,11 @@ const SwitchQrlChainContent = observer(() => {
         <Button
           className="w-full"
           type="button"
-          disabled={isProcessing}
+          disabled={isProcessing || !isArmed}
           aria-label="Yes"
-          onClick={() => switchChain()}
+          onClick={() => {
+            if (isArmedNow()) void switchChain();
+          }}
         >
           <Check className="mr-2 h-4 w-4" />
           {t('dapp.yes')}

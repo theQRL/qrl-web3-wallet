@@ -1,3 +1,4 @@
+import { toSafeImageUrl } from "@/utilities/remoteUrlUtil";
 import { getRandomTailwindTextColor } from "@/utilities/stylingUtil";
 import { cva } from "class-variance-authority";
 import { FileBox } from "lucide-react";
@@ -31,9 +32,18 @@ const TokenListItemIcon = observer(
       setHasSrcError(false);
     }, [icon, symbol]);
 
+    // A token's image URL comes from whoever asked to watch the token, which
+    // can be a dApp, and it is shown on every open of the wallet. Only a
+    // packaged icon, a public https: URL, an ipfs: reference or a data:image
+    // URL is requested; anything else shows the fallback. CIPH-QRLWEXT-18.
+    const safeIcon = useMemo(
+      () => toSafeImageUrl(icon, { allowBundledAsset: true }),
+      [icon],
+    );
+
     const shouldDisplayFallback = useMemo(
-      () => isLoading || hasSrcError,
-      [isLoading, hasSrcError],
+      () => isLoading || hasSrcError || safeIcon === "",
+      [isLoading, hasSrcError, safeIcon],
     );
 
     return (
@@ -47,8 +57,9 @@ const TokenListItemIcon = observer(
         )}
         <img
           className={tokenIconClasses({ shouldDisplayFallback })}
-          src={icon}
+          src={safeIcon || undefined}
           alt={symbol}
+          referrerPolicy="no-referrer"
           onLoad={() => setIsLoading(false)}
           onError={() => {
             setIsLoading(false);

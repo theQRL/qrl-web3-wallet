@@ -48,7 +48,17 @@ describe("stringUtil", () => {
     );
   });
 
-  it("should leave non-address strings unchanged for display", () => {
-    expect(StringUtil.getDisplayAddress("0x1234")).toBe("0x1234");
+  it.each(["0x1234", "", "Q1234", `Q${"zz".repeat(64)}`, `q${"ab".repeat(64)}`])(
+    "should return nothing to display or copy for %j, which is no address",
+    (notAnAddress) => {
+      expect(StringUtil.getDisplayAddress(notAnAddress)).toBe("");
+    },
+  );
+
+  it("should still split a string that is not an address, such as a hash", () => {
+    const { prefix, addressSplit } = StringUtil.getSplitAddress("0x1234567", 3);
+
+    expect(prefix).toBe("0x");
+    expect(addressSplit).toEqual(["123", "456", "7"]);
   });
 });

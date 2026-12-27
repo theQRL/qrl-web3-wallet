@@ -115,3 +115,11 @@ export const ERC_721_ENUMERABLE_INTERFACE_ID = "0xe90ed9c5";
 
 export const NFT_UNITS_OF_GAS = 150000;
 export const NFT_ITEMS_DISPLAY_LIMIT = 4;
+
+/**
+ * The `error` of `qrlStore.getNftCollectionDetails` when the contract itself
+ * answered that it is no QRC-721 collection: `supportsInterface` returned
+ * false, or the call reverted (a contract without ERC-165, as most QRC-20
+ * tokens are). Any other error means the question could not be asked.
+ */
+export const NOT_QRC_721_ERROR = "Contract does not support QRC-721";

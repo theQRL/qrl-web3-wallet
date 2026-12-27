@@ -13,7 +13,10 @@ import LockManager, { LOCK_MANAGER_MESSAGES } from "./lockManager/lockManager";
 import { appendSenderDataMiddleware } from "./middlewares/appendSenderDataMiddleware";
 import { blockUnSupportedMethodsMiddleware } from "./middlewares/blockUnSupportedMethodsMiddleware";
 import { withMiddlewareErrorBoundary } from "./middlewares/middlewareErrorBoundary";
-import { restrictedMethodsMiddleware } from "./middlewares/restrictedMethodsMiddleware";
+import {
+  clearStalePendingRequest,
+  restrictedMethodsMiddleware,
+} from "./middlewares/restrictedMethodsMiddleware";
 import { storageSchemaMiddleware } from "./middlewares/storageSchemaMiddleware";
 import { unrestrictedMethodsMiddleware } from "./middlewares/unrestrictedMethodsMiddleware";
 import {
@@ -23,37 +26,9 @@ import {
   setupPhishingRefreshAlarm,
 } from "./phishing/phishingDetector";
 import { checkForLastError } from "./utils/scriptUtils";
+import { isExtensionPageSender } from "./utils/senderUtils";
 import { setupMultiplex } from "./utils/streamUtils";
 import { asDuplexStream } from "./utils/streamTypeUtils";
-
-type ContentScriptType = browser.Scripting.RegisteredContentScript;
-
-const registerScripts = async () => {
-  const previouslyRegisteredScriptIds = (
-    await browser.scripting.getRegisteredContentScripts()
-  ).map((script) => script.id);
-  const contentScripts: ContentScriptType[] = [
-    {
-      id: "qrlInPageScript",
-      matches: ["<all_urls>"],
-      js: ["src/scripts/inPageScript.js"],
-      runAt: "document_start",
-      allFrames: true,
-      // @ts-expect-error - webextension-polyfill types do not include the "world" property for content scripts
-      // This is important. The script must run in the "MAIN" world,
-      // so that the qrl provider will be available browser wide, not just isolated to the extension.
-      world: "MAIN",
-    },
-  ];
-
-  // This registers the in-page script to browser pages, if not already done.
-  // "MAIN" world does not work if this script was invoked from manifest file instead.
-  await browser.scripting.registerContentScripts(
-    contentScripts.filter(
-      (script) => !previouslyRegisteredScriptIds.includes(script.id),
-    ),
-  );
-};
 
 const prepareListeners = () => {
   // Listening to storage for displaying the badge in the extension.
@@ -72,8 +47,13 @@ const prepareListeners = () => {
   // Listening for transaction notification requests from the popup.
   // IMPORTANT: Must NOT be async — returning a Promise from onMessage claims the
   // message channel and prevents lockManagerListener from responding.
-  browser.runtime.onMessage.addListener((message) => {
-    if (message.name !== LOCK_MANAGER_MESSAGES.SEND_TX_NOTIFICATION) {
+  browser.runtime.onMessage.addListener((message, sender) => {
+    if (message?.name !== LOCK_MANAGER_MESSAGES.SEND_TX_NOTIFICATION) {
+      return;
+    }
+    // Only the wallet's own pages may raise a notification: a content
+    // script runs inside a web page. CIPH-QRLWEXT-34.
+    if (!isExtensionPageSender(sender)) {
       return;
     }
     (async () => {
@@ -244,20 +224,43 @@ const enforceSessionStorageAccessLevel = async () => {
   }
 };
 
+const enforceLocalStorageAccessLevel = async () => {
+  // Close chrome.storage.local to content scripts. Its default lets every
+  // content script of the extension read and write every key: the encrypted
+  // keystores, the grants, the chain list with its RPC URLs. Nothing in the
+  // content script uses storage; requests are answered here, in the service
+  // worker. CIPH-QRLWEXT-11.
+  try {
+    await chrome.storage.local.setAccessLevel({
+      accessLevel: "TRUSTED_CONTEXTS",
+    });
+  } catch (error) {
+    console.warn(
+      "QrlWeb3Wallet: Failed to restrict local storage to trusted contexts\n",
+      error,
+    );
+  }
+};
+
 const initializeServiceWorker = async () => {
-  // Register listeners first so the popup can always communicate with the service worker,
-  // even if script registration fails.
+  // Register listeners first so the popup can always communicate with the service worker.
+  // The in-page script is declared in the manifest ("world": "MAIN"), so
+  // nothing is registered here and no "scripting" permission is needed.
+  // CIPH-QRLWEXT-37.
   prepareListeners();
   establishContenScriptConnection();
   establishLockManagerConnection();
 
   await enforceSessionStorageAccessLevel();
+  await enforceLocalStorageAccessLevel();
 
+  // A request left in storage by a service worker that has since stopped
+  // has no one waiting for its answer. CIPH-QRLWEXT-34.
   try {
-    await registerScripts();
+    await clearStalePendingRequest();
   } catch (error) {
     console.warn(
-      "QrlWeb3Wallet: Failed to register content scripts\n",
+      "QrlWeb3Wallet: Failed to clear a stale dApp request\n",
       error,
     );
   }

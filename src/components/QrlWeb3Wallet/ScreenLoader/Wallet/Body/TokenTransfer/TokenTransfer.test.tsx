@@ -1,4 +1,7 @@
-import { mockedStore } from "@/__mocks__/mockedStore";
+import {
+  MOCKED_FEE_QUOTE,
+  mockedStoreWithFees as mockedStore,
+} from "@/components/QrlWeb3Wallet/ScreenLoader/Wallet/Body/TokenTransfer/__mocks__/mockedStoreWithFees";
 import { BALANCE_UNAVAILABLE } from "@/stores/qrlStore";
 import { StoreProvider } from "@/stores/store";
 import { QRL_EXAMPLE_ADDRESS } from "@/constants/address";
@@ -342,6 +345,7 @@ describe("TokenTransfer", () => {
         TYPED,
         expect.any(String),
         undefined,
+        { feeQuote: MOCKED_FEE_QUOTE, confirmedMaxFee: undefined },
       );
       expect(mockAddTransaction).toHaveBeenCalledWith(
         expect.any(String),
@@ -496,6 +500,7 @@ describe("TokenTransfer", () => {
       "2.5",
       expect.any(String),
       undefined,
+      { feeQuote: MOCKED_FEE_QUOTE, confirmedMaxFee: undefined },
     );
     expect(mockAddTransaction).toHaveBeenCalledWith(
       expect.any(String),
@@ -549,6 +554,7 @@ describe("TokenTransfer", () => {
       "2.5",
       "seed",
       undefined,
+      { feeQuote: MOCKED_FEE_QUOTE, confirmedMaxFee: undefined },
     );
     await waitFor(() => { expect(mockAddTransaction).toHaveBeenCalledWith(
         expect.any(String),
@@ -793,6 +799,10 @@ describe("TokenTransfer", () => {
       contract,
       18,
       undefined,
+      {
+        feeQuote: { ...MOCKED_FEE_QUOTE, gasLimit: 65000 },
+        confirmedMaxFee: undefined,
+      },
     );
   });
 
@@ -1015,5 +1025,366 @@ describe("TokenTransfer", () => {
       },
       { timeout: 5000 },
     );
+  });
+
+  describe("audit regressions", () => {
+    const ACCOUNT =
+      "Q000000000000000000000000000000000000000000000000000000008a8eafb1cf62bfbeb1741769dae1a9dd4799619200000000000000000000000000000000";
+    const ZERO_ADDRESS = `Q${"0".repeat(128)}`;
+    const TOKEN_CONTRACT =
+      "Q000000000000000000000000000000000000000000000000000000001234567890abcdef1234567890abcdef1234567800000000000000000000000000000000";
+    const tokenState = {
+      tokenDetails: {
+        isQrc20Token: true,
+        tokenContractAddress: TOKEN_CONTRACT,
+        tokenDecimals: 18,
+        tokenImage: "token.png",
+        tokenBalance: "100.0",
+        tokenName: "Test Token",
+        tokenSymbol: "TST",
+      },
+    };
+
+    const pasteReceiver = async (address: string, amount = "2.5") => {
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("textbox", { name: "receiverAddress" }));
+      await user.paste(address);
+      await user.type(screen.getByRole("spinbutton", { name: "amount" }), amount);
+    };
+
+    it("refuses the zero address as the receiver (CIPH-QRLWEXT-29)", async () => {
+      const signNativeToken = vi.fn(async () => successSignResult);
+      renderComponent(mockedStore({ qrlStore: { signNativeToken } }));
+
+      await pasteReceiver(ZERO_ADDRESS);
+
+      expect(
+        await screen.findByText(
+          "The zero address cannot be used: anything sent to it is lost",
+        ),
+      ).toBeInTheDocument();
+      const sendButton = screen.getByRole("button", { name: "Send QRL" });
+      expect(sendButton).toBeDisabled();
+      await userEvent.click(sendButton);
+      expect(signNativeToken).not.toHaveBeenCalled();
+    });
+
+    it("warns when the receiver is the token's own contract (CIPH-QRLWEXT-29)", async () => {
+      renderComponentWithState(tokenState, mockedStore());
+      await waitFor(() => {
+        expect(screen.getByText("Send TST")).toBeInTheDocument();
+      });
+
+      // The same contract, written in another case.
+      await pasteReceiver(`Q${TOKEN_CONTRACT.slice(1).toUpperCase()}`);
+
+      expect(
+        await screen.findByText(
+          "This is the TST token contract's own address. Tokens sent to it are usually lost.",
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it("does not warn for another receiver of a token", async () => {
+      renderComponentWithState(tokenState, mockedStore());
+      await waitFor(() => {
+        expect(screen.getByText("Send TST")).toBeInTheDocument();
+      });
+
+      await fillForm("2.5");
+
+      expect(
+        screen.queryByText(/token contract's own address/),
+      ).not.toBeInTheDocument();
+    });
+
+    it("signs nothing while no fee is displayed (CIPH-QRLWEXT-3)", async () => {
+      const signNativeToken = vi.fn(async () => successSignResult);
+      renderComponent(
+        mockedStore({
+          qrlStore: {
+            signNativeToken,
+            // The fee could not be fetched: nothing is on screen.
+            getNativeTokenFeeQuote: async () => {
+              throw new Error("RPC request failed");
+            },
+          },
+        }),
+      );
+
+      await fillAndSubmitForm();
+
+      expect(
+        await screen.findByText(
+          "The network fee is not displayed yet. Wait for the gas fee to appear, then send again.",
+        ),
+      ).toBeInTheDocument();
+      expect(signNativeToken).not.toHaveBeenCalled();
+    });
+
+    it("asks for a second confirmation of a fee above the bound, and confirms only that figure (CIPH-QRLWEXT-3)", async () => {
+      const refusedMaxFee = 1260000210000000000000n;
+      const signNativeToken = vi
+        .fn<any>()
+        .mockResolvedValueOnce({
+          error: "Transaction could not be signed.",
+          errorCode: "FEE_ABOVE_BOUND",
+          refusedMaxFee: refusedMaxFee.toString(),
+        })
+        .mockResolvedValueOnce(successSignResult);
+      const addTransaction = vi.fn<any>().mockResolvedValue(undefined);
+      renderComponent(
+        mockedStore({
+          qrlStore: {
+            signNativeToken,
+            sendRawTransaction: vi.fn<any>().mockResolvedValue(undefined),
+          },
+          transactionHistoryStore: { addTransaction },
+        }),
+      );
+
+      await fillAndSubmitForm();
+
+      expect(
+        await screen.findByText(
+          "The maximum network fee for this transaction is 1260.00021 QRL, which is unusually high. Nothing was signed. Press send again to confirm this fee.",
+        ),
+      ).toBeInTheDocument();
+      expect(addTransaction).not.toHaveBeenCalled();
+      expect(signNativeToken.mock.calls[0][5]).toEqual({
+        feeQuote: MOCKED_FEE_QUOTE,
+        confirmedMaxFee: undefined,
+      });
+
+      const sendButton = screen.getByRole("button", { name: "Send QRL" });
+      await waitFor(() => expect(sendButton).toBeEnabled());
+      await act(async () => {
+        await userEvent.click(sendButton);
+      });
+
+      await waitFor(() => { expect(signNativeToken).toHaveBeenCalledTimes(2); });
+      expect(signNativeToken.mock.calls[1][5]).toEqual({
+        feeQuote: MOCKED_FEE_QUOTE,
+        confirmedMaxFee: refusedMaxFee,
+      });
+      await waitFor(() => { expect(addTransaction).toHaveBeenCalledTimes(1); });
+    });
+
+    it("can send again, without changing the form, after the fee rose at signing", async () => {
+      const signNativeToken = vi
+        .fn<any>()
+        .mockResolvedValueOnce({
+          error: "Transaction could not be signed.",
+          errorCode: "FEE_CHANGED" as const,
+          refusedMaxFee: "1",
+        })
+        .mockResolvedValue({
+          transactionHash: "0xtxhash",
+          rawTransaction: "0xraw",
+          error: "",
+        });
+      const addTransaction = vi.fn<any>().mockResolvedValue(undefined);
+      renderComponent(
+        mockedStore({
+          qrlStore: { signNativeToken },
+          transactionHistoryStore: { addTransaction },
+        }),
+      );
+
+      await fillForm("2.5");
+      const sendButton = screen.getByRole("button", { name: "Send QRL" });
+      await waitFor(() => expect(sendButton).toBeEnabled());
+      await act(async () => {
+        await userEvent.click(sendButton);
+      });
+      expect(
+        await screen.findByText(
+          "The network fee rose after it was displayed. Nothing was signed. Review the new fee and send again.",
+        ),
+      ).toBeInTheDocument();
+
+      // The new fee is displayed: the form can be sent as it is.
+      await waitFor(() => expect(sendButton).toBeEnabled());
+      await act(async () => {
+        await userEvent.click(sendButton);
+      });
+      await waitFor(() => { expect(signNativeToken).toHaveBeenCalledTimes(2); });
+      expect(signNativeToken.mock.calls[1][5]).toEqual({
+        feeQuote: MOCKED_FEE_QUOTE,
+        confirmedMaxFee: undefined,
+      });
+      await waitFor(() => { expect(addTransaction).toHaveBeenCalledTimes(1); });
+    });
+
+    it("shows the new fee and signs nothing when the fee rose after it was displayed (CIPH-QRLWEXT-3)", async () => {
+      const getNativeTokenFeeQuote = vi.fn(async () => ({
+        quote: MOCKED_FEE_QUOTE,
+        fee: "",
+      }));
+      const addTransaction = vi.fn<any>().mockResolvedValue(undefined);
+      renderComponent(
+        mockedStore({
+          qrlStore: {
+            getNativeTokenFeeQuote,
+            signNativeToken: async () => ({
+              error: "Transaction could not be signed.",
+              errorCode: "FEE_CHANGED" as const,
+              refusedMaxFee: "1",
+            }),
+          },
+          transactionHistoryStore: { addTransaction },
+        }),
+      );
+
+      await fillForm("2.5");
+      const sendButton = screen.getByRole("button", { name: "Send QRL" });
+      await waitFor(() => expect(sendButton).toBeEnabled());
+      const quotesBefore = getNativeTokenFeeQuote.mock.calls.length;
+      await act(async () => {
+        await userEvent.click(sendButton);
+      });
+
+      expect(
+        await screen.findByText(
+          "The network fee rose after it was displayed. Nothing was signed. Review the new fee and send again.",
+        ),
+      ).toBeInTheDocument();
+      expect(addTransaction).not.toHaveBeenCalled();
+      // The selector fetched the fees again, to display the new ones.
+      await waitFor(() => { expect(getNativeTokenFeeQuote.mock.calls.length).toBeGreaterThan(
+          quotesBefore,
+        ); },
+      );
+    });
+
+    it("records the transaction under the chain it was signed for (CIPH-QRLWEXT-20)", async () => {
+      const addTransaction = vi.fn<any>().mockResolvedValue(undefined);
+      renderComponent(
+        mockedStore({
+          qrlStore: {
+            // Storage (mocked above) says 0x1; the signature is for 0x7e7e.
+            signNativeToken: async () => ({
+              ...successSignResult,
+              chainId: "0x7e7e",
+            }),
+            sendRawTransaction: vi.fn<any>().mockResolvedValue(undefined),
+          },
+          transactionHistoryStore: { addTransaction },
+        }),
+      );
+
+      await fillAndSubmitForm();
+
+      expect(addTransaction).toHaveBeenCalledWith(
+        ACCOUNT,
+        expect.objectContaining({ chainId: "0x7e7e" }),
+      );
+    });
+
+    it("signs a Ledger transfer for the wallet's chain, not the node's answer (CIPH-QRLWEXT-1)", async () => {
+      const signAndSerializeTransaction = vi
+        .fn<any>()
+        .mockResolvedValue("0x02f8a00180843b9aca00843b9aca0082520894");
+      const addTransaction = vi.fn<any>().mockResolvedValue(undefined);
+      const getChainId = vi.fn(async () => 1);
+      renderComponent(
+        mockedStore({
+          ledgerStore: {
+            isLedgerAccount: () => true,
+            signAndSerializeTransaction,
+          } as any,
+          qrlStore: {
+            qrlInstance: {
+              getTransactionCount: async () => 0,
+              // The node says mainnet.
+              getChainId,
+            } as any,
+            // The wallet's stored active chain is the testnet.
+            getSigningChainId: async () => "0x7e7e",
+            sendRawTransaction: vi.fn<any>().mockResolvedValue(undefined),
+          },
+          transactionHistoryStore: { addTransaction },
+        }),
+      );
+
+      await fillAndSubmitForm();
+
+      await waitFor(() => { expect(signAndSerializeTransaction).toHaveBeenCalled(); });
+      const common = signAndSerializeTransaction.mock.calls[0][2] as {
+        chainId: () => bigint;
+      };
+      expect(common.chainId()).toBe(0x7e7en);
+      expect(getChainId).not.toHaveBeenCalled();
+      expect(addTransaction).toHaveBeenCalledWith(
+        ACCOUNT,
+        expect.objectContaining({ chainId: "0x7e7e" }),
+      );
+    });
+
+    it("signs nothing with a Ledger when the chain check refuses (CIPH-QRLWEXT-1)", async () => {
+      const signAndSerializeTransaction = vi.fn<any>();
+      renderComponent(
+        mockedStore({
+          ledgerStore: {
+            isLedgerAccount: () => true,
+            signAndSerializeTransaction,
+          } as any,
+          qrlStore: {
+            qrlInstance: { getTransactionCount: async () => 0 } as any,
+            getSigningChainId: async () => {
+              throw new Error(
+                "The network node reports chain ID 1, but the wallet's active chain is 0x7e7e. Nothing was signed.",
+              );
+            },
+          },
+        }),
+      );
+
+      await fillAndSubmitForm();
+
+      expect(
+        await screen.findByText(/The network node reports chain ID 1/),
+      ).toBeInTheDocument();
+      expect(signAndSerializeTransaction).not.toHaveBeenCalled();
+    });
+
+    it("signs a Ledger transfer with the fee values the store resolved from the displayed ones (CIPH-QRLWEXT-3)", async () => {
+      const signAndSerializeTransaction = vi
+        .fn<any>()
+        .mockResolvedValue("0x02f8a00180843b9aca00843b9aca0082520894");
+      const getSigningFees = vi.fn(async () => ({
+        gasLimit: 21000,
+        maxFeePerGas: 12_000_000_000n,
+        maxPriorityFeePerGas: 2_000_000_000n,
+      }));
+      renderComponent(
+        mockedStore({
+          ledgerStore: {
+            isLedgerAccount: () => true,
+            signAndSerializeTransaction,
+          } as any,
+          qrlStore: {
+            qrlInstance: { getTransactionCount: async () => 0 } as any,
+            getSigningFees,
+            sendRawTransaction: vi.fn<any>().mockResolvedValue(undefined),
+          },
+        }),
+      );
+
+      await fillAndSubmitForm();
+
+      await waitFor(() => { expect(signAndSerializeTransaction).toHaveBeenCalled(); });
+      expect(getSigningFees).toHaveBeenCalledWith(21000, undefined, {
+        feeQuote: MOCKED_FEE_QUOTE,
+        confirmedMaxFee: undefined,
+      });
+      expect(signAndSerializeTransaction.mock.calls[0][1]).toEqual(
+        expect.objectContaining({
+          gasLimit: "0x5208",
+          maxFeePerGas: "0x2cb417800",
+          maxPriorityFeePerGas: "0x77359400",
+        }),
+      );
+    });
   });
 });

@@ -5,6 +5,10 @@ import {
   CardTitle,
 } from "@/components/UI/Card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/UI/tabs";
+import {
+  isReplacementPending,
+  reconcileReplacements,
+} from "@/functions/reconcileReplacements";
 import { useStore } from "@/stores/store";
 import type {
   TokenFilter,
@@ -12,7 +16,7 @@ import type {
 } from "@/types/transactionHistory";
 import { History, Loader } from "lucide-react";
 import { observer } from "mobx-react-lite";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import BackButton from "../../../Shared/BackButton/BackButton";
 import CircuitBackground from "../../../Shared/CircuitBackground/CircuitBackground";
@@ -48,7 +52,7 @@ const TransactionHistory = observer(() => {
   const { qrlStore, transactionHistoryStore } = useStore();
   const { activeAccount } = qrlStore;
   const { accountAddress } = activeAccount;
-  const { filteredTransactions, isLoading, filter } =
+  const { filteredTransactions, isLoading, loadedAccount, filter } =
     transactionHistoryStore;
 
   const groupedTransactions = useMemo(
@@ -58,12 +62,61 @@ const TransactionHistory = observer(() => {
 
   useEffect(() => {
     if (accountAddress) {
-      transactionHistoryStore.loadHistory(accountAddress, qrlStore.qrlInstance as Parameters<typeof transactionHistoryStore.loadHistory>[1]);
+      transactionHistoryStore.loadHistory(accountAddress, qrlStore.qrlInstance);
     }
-    return () => {
-      transactionHistoryStore.stopPolling();
-    };
+    // The poller is not stopped on leaving this screen: it keeps settling
+    // pending transactions while the wallet is open (see
+    // PendingTransactionPoller) and stops itself when nothing is pending.
   }, [accountAddress]);
+
+  // A cancelled or sped-up transaction gets its final status from the
+  // receipt of whichever of the two transactions was mined.
+  const hasReplacementPending = filteredTransactions.some(isReplacementPending);
+  const isReconciling = useRef(false);
+  const settledRecheckedFor = useRef("");
+  useEffect(() => {
+    // Not before the store holds this account's own history: on opening,
+    // and after an account change, it is empty or the previous account's
+    // until the load completes.
+    if (!accountAddress || isLoading || loadedAccount !== accountAddress) {
+      return;
+    }
+    const reconcile = async (recheckSettled: boolean) => {
+      // One run at a time; the next tick picks up what this one left.
+      if (isReconciling.current) return;
+      isReconciling.current = true;
+      try {
+        await reconcileReplacements(
+          accountAddress,
+          [...transactionHistoryStore.transactions],
+          {
+            getTransactionReceipt: (transactionHash) =>
+              qrlStore.getTransactionReceipt(transactionHash),
+            updateTransaction: (account, transactionHash, updates) =>
+              transactionHistoryStore.updateTransaction(
+                account,
+                transactionHash,
+                updates,
+              ),
+          },
+          { recheckSettled },
+        );
+      } catch (error) {
+        console.error("Replacement reconciliation failed:", error);
+      } finally {
+        isReconciling.current = false;
+      }
+    };
+    // Once per account on opening, entries an earlier version marked as
+    // cancelled or replaced before sending the replacement are checked too.
+    const recheckSettled = settledRecheckedFor.current !== accountAddress;
+    if (recheckSettled) settledRecheckedFor.current = accountAddress;
+    if (recheckSettled || hasReplacementPending) {
+      void reconcile(recheckSettled);
+    }
+    // After this first run the store's pending-transaction poller repeats
+    // the reconciliation, on this screen and on every other one.
+  }, [accountAddress, hasReplacementPending, isLoading, loadedAccount]);
 
   return (
     <div className="w-full">

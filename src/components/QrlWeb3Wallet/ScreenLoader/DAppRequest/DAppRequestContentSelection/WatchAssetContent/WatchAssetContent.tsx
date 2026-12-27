@@ -1,5 +1,6 @@
 import { Button } from "@/components/UI/Button";
 import { Card, CardContent, CardFooter } from "@/components/UI/Card";
+import { useApprovalArming } from "@/components/QrlWeb3Wallet/ScreenLoader/DAppRequest/useApprovalArming";
 import { useStore } from "@/stores/store";
 import { Check, X } from "lucide-react";
 import { observer } from "mobx-react-lite";
@@ -22,18 +23,35 @@ const WatchAssetContent = observer(() => {
     addToResponseData,
   } = dAppRequestStore;
   const { isProcessing } = approvalProcessingStatus;
+  // The confirm button stays disabled for a moment after the request
+  // appears and after the window regains focus. CIPH-QRLWEXT-16.
+  const { isArmed, isArmedNow } = useApprovalArming(dAppRequestData?.requestId);
 
-  const paramsObject = dAppRequestData?.params[0];
+  const paramsObject = dAppRequestData?.params?.[0];
   const tokenContract = paramsObject?.options;
 
   const addBlockchain = async () => {
     const onPermissionCallBack = async (hasApproved: boolean) => {
       if (hasApproved) {
+        // The service worker stores checked parameters. A stored request
+        // of another shape adds nothing.
+        const decimals: unknown = tokenContract?.decimals;
+        if (
+          typeof tokenContract?.address !== "string" ||
+          typeof tokenContract?.symbol !== "string" ||
+          typeof decimals !== "number" ||
+          !Number.isInteger(decimals) ||
+          decimals < 0 ||
+          decimals > 36
+        ) {
+          return;
+        }
         await StorageUtil.setTokenContractsList(accountAddress, {
-          address: tokenContract?.address ?? "",
-          symbol: tokenContract?.symbol ?? "",
-          decimals: parseInt(tokenContract?.decimals ?? 0),
-          image: tokenContract?.image ?? "",
+          address: tokenContract.address,
+          symbol: tokenContract.symbol,
+          decimals,
+          image:
+            typeof tokenContract?.image === "string" ? tokenContract.image : "",
         });
         addToResponseData({ result: true });
       }
@@ -73,9 +91,11 @@ const WatchAssetContent = observer(() => {
         <Button
           className="w-full"
           type="button"
-          disabled={isProcessing}
+          disabled={isProcessing || !isArmed}
           aria-label="Yes"
-          onClick={() => addBlockchain()}
+          onClick={() => {
+            if (isArmedNow()) void addBlockchain();
+          }}
         >
           <Check className="mr-2 h-4 w-4" />
           {t('dapp.yes')}

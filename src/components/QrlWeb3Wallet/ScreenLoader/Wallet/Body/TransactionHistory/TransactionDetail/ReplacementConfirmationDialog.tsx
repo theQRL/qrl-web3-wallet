@@ -19,7 +19,14 @@ type ReplacementConfirmationDialogProps = {
   onOpenChange: (open: boolean) => void;
   action: "speed-up" | "cancel";
   originalTransaction: TransactionHistoryEntry;
+  /** The most the replacement may spend on fees, in QRL: what is signed. */
   estimatedNewGasFee: string;
+  /** The estimate failed: there is no fee to display, and none to sign. */
+  isEstimateFailed?: boolean;
+  /** Asks for the estimate again after it failed. */
+  onRetryEstimate?: () => void;
+  /** The fee is above the wallet's bound: confirming it is explicit. */
+  isHighFee?: boolean;
   isProcessing: boolean;
   error: string;
   onConfirm: () => void;
@@ -31,6 +38,9 @@ const ReplacementConfirmationDialog = ({
   action,
   originalTransaction,
   estimatedNewGasFee,
+  isEstimateFailed,
+  onRetryEstimate,
+  isHighFee,
   isProcessing,
   error,
   onConfirm,
@@ -73,10 +83,38 @@ const ReplacementConfirmationDialog = ({
             <span className="font-medium text-amber-500">
               {estimatedNewGasFee
                 ? getOptimalGasFee(estimatedNewGasFee)
-                : t('txDetail.estimating')}
+                : isEstimateFailed
+                  ? "—"
+                  : t('txDetail.estimating')}
             </span>
           </div>
         </div>
+
+        {isEstimateFailed && !estimatedNewGasFee && (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-2 px-1 text-xs text-red-500"
+          >
+            <span>{t('txDetail.feeEstimateFailed')}</span>
+            {onRetryEstimate && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isProcessing}
+                onClick={onRetryEstimate}
+              >
+                {t('txDetail.retryFeeEstimate')}
+              </Button>
+            )}
+          </div>
+        )}
+
+        {isHighFee && (
+          <p role="alert" className="px-1 text-xs font-medium text-red-500">
+            {t('txDetail.highFeeWarning')}
+          </p>
+        )}
 
         {error && (
           <p className="px-1 text-xs text-red-500">{error}</p>
@@ -86,7 +124,11 @@ const ReplacementConfirmationDialog = ({
           <AlertDialogCancel disabled={isProcessing}>
             {t('txDetail.goBack')}
           </AlertDialogCancel>
-          <Button onClick={onConfirm} disabled={isProcessing}>
+          {/* Nothing is signed before the fee to be signed is on screen. */}
+          <Button
+            onClick={onConfirm}
+            disabled={isProcessing || !estimatedNewGasFee}
+          >
             {isProcessing && (
               <Loader className="mr-2 h-4 w-4 animate-spin" />
             )}

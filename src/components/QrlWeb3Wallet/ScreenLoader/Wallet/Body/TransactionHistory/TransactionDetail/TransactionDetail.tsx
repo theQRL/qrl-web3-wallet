@@ -6,9 +6,20 @@ import {
   CardTitle,
 } from "@/components/UI/Card";
 import { Separator } from "@/components/UI/Separator";
-import { NATIVE_TOKEN_UNITS_OF_GAS } from "@/constants/nativeToken";
+import {
+  QRL_BLOCK_EXPLORER_URL,
+  type BlockchainDataType,
+} from "@/configuration/qrlBlockchainConfig";
 import { formatFiatCompact } from "@/functions/formatFiat";
 import { getOptimalGasFee } from "@/functions/getOptimalGasFee";
+import { getReplacementState } from "@/functions/reconcileReplacements";
+import {
+  type FeeQuote,
+  getMaxFee,
+  isFeeAboveBound,
+  planckToQuantaText,
+} from "@/functions/transactionFeeGuard";
+import { isSameChainId } from "@/stores/qrlStore";
 import { useStore } from "@/stores/store";
 import type {
   PendingStatus,
@@ -16,7 +27,6 @@ import type {
 } from "@/types/transactionHistory";
 import StorageUtil from "@/utilities/storageUtil";
 import { isSuccessfulReceiptStatus } from "@/utilities/receiptStatusUtil";
-import { utils } from "@theqrl/web3";
 import {
   Ban,
   Check,
@@ -27,7 +37,7 @@ import {
   Zap,
 } from "lucide-react";
 import { observer } from "mobx-react-lite";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import browser from "webextension-polyfill";
@@ -92,6 +102,64 @@ const STATUS_BADGE_CONFIG: Record<string, { className: string; labelKey: string 
 
 const DEFAULT_BADGE_CONFIG = { className: "bg-muted text-muted-foreground", labelKey: "txDetail.statusUnknown" };
 
+/**
+ * The base of an explorer's transaction pages (no trailing slash), or "" for
+ * a URL the wallet does not open: anything but https:, or with credentials.
+ */
+const explorerBaseUrl = (explorerUrl: unknown): string => {
+  if (typeof explorerUrl !== "string") return "";
+  try {
+    const explorer = new URL(explorerUrl);
+    if (explorer.protocol !== "https:" || explorer.username || explorer.password) {
+      return "";
+    }
+    return `${explorer.origin}${explorer.pathname.replace(/\/+$/, "")}`;
+  } catch {
+    return "";
+  }
+};
+
+const toBigInt = (value: unknown): bigint => {
+  try {
+    if (typeof value === "bigint") return value;
+    if (typeof value === "number") return BigInt(value);
+    return BigInt(typeof value === "string" && value !== "" ? value : "0");
+  } catch {
+    return 0n;
+  }
+};
+
+/**
+ * Where to look the transaction up, or "" for no link. A transaction of a
+ * chain the user added is looked up on that chain's own explorer, and has
+ * no link when the chain names none: the built-in explorer knows nothing
+ * of it. No link either for an entry of another chain than the active one.
+ */
+export const getExplorerTxUrl = (
+  blockchain: Partial<BlockchainDataType> | undefined,
+  transaction: Pick<TransactionHistoryEntry, "transactionHash" | "chainId">,
+): string => {
+  if (!blockchain || !transaction.transactionHash) return "";
+  if (
+    transaction.chainId &&
+    !isSameChainId(transaction.chainId, blockchain.chainId)
+  ) {
+    return "";
+  }
+  if (!blockchain.isCustomChain) {
+    // A built-in chain: the explorer its chain record names, and the
+    // configured one when the record names none the wallet would open.
+    const base =
+      explorerBaseUrl(blockchain.defaultBlockExplorerUrl) ||
+      explorerBaseUrl(QRL_BLOCK_EXPLORER_URL);
+    return `${base}/tx/${transaction.transactionHash.replace(/^0x/, "")}`;
+  }
+  const base = explorerBaseUrl(blockchain.defaultBlockExplorerUrl);
+  return base
+    ? `${base}/tx/${encodeURIComponent(transaction.transactionHash)}`
+    : "";
+};
+
 const TransactionDetail = observer(() => {
   const { t } = useTranslation();
   const { qrlStore, lockStore, transactionHistoryStore, priceStore, settingsStore } = useStore();
@@ -107,7 +175,17 @@ const TransactionDetail = observer(() => {
   const [speedUpDialogOpen, setSpeedUpDialogOpen] = useState(false);
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [estimatedNewGasFee, setEstimatedNewGasFee] = useState("");
+  // The fee values the open dialog displays. The replacement is signed
+  // with exactly these.
+  const [replacementQuote, setReplacementQuote] = useState<
+    { action: "speed-up" | "cancel"; quote: FeeQuote } | undefined
+  >();
+  // The estimate for the open dialog failed: the dialog says so and offers
+  // to ask again, instead of showing "Estimating..." for good.
+  const [isReplacementEstimateFailed, setIsReplacementEstimateFailed] =
+    useState(false);
+  // Only the answer to the latest request is used.
+  const replacementEstimateRequest = useRef(0);
   const [actionError, setActionError] = useState("");
 
   // Open dialog automatically if navigated with an action
@@ -118,28 +196,21 @@ const TransactionDetail = observer(() => {
 
   const estimateReplacementGas = useCallback(
     async (tx: TransactionHistoryEntry, isCancelAction: boolean) => {
+      const action = isCancelAction ? "cancel" : "speed-up";
+      const request = ++replacementEstimateRequest.current;
+      setReplacementQuote(undefined);
+      setIsReplacementEstimateFailed(false);
       try {
-        const { baseFeePerGas, maxPriorityFeePerGas: networkPriorityFee } =
-          await qrlStore.getGasFeeData({ tier: "aggressive" });
-
-        const gasLimit = isCancelAction
-          ? BigInt(NATIVE_TOKEN_UNITS_OF_GAS)
-          : BigInt(tx.gasLimit ?? NATIVE_TOKEN_UNITS_OF_GAS);
-
-        // Network-based estimate
-        const networkEstimate = gasLimit * (baseFeePerGas + networkPriorityFee);
-
-        // Original cost + 10% minimum bump
-        const origCost = BigInt(tx.gasUsed ?? "0") * BigInt(tx.effectiveGasPrice ?? "0");
-        const minBumpedCost = origCost + (origCost * BigInt(10)) / BigInt(100);
-
-        // Use whichever is higher
-        const finalEstimate = networkEstimate > minBumpedCost ? networkEstimate : minBumpedCost;
-
-        const estimatedCost = utils.fromPlanck(finalEstimate, "quanta");
-        setEstimatedNewGasFee(estimatedCost);
+        // The same function the signer takes its fee values from.
+        const quote = await qrlStore.getReplacementFeeQuote(tx, action, {
+          tier: "aggressive",
+        });
+        if (request !== replacementEstimateRequest.current) return;
+        setReplacementQuote({ action, quote });
       } catch {
-        setEstimatedNewGasFee("");
+        if (request !== replacementEstimateRequest.current) return;
+        setReplacementQuote(undefined);
+        setIsReplacementEstimateFailed(true);
       }
     },
     [qrlStore],
@@ -179,11 +250,21 @@ const TransactionDetail = observer(() => {
         return;
       }
 
+      // What is signed is what the dialog displays.
+      if (!replacementQuote || replacementQuote.action !== action) {
+        setActionError(t("txDetail.feeNotEstimated"));
+        setIsProcessing(false);
+        return;
+      }
+      const feeQuote = replacementQuote.quote;
+
       const result = await qrlStore.signAndSendReplacementTransaction(
         transaction,
         action,
         seed,
         { tier: "aggressive" },
+        // Confirming the dialog confirms the figure it shows, and no more.
+        { feeQuote, confirmedMaxFee: getMaxFee(feeQuote) },
       );
 
       if (result.error) {
@@ -198,21 +279,22 @@ const TransactionDetail = observer(() => {
         return;
       }
 
-      // Mark original as replaced/cancelled
+      // The original stays pending, now with its replacement named:
+      // "replacement pending". Which of the two happened is decided by the
+      // receipt for that nonce, never here.
       await transactionHistoryStore.updateTransaction(
         transaction.from,
         transaction.transactionHash,
         {
-          pendingStatus: action === "speed-up" ? "replaced" : "cancelled",
           replacementTransactionHash: result.transactionHash,
           replacedByAction: action,
+          errorMessage: undefined,
         },
       );
 
       // For Speed Up: add the replacement TX to history as pending
       // For Cancel: don't add the self-send to history (it's just a technical detail)
       if (action === "speed-up") {
-        const { chainId } = await StorageUtil.getActiveBlockChain();
         const replacementEntry: TransactionHistoryEntry = {
           id: result.transactionHash,
           from: transaction.from,
@@ -229,7 +311,8 @@ const TransactionDetail = observer(() => {
           effectiveGasPrice: "",
           status: false,
           timestamp: Date.now(),
-          chainId,
+          // The chain the replacement was signed for: the original's.
+          chainId: result.chainId ?? transaction.chainId,
           pendingStatus: "pending",
           nonce: transaction.nonce,
           // What the replacement was signed with, so that replacing it in
@@ -237,7 +320,7 @@ const TransactionDetail = observer(() => {
           // a native one its exact value, and the fees bump from these.
           value: transaction.value,
           data: transaction.data,
-          gasLimit: transaction.gasLimit,
+          gasLimit: result.gasLimit ?? transaction.gasLimit,
           maxFeePerGas: result.maxFeePerGas,
           maxPriorityFeePerGas: result.maxPriorityFeePerGas,
         };
@@ -249,30 +332,51 @@ const TransactionDetail = observer(() => {
       }
 
       // Send the replacement TX in the background (don't block navigation)
+      const replacementHash = result.transactionHash;
       qrlStore.sendRawTransaction(result.rawTransaction).then(
-        (receipt) => {
+        async (receipt) => {
+          if (!receipt) return;
+          // A receipt for the replacement: it used the nonce, so the
+          // original can no longer be mined.
+          await transactionHistoryStore.updateTransaction(
+            transaction.from,
+            transaction.transactionHash,
+            {
+              pendingStatus: action === "speed-up" ? "replaced" : "cancelled",
+              errorMessage: undefined,
+            },
+          );
           if (action === "speed-up") {
-            const isSuccess = isSuccessfulReceiptStatus(receipt?.status);
-            transactionHistoryStore.updateTransaction(
+            const isSuccess = isSuccessfulReceiptStatus(receipt.status);
+            await transactionHistoryStore.updateTransaction(
               transaction.from,
-              result.transactionHash!,
+              replacementHash,
               {
                 pendingStatus: isSuccess ? "confirmed" : "failed",
                 status: isSuccess,
-                blockNumber: receipt?.blockNumber?.toString() ?? "",
-                gasUsed: receipt?.gasUsed?.toString() ?? "",
-                effectiveGasPrice: (receipt?.effectiveGasPrice ?? 0).toString(),
+                blockNumber: receipt.blockNumber?.toString() ?? "",
+                gasUsed: receipt.gasUsed?.toString() ?? "",
+                effectiveGasPrice: (receipt.effectiveGasPrice ?? 0).toString(),
               },
             );
           }
         },
-        (err) => {
+        async (err: unknown) => {
           console.error("[handleReplacement] sendRawTransaction error:", err);
+          const errorMessage = err instanceof Error ? err.message : String(err);
+          // The replacement was not accepted. The original is still
+          // pending and may yet be mined: it keeps that status, and the
+          // failure is recorded on it for the user to see.
+          await transactionHistoryStore.updateTransaction(
+            transaction.from,
+            transaction.transactionHash,
+            { errorMessage },
+          );
           if (action === "speed-up") {
-            transactionHistoryStore.updateTransaction(
+            await transactionHistoryStore.updateTransaction(
               transaction.from,
-              result.transactionHash!,
-              { pendingStatus: "failed", status: false },
+              replacementHash,
+              { pendingStatus: "failed", status: false, errorMessage },
             );
           }
         },
@@ -330,12 +434,31 @@ const TransactionDetail = observer(() => {
   const displayStatus = getDisplayStatus(pendingStatus, status);
   const badgeConfig = STATUS_BADGE_CONFIG[displayStatus] ?? DEFAULT_BADGE_CONFIG;
   const isPending = displayStatus === "pending";
+  // "pending": a replacement was sent and no receipt has decided yet.
+  // "failed": the replacement was not accepted; the original is pending.
+  const replacementState = getReplacementState(transaction);
+  const { blockchain } = qrlStore.qrlConnection;
+  // A replacement is signed for the entry's chain only.
+  const isOnActiveChain =
+    !transaction.chainId ||
+    isSameChainId(transaction.chainId, blockchain?.chainId);
   const canReplace =
-    isPending && transaction.nonce !== undefined;
+    isPending &&
+    transaction.nonce !== undefined &&
+    replacementState !== "pending" &&
+    isOnActiveChain;
+  const badgeLabelKey =
+    replacementState === "pending"
+      ? "txDetail.statusReplacementPending"
+      : replacementState === "failed"
+        ? "txDetail.statusReplacementFailed"
+        : badgeConfig.labelKey;
 
-  const totalGasFeeInPlanck = Number(gasUsed) * Number(effectiveGasPrice);
-  const totalGasFeeQrl = utils.fromPlanck(totalGasFeeInPlanck, "quanta");
-  const gasPriceQrl = utils.fromPlanck(Number(effectiveGasPrice), "quanta");
+  // Integer arithmetic: a product of two doubles loses digits.
+  const totalGasFeeQrl = planckToQuantaText(
+    toBigInt(gasUsed) * toBigInt(effectiveGasPrice),
+  );
+  const gasPriceQrl = planckToQuantaText(toBigInt(effectiveGasPrice));
   const totalCost = amount + Number(totalGasFeeQrl);
 
   const { showBalanceAndPrice, currency } = settingsStore;
@@ -354,8 +477,18 @@ const TransactionDetail = observer(() => {
     second: "2-digit",
   });
 
-  const hashWithoutPrefix = transactionHash.replace(/^0x/, "");
-  const explorerTxUrl = `https://explorer.theqrl.org/tx/${hashWithoutPrefix}`;
+  const explorerTxUrl = getExplorerTxUrl(blockchain, transaction);
+
+  const dialogAction = speedUpDialogOpen ? "speed-up" : "cancel";
+  const dialogQuote =
+    replacementQuote?.action === dialogAction
+      ? replacementQuote.quote
+      : undefined;
+  // The most the replacement's signature lets it spend on fees.
+  const estimatedNewGasFee = dialogQuote
+    ? planckToQuantaText(getMaxFee(dialogQuote))
+    : "";
+  const isHighReplacementFee = !!dialogQuote && isFeeAboveBound(dialogQuote);
 
   const openInExplorer = () => {
     if (explorerTxUrl) {
@@ -383,7 +516,7 @@ const TransactionDetail = observer(() => {
                 {isPending && (
                   <Loader className="mr-1 h-3 w-3 animate-spin" />
                 )}
-                {t(badgeConfig.labelKey)}
+                {t(badgeLabelKey)}
               </div>
             </div>
 
@@ -414,14 +547,21 @@ const TransactionDetail = observer(() => {
 
             {/* Replacement info for replaced/cancelled TXs */}
             {(displayStatus === "replaced" ||
-              displayStatus === "cancelled") &&
+              displayStatus === "cancelled" ||
+              replacementState !== "none") &&
               replacementTransactionHash && (
                 <>
                   <div className="flex flex-col gap-1">
                     <span className="text-xs text-muted-foreground">
-                      {replacedByAction === "speed-up"
-                        ? t('txDetail.replacedBy')
-                        : t('txDetail.cancelledBy')}
+                      {replacementState !== "none"
+                        ? t(
+                            replacedByAction === "speed-up"
+                              ? "txDetail.speedUpSentAs"
+                              : "txDetail.cancelSentAs",
+                          )
+                        : replacedByAction === "speed-up"
+                          ? t('txDetail.replacedBy')
+                          : t('txDetail.cancelledBy')}
                     </span>
                     <span className="break-all text-sm font-medium text-secondary">
                       {replacementTransactionHash}
@@ -431,10 +571,20 @@ const TransactionDetail = observer(() => {
                 </>
               )}
 
-            {errorMessage && (
+            {/* The error of a replacement that was not accepted says nothing
+                about the transaction once a receipt has settled it. */}
+            {errorMessage && !(replacementTransactionHash && !isPending) && (
               <>
                 <div className="rounded-md border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-500">
-                  <div className="mb-1 font-medium">{t("txDetail.broadcastError")}</div>
+                  <div className="mb-1 font-medium">
+                    {replacementState === "failed"
+                      ? t(
+                          replacedByAction === "speed-up"
+                            ? "txDetail.speedUpNotAccepted"
+                            : "txDetail.cancelNotAccepted",
+                        )
+                      : t("txDetail.broadcastError")}
+                  </div>
                   <div className="break-words">{errorMessage}</div>
                 </div>
                 <Separator />
@@ -561,6 +711,9 @@ const TransactionDetail = observer(() => {
         action="speed-up"
         originalTransaction={transaction}
         estimatedNewGasFee={estimatedNewGasFee}
+        isEstimateFailed={isReplacementEstimateFailed}
+        onRetryEstimate={() => estimateReplacementGas(transaction, false)}
+        isHighFee={isHighReplacementFee}
         isProcessing={isProcessing}
         error={actionError}
         onConfirm={() => handleReplacement("speed-up")}
@@ -571,6 +724,9 @@ const TransactionDetail = observer(() => {
         action="cancel"
         originalTransaction={transaction}
         estimatedNewGasFee={estimatedNewGasFee}
+        isEstimateFailed={isReplacementEstimateFailed}
+        onRetryEstimate={() => estimateReplacementGas(transaction, true)}
+        isHighFee={isHighReplacementFee}
         isProcessing={isProcessing}
         error={actionError}
         onConfirm={() => handleReplacement("cancel")}

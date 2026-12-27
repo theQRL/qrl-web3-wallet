@@ -9,6 +9,7 @@ import {
   DAppRequestType,
   TokenContractType,
 } from "@/scripts/middlewares/middlewareTypes";
+import { parseStoredLedgerAccounts } from "@/services/ledger/ledgerAccountValidation";
 import type { LedgerAccount } from "@/services/ledger/ledgerTypes";
 import type { Contact } from "@/types/contact";
 import type { GasTier } from "@/types/gasFee";
@@ -16,6 +17,7 @@ import type { NFTCollectionType } from "@/types/nft";
 import type { TransactionHistoryEntry } from "@/types/transactionHistory";
 import { KeyStore } from "@theqrl/web3";
 import browser from "webextension-polyfill";
+import { STORAGE_LOCK_KEYS, withStorageLock } from "./storageLock";
 
 const KEYSTORES_IDENTIFIER = "KEYSTORES";
 
@@ -206,6 +208,26 @@ class StorageUtil {
    * Call the getAllAccounts function to retrieve the stored value.
    */
   static async setAllAccounts(accountList: string[]) {
+    await withStorageLock(STORAGE_LOCK_KEYS.ACCOUNTS, () =>
+      this.writeAllAccounts(accountList),
+    );
+  }
+
+  /**
+   * Replaces the account list with what `update` makes of the stored one,
+   * under the lock of the accounts record, so that no update made between
+   * the read and the write is lost. CIPH-QRLWEXT-28.
+   */
+  static async updateAllAccounts(
+    update: (accountList: string[]) => string[],
+  ) {
+    await withStorageLock(STORAGE_LOCK_KEYS.ACCOUNTS, async () => {
+      await this.writeAllAccounts(update(await this.getAllAccounts()));
+    });
+  }
+
+  // Unlocked: only for callers that hold the lock of the accounts record.
+  private static async writeAllAccounts(accountList: string[]) {
     const existing = (await browser.storage.local.get(ACCOUNTS_IDENTIFIER))?.[
       ACCOUNTS_IDENTIFIER
     ];
@@ -230,18 +252,47 @@ class StorageUtil {
    */
   static async setActiveAccount(activeAccount?: string) {
     if (activeAccount) {
-      const existing = (await browser.storage.local.get(ACCOUNTS_IDENTIFIER))?.[
-        ACCOUNTS_IDENTIFIER
-      ];
+      await withStorageLock(STORAGE_LOCK_KEYS.ACCOUNTS, async () => {
+        const existing = (
+          await browser.storage.local.get(ACCOUNTS_IDENTIFIER)
+        )?.[ACCOUNTS_IDENTIFIER];
+        await browser.storage.local.set({
+          [ACCOUNTS_IDENTIFIER]: {
+            ...existing,
+            [ACTIVE_ACCOUNT_IDENTIFIER]: activeAccount ?? "",
+          },
+        });
+      });
+    } else {
+      // Takes the lock itself; it is not held here.
+      await this.clearActiveAccount();
+    }
+  }
+
+  /**
+   * Sets the active account only when none is stored, as one locked operation
+   * on the accounts record: a selection another window makes between a check
+   * and a write made separately would be replaced. `choose` is given the
+   * stored account list and returns the account to make active, or
+   * `undefined` to leave the record as it is.
+   */
+  static async setActiveAccountIfNone(
+    choose: (accountList: string[]) => string | undefined,
+  ) {
+    await withStorageLock(STORAGE_LOCK_KEYS.ACCOUNTS, async () => {
+      const existing = (
+        await browser.storage.local.get(ACCOUNTS_IDENTIFIER)
+      )?.[ACCOUNTS_IDENTIFIER];
+      if (existing?.[ACTIVE_ACCOUNT_IDENTIFIER]) return;
+      const activeAccount = choose(await this.getAllAccounts());
+      if (!activeAccount) return;
       await browser.storage.local.set({
         [ACCOUNTS_IDENTIFIER]: {
           ...existing,
-          [ACTIVE_ACCOUNT_IDENTIFIER]: activeAccount ?? "",
+          [ACTIVE_ACCOUNT_IDENTIFIER]: activeAccount,
         },
       });
-    } else {
-      await this.clearActiveAccount();
-    }
+    });
   }
 
   static async getActiveAccount() {
@@ -252,13 +303,15 @@ class StorageUtil {
   }
 
   static async clearActiveAccount() {
-    const storedAccounts =
-      (await browser.storage.local.get(ACCOUNTS_IDENTIFIER))?.[
-        ACCOUNTS_IDENTIFIER
-      ] ?? {};
-    delete storedAccounts?.[ACTIVE_ACCOUNT_IDENTIFIER];
-    await browser.storage.local.set({
-      [ACCOUNTS_IDENTIFIER]: storedAccounts,
+    await withStorageLock(STORAGE_LOCK_KEYS.ACCOUNTS, async () => {
+      const storedAccounts =
+        (await browser.storage.local.get(ACCOUNTS_IDENTIFIER))?.[
+          ACCOUNTS_IDENTIFIER
+        ] ?? {};
+      delete storedAccounts?.[ACTIVE_ACCOUNT_IDENTIFIER];
+      await browser.storage.local.set({
+        [ACCOUNTS_IDENTIFIER]: storedAccounts,
+      });
     });
   }
 
@@ -267,6 +320,26 @@ class StorageUtil {
    * Call the getAllBlockChains function to retrieve all the stored blockchains.
    */
   static async setAllBlockChains(blockchains: BlockchainDataType[]) {
+    await withStorageLock(STORAGE_LOCK_KEYS.BLOCKCHAINS, () =>
+      this.writeAllBlockChains(blockchains),
+    );
+  }
+
+  /**
+   * Replaces the chain list with what `update` makes of the stored one,
+   * under the lock of the chains record, so that no update made between the
+   * read and the write is lost. CIPH-QRLWEXT-28.
+   */
+  static async updateAllBlockChains(
+    update: (blockchains: BlockchainDataType[]) => BlockchainDataType[],
+  ) {
+    await withStorageLock(STORAGE_LOCK_KEYS.BLOCKCHAINS, async () => {
+      await this.writeAllBlockChains(update(await this.getAllBlockChains()));
+    });
+  }
+
+  // Unlocked: only for callers that hold the lock of the chains record.
+  private static async writeAllBlockChains(blockchains: BlockchainDataType[]) {
     const existing = (
       await browser.storage.local.get(BLOCKCHAINS_IDENTIFIER)
     )?.[BLOCKCHAINS_IDENTIFIER];
@@ -295,14 +368,16 @@ class StorageUtil {
    * Call the getActiveBlockChain function to retrieve the stored value.
    */
   static async setActiveBlockChain(selectedBlockchainId: string) {
-    const existing = (
-      await browser.storage.local.get(BLOCKCHAINS_IDENTIFIER)
-    )?.[BLOCKCHAINS_IDENTIFIER];
-    await browser.storage.local.set({
-      [BLOCKCHAINS_IDENTIFIER]: {
-        ...existing,
-        [ACTIVE_BLOCKCHAIN_IDENTIFIER]: selectedBlockchainId,
-      },
+    await withStorageLock(STORAGE_LOCK_KEYS.BLOCKCHAINS, async () => {
+      const existing = (
+        await browser.storage.local.get(BLOCKCHAINS_IDENTIFIER)
+      )?.[BLOCKCHAINS_IDENTIFIER];
+      await browser.storage.local.set({
+        [BLOCKCHAINS_IDENTIFIER]: {
+          ...existing,
+          [ACTIVE_BLOCKCHAIN_IDENTIFIER]: selectedBlockchainId,
+        },
+      });
     });
   }
 
@@ -360,42 +435,44 @@ class StorageUtil {
     accountAddress: string,
     tokenContract: TokenContractType,
   ) {
-    const { chainId } = await this.getActiveBlockChain();
+    await withStorageLock(STORAGE_LOCK_KEYS.TOKENS, async () => {
+      const { chainId } = await this.getActiveBlockChain();
 
-    const storageData = await browser.storage.local.get(TOKENS_IDENTIFIER);
-    if (!storageData[TOKENS_IDENTIFIER]) {
-      storageData[TOKENS_IDENTIFIER] = {};
-    }
-    if (!storageData[TOKENS_IDENTIFIER][ALL_TOKENS_IDENTIFIER]) {
-      storageData[TOKENS_IDENTIFIER][ALL_TOKENS_IDENTIFIER] = {};
-    }
-    if (
-      !storageData[TOKENS_IDENTIFIER][ALL_TOKENS_IDENTIFIER][accountAddress]
-    ) {
-      storageData[TOKENS_IDENTIFIER][ALL_TOKENS_IDENTIFIER][accountAddress] =
-        {};
-    }
-    if (
-      !storageData[TOKENS_IDENTIFIER][ALL_TOKENS_IDENTIFIER][accountAddress][
-        chainId
-      ]
-    ) {
+      const storageData = await browser.storage.local.get(TOKENS_IDENTIFIER);
+      if (!storageData[TOKENS_IDENTIFIER]) {
+        storageData[TOKENS_IDENTIFIER] = {};
+      }
+      if (!storageData[TOKENS_IDENTIFIER][ALL_TOKENS_IDENTIFIER]) {
+        storageData[TOKENS_IDENTIFIER][ALL_TOKENS_IDENTIFIER] = {};
+      }
+      if (
+        !storageData[TOKENS_IDENTIFIER][ALL_TOKENS_IDENTIFIER][accountAddress]
+      ) {
+        storageData[TOKENS_IDENTIFIER][ALL_TOKENS_IDENTIFIER][accountAddress] =
+          {};
+      }
+      if (
+        !storageData[TOKENS_IDENTIFIER][ALL_TOKENS_IDENTIFIER][accountAddress][
+          chainId
+        ]
+      ) {
+        storageData[TOKENS_IDENTIFIER][ALL_TOKENS_IDENTIFIER][accountAddress][
+          chainId
+        ] = {};
+      }
+      const storedTokenContracts =
+        await this.getTokenContractsList(accountAddress);
       storageData[TOKENS_IDENTIFIER][ALL_TOKENS_IDENTIFIER][accountAddress][
         chainId
-      ] = {};
-    }
-    const storedTokenContracts =
-      await this.getTokenContractsList(accountAddress);
-    storageData[TOKENS_IDENTIFIER][ALL_TOKENS_IDENTIFIER][accountAddress][
-      chainId
-    ].tokens = [
-      ...(storedTokenContracts?.filter(
-        (token) => token.address !== tokenContract.address,
-      ) ?? []),
-      tokenContract,
-    ];
+      ].tokens = [
+        ...(storedTokenContracts?.filter(
+          (token) => token.address !== tokenContract.address,
+        ) ?? []),
+        tokenContract,
+      ];
 
-    await browser.storage.local.set(storageData);
+      await browser.storage.local.set(storageData);
+    });
   }
 
   static async getTokenContractsList(accountAddress: string) {
@@ -414,67 +491,71 @@ class StorageUtil {
     accountAddress: string,
     contractAddress: string,
   ) {
-    const { chainId } = await this.getActiveBlockChain();
+    await withStorageLock(STORAGE_LOCK_KEYS.TOKENS, async () => {
+      const { chainId } = await this.getActiveBlockChain();
 
-    const storageData = await browser.storage.local.get(TOKENS_IDENTIFIER);
-    const storedTokenContracts =
-      await this.getTokenContractsList(accountAddress);
-    storageData[TOKENS_IDENTIFIER][ALL_TOKENS_IDENTIFIER][accountAddress][
-      chainId
-    ].tokens = storedTokenContracts.filter(
-      (token) => token.address !== contractAddress,
-    );
+      const storageData = await browser.storage.local.get(TOKENS_IDENTIFIER);
+      const storedTokenContracts =
+        await this.getTokenContractsList(accountAddress);
+      storageData[TOKENS_IDENTIFIER][ALL_TOKENS_IDENTIFIER][accountAddress][
+        chainId
+      ].tokens = storedTokenContracts.filter(
+        (token) => token.address !== contractAddress,
+      );
 
-    await browser.storage.local.set({ ...storageData });
+      await browser.storage.local.set({ ...storageData });
+    });
   }
 
   static async setNFTCollectionsList(
     accountAddress: string,
     collection: NFTCollectionType,
   ) {
-    const { chainId } = await this.getActiveBlockChain();
+    await withStorageLock(STORAGE_LOCK_KEYS.NFT_COLLECTIONS, async () => {
+      const { chainId } = await this.getActiveBlockChain();
 
-    const storageData = await browser.storage.local.get(
-      NFT_COLLECTIONS_IDENTIFIER,
-    );
-    if (!storageData[NFT_COLLECTIONS_IDENTIFIER]) {
-      storageData[NFT_COLLECTIONS_IDENTIFIER] = {};
-    }
-    if (
-      !storageData[NFT_COLLECTIONS_IDENTIFIER][ALL_NFT_COLLECTIONS_IDENTIFIER]
-    ) {
-      storageData[NFT_COLLECTIONS_IDENTIFIER][
-        ALL_NFT_COLLECTIONS_IDENTIFIER
-      ] = {};
-    }
-    if (
-      !storageData[NFT_COLLECTIONS_IDENTIFIER][
-        ALL_NFT_COLLECTIONS_IDENTIFIER
-      ][accountAddress]
-    ) {
-      storageData[NFT_COLLECTIONS_IDENTIFIER][
-        ALL_NFT_COLLECTIONS_IDENTIFIER
-      ][accountAddress] = {};
-    }
-    if (
-      !storageData[NFT_COLLECTIONS_IDENTIFIER][
-        ALL_NFT_COLLECTIONS_IDENTIFIER
-      ][accountAddress][chainId]
-    ) {
-      storageData[NFT_COLLECTIONS_IDENTIFIER][
-        ALL_NFT_COLLECTIONS_IDENTIFIER
-      ][accountAddress][chainId] = {};
-    }
-    const storedCollections =
-      await this.getNFTCollectionsList(accountAddress);
-    storageData[NFT_COLLECTIONS_IDENTIFIER][ALL_NFT_COLLECTIONS_IDENTIFIER][
-      accountAddress
-    ][chainId].collections = [
-      ...storedCollections.filter((c) => c.address !== collection.address),
-      collection,
-    ];
+      const storageData = await browser.storage.local.get(
+        NFT_COLLECTIONS_IDENTIFIER,
+      );
+      if (!storageData[NFT_COLLECTIONS_IDENTIFIER]) {
+        storageData[NFT_COLLECTIONS_IDENTIFIER] = {};
+      }
+      if (
+        !storageData[NFT_COLLECTIONS_IDENTIFIER][ALL_NFT_COLLECTIONS_IDENTIFIER]
+      ) {
+        storageData[NFT_COLLECTIONS_IDENTIFIER][
+          ALL_NFT_COLLECTIONS_IDENTIFIER
+        ] = {};
+      }
+      if (
+        !storageData[NFT_COLLECTIONS_IDENTIFIER][
+          ALL_NFT_COLLECTIONS_IDENTIFIER
+        ][accountAddress]
+      ) {
+        storageData[NFT_COLLECTIONS_IDENTIFIER][
+          ALL_NFT_COLLECTIONS_IDENTIFIER
+        ][accountAddress] = {};
+      }
+      if (
+        !storageData[NFT_COLLECTIONS_IDENTIFIER][
+          ALL_NFT_COLLECTIONS_IDENTIFIER
+        ][accountAddress][chainId]
+      ) {
+        storageData[NFT_COLLECTIONS_IDENTIFIER][
+          ALL_NFT_COLLECTIONS_IDENTIFIER
+        ][accountAddress][chainId] = {};
+      }
+      const storedCollections =
+        await this.getNFTCollectionsList(accountAddress);
+      storageData[NFT_COLLECTIONS_IDENTIFIER][ALL_NFT_COLLECTIONS_IDENTIFIER][
+        accountAddress
+      ][chainId].collections = [
+        ...storedCollections.filter((c) => c.address !== collection.address),
+        collection,
+      ];
 
-    await browser.storage.local.set(storageData);
+      await browser.storage.local.set(storageData);
+    });
   }
 
   static async getNFTCollectionsList(accountAddress: string) {
@@ -495,20 +576,22 @@ class StorageUtil {
     accountAddress: string,
     contractAddress: string,
   ) {
-    const { chainId } = await this.getActiveBlockChain();
+    await withStorageLock(STORAGE_LOCK_KEYS.NFT_COLLECTIONS, async () => {
+      const { chainId } = await this.getActiveBlockChain();
 
-    const storageData = await browser.storage.local.get(
-      NFT_COLLECTIONS_IDENTIFIER,
-    );
-    const storedCollections =
-      await this.getNFTCollectionsList(accountAddress);
-    storageData[NFT_COLLECTIONS_IDENTIFIER][ALL_NFT_COLLECTIONS_IDENTIFIER][
-      accountAddress
-    ][chainId].collections = storedCollections.filter(
-      (c) => c.address !== contractAddress,
-    );
+      const storageData = await browser.storage.local.get(
+        NFT_COLLECTIONS_IDENTIFIER,
+      );
+      const storedCollections =
+        await this.getNFTCollectionsList(accountAddress);
+      storageData[NFT_COLLECTIONS_IDENTIFIER][ALL_NFT_COLLECTIONS_IDENTIFIER][
+        accountAddress
+      ][chainId].collections = storedCollections.filter(
+        (c) => c.address !== contractAddress,
+      );
 
-    await browser.storage.local.set({ ...storageData });
+      await browser.storage.local.set({ ...storageData });
+    });
   }
 
   /**
@@ -516,11 +599,15 @@ class StorageUtil {
    * Call the getDAppsRequestData function to retrieve the stored value, and clearDAppsRequestData for clearing the stored value.
    */
   static async setDAppsRequestData(dAppsRequestData: DAppRequestType) {
-    await browser.storage.session.set({
-      [DAPPS_IDENTIFIER]: {
-        [DAPPS_REQUEST_DATA_IDENTIFIER]: dAppsRequestData,
-      },
-    });
+    // Under the lock clearDAppsRequestData takes, so that a request is never
+    // stored between that method's check and its write.
+    await withStorageLock(STORAGE_LOCK_KEYS.DAPPS, () =>
+      browser.storage.session.set({
+        [DAPPS_IDENTIFIER]: {
+          [DAPPS_REQUEST_DATA_IDENTIFIER]: dAppsRequestData,
+        },
+      }),
+    );
   }
 
   static async getDAppsRequestData() {
@@ -532,11 +619,18 @@ class StorageUtil {
       | undefined;
   }
 
+  /**
+   * Clears the stored request when it is still the one with `requestId`. The
+   * check and the write are one step under the lock setDAppsRequestData
+   * takes: a request stored in between is not the one that is cleared.
+   */
   static async clearDAppsRequestData(requestId: string) {
-    const storedRequest = await this.getDAppsRequestData();
-    if (storedRequest?.requestId === requestId) {
-      await browser.storage.session.set({ [DAPPS_IDENTIFIER]: {} });
-    }
+    await withStorageLock(STORAGE_LOCK_KEYS.DAPPS, async () => {
+      const storedRequest = await this.getDAppsRequestData();
+      if (storedRequest?.requestId === requestId) {
+        await browser.storage.session.set({ [DAPPS_IDENTIFIER]: {} });
+      }
+    });
   }
 
   /**
@@ -544,31 +638,33 @@ class StorageUtil {
    * Call the getDAppsConnectedAccountsData function to retrieve the stored value, and clearDAppsConnectedAccountsData for clearing the stored value.
    */
   static async setDAppsConnectedAccountsData(data: ConnectedAccountsDataType) {
-    const urlOrigin = data.urlOrigin;
-    if (!urlOrigin || urlOrigin === "null") {
-      throw new Error("Cannot store dApp permissions without an origin.");
-    }
+    await withStorageLock(STORAGE_LOCK_KEYS.DAPPS, async () => {
+      const urlOrigin = data.urlOrigin;
+      if (!urlOrigin || urlOrigin === "null") {
+        throw new Error("Cannot store dApp permissions without an origin.");
+      }
 
-    const storageData = await browser.storage.local.get(DAPPS_IDENTIFIER);
-    if (!storageData[DAPPS_IDENTIFIER]) {
-      storageData[DAPPS_IDENTIFIER] = {};
-    }
-    if (!storageData[DAPPS_IDENTIFIER][ALL_DAPPS_IDENTIFIER]) {
-      storageData[DAPPS_IDENTIFIER][ALL_DAPPS_IDENTIFIER] = {};
-    }
-    if (!storageData[DAPPS_IDENTIFIER][ALL_DAPPS_IDENTIFIER][urlOrigin]) {
-      storageData[DAPPS_IDENTIFIER][ALL_DAPPS_IDENTIFIER][urlOrigin] = {};
-    }
-    storageData[DAPPS_IDENTIFIER][ALL_DAPPS_IDENTIFIER][urlOrigin].urlOrigin =
-      urlOrigin;
-    storageData[DAPPS_IDENTIFIER][ALL_DAPPS_IDENTIFIER][urlOrigin].accounts =
-      data.accounts;
-    storageData[DAPPS_IDENTIFIER][ALL_DAPPS_IDENTIFIER][urlOrigin].blockchains =
-      data.blockchains;
-    storageData[DAPPS_IDENTIFIER][ALL_DAPPS_IDENTIFIER][urlOrigin].permissions =
-      data.permissions;
+      const storageData = await browser.storage.local.get(DAPPS_IDENTIFIER);
+      if (!storageData[DAPPS_IDENTIFIER]) {
+        storageData[DAPPS_IDENTIFIER] = {};
+      }
+      if (!storageData[DAPPS_IDENTIFIER][ALL_DAPPS_IDENTIFIER]) {
+        storageData[DAPPS_IDENTIFIER][ALL_DAPPS_IDENTIFIER] = {};
+      }
+      if (!storageData[DAPPS_IDENTIFIER][ALL_DAPPS_IDENTIFIER][urlOrigin]) {
+        storageData[DAPPS_IDENTIFIER][ALL_DAPPS_IDENTIFIER][urlOrigin] = {};
+      }
+      storageData[DAPPS_IDENTIFIER][ALL_DAPPS_IDENTIFIER][urlOrigin].urlOrigin =
+        urlOrigin;
+      storageData[DAPPS_IDENTIFIER][ALL_DAPPS_IDENTIFIER][urlOrigin].accounts =
+        data.accounts;
+      storageData[DAPPS_IDENTIFIER][ALL_DAPPS_IDENTIFIER][urlOrigin].blockchains =
+        data.blockchains;
+      storageData[DAPPS_IDENTIFIER][ALL_DAPPS_IDENTIFIER][urlOrigin].permissions =
+        data.permissions;
 
-    await browser.storage.local.set(storageData);
+      await browser.storage.local.set(storageData);
+    });
   }
 
   static async getDAppsConnectedAccountsData(urlOrigin: string = "") {
@@ -580,9 +676,11 @@ class StorageUtil {
   }
 
   static async clearDAppsConnectedAccountsData(urlOrigin: string = "") {
-    const storageData = await browser.storage.local.get(DAPPS_IDENTIFIER);
-    delete storageData[DAPPS_IDENTIFIER]?.[ALL_DAPPS_IDENTIFIER]?.[urlOrigin];
-    await browser.storage.local.set(storageData);
+    await withStorageLock(STORAGE_LOCK_KEYS.DAPPS, async () => {
+      const storageData = await browser.storage.local.get(DAPPS_IDENTIFIER);
+      delete storageData[DAPPS_IDENTIFIER]?.[ALL_DAPPS_IDENTIFIER]?.[urlOrigin];
+      await browser.storage.local.set(storageData);
+    });
   }
 
   static async setContacts(contacts: Contact[]) {
@@ -624,9 +722,11 @@ class StorageUtil {
   }
 
   static async setAccountLabel(address: string, label: string) {
-    const labels = await this.getAccountLabels();
-    labels[address] = label;
-    await this.setAccountLabels(labels);
+    await withStorageLock(STORAGE_LOCK_KEYS.ACCOUNT_LABELS, async () => {
+      const labels = await this.getAccountLabels();
+      labels[address] = label;
+      await this.setAccountLabels(labels);
+    });
   }
 
   static async clearAccountLabels() {
@@ -706,14 +806,19 @@ class StorageUtil {
    */
   private static async hasStoredWallet() {
     try {
-      const [keystores, accounts, ledgerAccounts] = await Promise.all([
+      // The Ledger list is read raw: getLedgerAccounts() drops records that
+      // fail validation, and unreadable records still count as a wallet.
+      const [keystores, accounts, storedLedger] = await Promise.all([
         this.getKeystores(),
         this.getAllAccounts(),
-        this.getLedgerAccounts(),
+        browser.storage.local.get(LEDGER_IDENTIFIER),
       ]);
-      return (
-        keystores.length > 0 || accounts.length > 0 || ledgerAccounts.length > 0
-      );
+      const rawLedgerAccounts =
+        storedLedger?.[LEDGER_IDENTIFIER]?.[LEDGER_ACCOUNTS_IDENTIFIER];
+      const hasLedgerAccounts = Array.isArray(rawLedgerAccounts)
+        ? rawLedgerAccounts.length > 0
+        : rawLedgerAccounts != null;
+      return keystores.length > 0 || accounts.length > 0 || hasLedgerAccounts;
     } catch {
       return true;
     }
@@ -739,27 +844,58 @@ class StorageUtil {
    * }
    */
   static async setLedgerAccounts(accounts: LedgerAccount[]) {
-    const existing =
-      (await browser.storage.local.get(LEDGER_IDENTIFIER))?.[LEDGER_IDENTIFIER] ?? {};
+    await withStorageLock(STORAGE_LOCK_KEYS.LEDGER, async () => {
+      const existing =
+        (await browser.storage.local.get(LEDGER_IDENTIFIER))?.[LEDGER_IDENTIFIER] ?? {};
 
-    await browser.storage.local.set({
-      [LEDGER_IDENTIFIER]: {
-        ...existing,
-        [LEDGER_ACCOUNTS_IDENTIFIER]: accounts,
-      },
+      await browser.storage.local.set({
+        [LEDGER_IDENTIFIER]: {
+          ...existing,
+          [LEDGER_ACCOUNTS_IDENTIFIER]: accounts,
+        },
+      });
+    });
+  }
+
+  /**
+   * Replaces the Ledger account list with what `update` makes of the stored
+   * one, under the lock of the Ledger record, so that no update made
+   * between the read and the write is lost.
+   */
+  static async updateLedgerAccounts(
+    update: (accounts: LedgerAccount[]) => LedgerAccount[],
+  ) {
+    await withStorageLock(STORAGE_LOCK_KEYS.LEDGER, async () => {
+      const existing =
+        (await browser.storage.local.get(LEDGER_IDENTIFIER))?.[LEDGER_IDENTIFIER] ?? {};
+
+      await browser.storage.local.set({
+        [LEDGER_IDENTIFIER]: {
+          ...existing,
+          [LEDGER_ACCOUNTS_IDENTIFIER]: update(
+            parseStoredLedgerAccounts(existing[LEDGER_ACCOUNTS_IDENTIFIER]),
+          ),
+        },
+      });
     });
   }
 
   /**
    * Retrieves all stored Ledger accounts.
    *
-   * @returns Array of Ledger accounts (empty array if none)
+   * The stored records are validated, not cast: a record whose address is
+   * not a QRL address, or whose derivation path is not the canonical one
+   * for its index, is left out. See parseStoredLedgerAccounts.
+   *
+   * @returns Array of valid Ledger accounts (empty array if none)
    */
   static async getLedgerAccounts(): Promise<LedgerAccount[]> {
     const storedLedger = (await browser.storage.local.get(LEDGER_IDENTIFIER))?.[
       LEDGER_IDENTIFIER
     ];
-    return (storedLedger?.[LEDGER_ACCOUNTS_IDENTIFIER] ?? []) as LedgerAccount[];
+    return parseStoredLedgerAccounts(
+      storedLedger?.[LEDGER_ACCOUNTS_IDENTIFIER],
+    );
   }
 
   /**
@@ -767,11 +903,13 @@ class StorageUtil {
    * Use with caution - removes all Ledger account data.
    */
   static async clearLedgerAccounts() {
-    const storedLedger =
-      (await browser.storage.local.get(LEDGER_IDENTIFIER))?.[LEDGER_IDENTIFIER] ?? {};
-    delete storedLedger?.[LEDGER_ACCOUNTS_IDENTIFIER];
-    await browser.storage.local.set({
-      [LEDGER_IDENTIFIER]: storedLedger,
+    await withStorageLock(STORAGE_LOCK_KEYS.LEDGER, async () => {
+      const storedLedger =
+        (await browser.storage.local.get(LEDGER_IDENTIFIER))?.[LEDGER_IDENTIFIER] ?? {};
+      delete storedLedger?.[LEDGER_ACCOUNTS_IDENTIFIER];
+      await browser.storage.local.set({
+        [LEDGER_IDENTIFIER]: storedLedger,
+      });
     });
   }
 
@@ -781,14 +919,12 @@ class StorageUtil {
    * @param address - Ledger account address to add
    */
   static async addLedgerAccountToAllAccounts(address: string) {
-    const allAccounts = await this.getAllAccounts();
-
     // Avoid duplicates
-    if (
-      !allAccounts.some((a) => a.toLowerCase() === address.toLowerCase())
-    ) {
-      await this.setAllAccounts([...allAccounts, address]);
-    }
+    await this.updateAllAccounts((allAccounts) =>
+      allAccounts.some((a) => a.toLowerCase() === address.toLowerCase())
+        ? allAccounts
+        : [...allAccounts, address],
+    );
   }
 
   /**
@@ -797,11 +933,9 @@ class StorageUtil {
    * @param address - Ledger account address to remove
    */
   static async removeLedgerAccountFromAllAccounts(address: string) {
-    const allAccounts = await this.getAllAccounts();
-    const filteredAccounts = allAccounts.filter(
-      (a) => a.toLowerCase() !== address.toLowerCase()
+    await this.updateAllAccounts((allAccounts) =>
+      allAccounts.filter((a) => a.toLowerCase() !== address.toLowerCase()),
     );
-    await this.setAllAccounts(filteredAccounts);
   }
 
   /**
@@ -832,48 +966,75 @@ class StorageUtil {
     );
   }
 
+  /**
+   * The key of the bucket an entry is filed under: the chain ID the entry
+   * was signed for. The active chain is used only for an entry without one.
+   * The stored key is the chain record's own spelling of the ID, so that
+   * the history of the active chain finds it.
+   */
+  private static async getTransactionHistoryChainKey(entryChainId?: unknown) {
+    const { chainId: activeChainId } = await this.getActiveBlockChain();
+    if (typeof entryChainId !== "string" || entryChainId.trim() === "") {
+      return activeChainId;
+    }
+    const wanted = entryChainId.trim().toLowerCase();
+    if (wanted === activeChainId.toLowerCase()) return activeChainId;
+    const blockchains = await this.getAllBlockChains();
+    return (
+      blockchains.find((chain) => chain.chainId.toLowerCase() === wanted)
+        ?.chainId ?? entryChainId.trim()
+    );
+  }
+
   static async setTransactionHistoryEntry(
     accountAddress: string,
     entry: TransactionHistoryEntry,
   ) {
-    const { chainId } = await this.getActiveBlockChain();
+    await withStorageLock(STORAGE_LOCK_KEYS.TX_HISTORY, async () => {
+      // Filed under the chain the transaction was signed for, which the
+      // entry names, not under whichever chain is active when it is written.
+      const chainId = await this.getTransactionHistoryChainKey(entry.chainId);
 
-    const storageData = await browser.storage.local.get(TX_HISTORY_IDENTIFIER);
-    if (!storageData[TX_HISTORY_IDENTIFIER]) {
-      storageData[TX_HISTORY_IDENTIFIER] = {};
-    }
-    if (!storageData[TX_HISTORY_IDENTIFIER][ALL_TX_HISTORY_IDENTIFIER]) {
-      storageData[TX_HISTORY_IDENTIFIER][ALL_TX_HISTORY_IDENTIFIER] = {};
-    }
-    if (
-      !storageData[TX_HISTORY_IDENTIFIER][ALL_TX_HISTORY_IDENTIFIER][
-        accountAddress
-      ]
-    ) {
+      const storageData = await browser.storage.local.get(TX_HISTORY_IDENTIFIER);
+      if (!storageData[TX_HISTORY_IDENTIFIER]) {
+        storageData[TX_HISTORY_IDENTIFIER] = {};
+      }
+      if (!storageData[TX_HISTORY_IDENTIFIER][ALL_TX_HISTORY_IDENTIFIER]) {
+        storageData[TX_HISTORY_IDENTIFIER][ALL_TX_HISTORY_IDENTIFIER] = {};
+      }
+      if (
+        !storageData[TX_HISTORY_IDENTIFIER][ALL_TX_HISTORY_IDENTIFIER][
+          accountAddress
+        ]
+      ) {
+        storageData[TX_HISTORY_IDENTIFIER][ALL_TX_HISTORY_IDENTIFIER][
+          accountAddress
+        ] = {};
+      }
+      if (
+        !storageData[TX_HISTORY_IDENTIFIER][ALL_TX_HISTORY_IDENTIFIER][
+          accountAddress
+        ][chainId]
+      ) {
+        storageData[TX_HISTORY_IDENTIFIER][ALL_TX_HISTORY_IDENTIFIER][
+          accountAddress
+        ][chainId] = {};
+      }
+
+      const existing: TransactionHistoryEntry[] =
+        storageData[TX_HISTORY_IDENTIFIER][ALL_TX_HISTORY_IDENTIFIER][
+          accountAddress
+        ][chainId].transactions ?? [];
+      const merged = [
+        entry,
+        ...existing.filter((tx) => tx.transactionHash !== entry.transactionHash),
+      ];
       storageData[TX_HISTORY_IDENTIFIER][ALL_TX_HISTORY_IDENTIFIER][
         accountAddress
-      ] = {};
-    }
-    if (
-      !storageData[TX_HISTORY_IDENTIFIER][ALL_TX_HISTORY_IDENTIFIER][
-        accountAddress
-      ][chainId]
-    ) {
-      storageData[TX_HISTORY_IDENTIFIER][ALL_TX_HISTORY_IDENTIFIER][
-        accountAddress
-      ][chainId] = {};
-    }
+      ][chainId].transactions = merged.slice(0, StorageUtil.TX_HISTORY_MAX_PER_ACCOUNT_CHAIN);
 
-    const existing = await this.getTransactionHistory(accountAddress);
-    const merged = [
-      entry,
-      ...existing.filter((tx) => tx.transactionHash !== entry.transactionHash),
-    ];
-    storageData[TX_HISTORY_IDENTIFIER][ALL_TX_HISTORY_IDENTIFIER][
-      accountAddress
-    ][chainId].transactions = merged.slice(0, StorageUtil.TX_HISTORY_MAX_PER_ACCOUNT_CHAIN);
-
-    await browser.storage.local.set(storageData);
+      await browser.storage.local.set(storageData);
+    });
   }
 
   static async getTransactionHistory(
@@ -890,40 +1051,69 @@ class StorageUtil {
     return transactions as TransactionHistoryEntry[];
   }
 
+  /**
+   * Updates the entry with this hash. The entry is looked for under the
+   * active chain first and then under the account's other chains: it is
+   * filed under the chain it was signed for, which need not be the active
+   * one when its receipt arrives. Nothing is written, and nothing is
+   * thrown, when the account has no such entry.
+   */
   static async updateTransactionHistoryEntry(
     accountAddress: string,
     transactionHash: string,
     updates: Partial<TransactionHistoryEntry>,
   ) {
-    const { chainId } = await this.getActiveBlockChain();
+    await withStorageLock(STORAGE_LOCK_KEYS.TX_HISTORY, async () => {
+      const { chainId: activeChainId } = await this.getActiveBlockChain();
 
-    const storageData = await browser.storage.local.get(TX_HISTORY_IDENTIFIER);
-    const transactions: TransactionHistoryEntry[] =
-      storageData?.[TX_HISTORY_IDENTIFIER]?.[ALL_TX_HISTORY_IDENTIFIER]?.[
-        accountAddress
-      ]?.[chainId]?.transactions ?? [];
-
-    // confirmed / failed are terminal states; refuse updates that would
-    // revert a tx back to pending (or otherwise change a terminal status).
-    const TERMINAL: Array<TransactionHistoryEntry["pendingStatus"]> = [
-      "confirmed",
-      "failed",
-    ];
-    const updatedTransactions = transactions.map((tx) => {
-      if (tx.transactionHash !== transactionHash) return tx;
-      const merged = { ...tx, ...updates };
-      if (TERMINAL.includes(tx.pendingStatus)) {
-        merged.pendingStatus = tx.pendingStatus;
-        merged.status = tx.status;
+      const storageData = await browser.storage.local.get(TX_HISTORY_IDENTIFIER);
+      const accountHistory: unknown =
+        storageData?.[TX_HISTORY_IDENTIFIER]?.[ALL_TX_HISTORY_IDENTIFIER]?.[
+          accountAddress
+        ];
+      if (typeof accountHistory !== "object" || accountHistory === null) {
+        return;
       }
-      return merged;
+      const buckets = accountHistory as Record<
+        string,
+        { transactions?: TransactionHistoryEntry[] } | undefined
+      >;
+      const hasEntry = (chainId: string) => {
+        const transactions = buckets[chainId]?.transactions;
+        return (
+          Array.isArray(transactions) &&
+          transactions.some((tx) => tx.transactionHash === transactionHash)
+        );
+      };
+      const chainId = [
+        activeChainId,
+        ...Object.keys(buckets).filter((key) => key !== activeChainId),
+      ].find(hasEntry);
+      if (chainId === undefined) return;
+      const bucket = buckets[chainId];
+      if (!bucket) return;
+      const transactions: TransactionHistoryEntry[] = bucket.transactions ?? [];
+
+      // confirmed / failed are terminal states; refuse updates that would
+      // revert a tx back to pending (or otherwise change a terminal status).
+      const TERMINAL: Array<TransactionHistoryEntry["pendingStatus"]> = [
+        "confirmed",
+        "failed",
+      ];
+      const updatedTransactions = transactions.map((tx) => {
+        if (tx.transactionHash !== transactionHash) return tx;
+        const merged = { ...tx, ...updates };
+        if (TERMINAL.includes(tx.pendingStatus)) {
+          merged.pendingStatus = tx.pendingStatus;
+          merged.status = tx.status;
+        }
+        return merged;
+      });
+
+      bucket.transactions = updatedTransactions;
+
+      await browser.storage.local.set(storageData);
     });
-
-    storageData[TX_HISTORY_IDENTIFIER][ALL_TX_HISTORY_IDENTIFIER][
-      accountAddress
-    ][chainId].transactions = updatedTransactions;
-
-    await browser.storage.local.set(storageData);
   }
 
   static async getPendingTransactions(
@@ -934,19 +1124,21 @@ class StorageUtil {
   }
 
   static async clearTransactionHistory(accountAddress: string) {
-    const { chainId } = await this.getActiveBlockChain();
+    await withStorageLock(STORAGE_LOCK_KEYS.TX_HISTORY, async () => {
+      const { chainId } = await this.getActiveBlockChain();
 
-    const storageData = await browser.storage.local.get(TX_HISTORY_IDENTIFIER);
-    if (
-      storageData?.[TX_HISTORY_IDENTIFIER]?.[ALL_TX_HISTORY_IDENTIFIER]?.[
-        accountAddress
-      ]?.[chainId]
-    ) {
-      storageData[TX_HISTORY_IDENTIFIER][ALL_TX_HISTORY_IDENTIFIER][
-        accountAddress
-      ][chainId].transactions = [];
-      await browser.storage.local.set(storageData);
-    }
+      const storageData = await browser.storage.local.get(TX_HISTORY_IDENTIFIER);
+      if (
+        storageData?.[TX_HISTORY_IDENTIFIER]?.[ALL_TX_HISTORY_IDENTIFIER]?.[
+          accountAddress
+        ]?.[chainId]
+      ) {
+        storageData[TX_HISTORY_IDENTIFIER][ALL_TX_HISTORY_IDENTIFIER][
+          accountAddress
+        ][chainId].transactions = [];
+        await browser.storage.local.set(storageData);
+      }
+    });
   }
 
   static async setPriceCache(cache: PriceCache) {

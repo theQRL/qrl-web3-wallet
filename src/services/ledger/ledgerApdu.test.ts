@@ -19,6 +19,9 @@ import {
   hexToBuffer,
   bufferToHex,
   ML_DSA_87_PUBLIC_KEY_SIZE,
+  getDerivationPathIndex,
+  isCanonicalDerivationPath,
+  MAX_DERIVATION_INDEX,
 } from "./ledgerApdu";
 
 describe("ledgerApdu", () => {
@@ -55,40 +58,81 @@ describe("ledgerApdu", () => {
       expect(result.readUInt32BE(17)).toBe(5);
     });
 
-    it("should pack path with different account correctly", () => {
-      const path = "m/44'/238'/2'/0/0";
-      const result = packDerivationPath(path);
+    it("should pack the highest unhardened index", () => {
+      const result = packDerivationPath("m/44'/238'/0'/0/2147483647");
 
-      // 2' (hardened) = 2 + 0x80000000 = 0x80000002
-      expect(result.readUInt32BE(9)).toBe(0x80000002);
+      expect(result.readUInt32BE(17)).toBe(0x7fffffff);
     });
 
-    it("should throw error for invalid path with wrong number of components", () => {
-      expect(() => packDerivationPath("m/44'/238'/0'/0")).toThrow(
-        "Invalid derivation path: expected 5 components"
-      );
+    // CIPH-QRLWEXT-35: only the canonical path the wallet generates is
+    // accepted. Each of these used to be packed, some as another path than
+    // the text suggests.
+    it.each([
+      ["another account", "m/44'/238'/2'/0/0"],
+      ["another coin type", "m/44'/60'/0'/0/0"],
+      ["another purpose", "m/45'/238'/0'/0/0"],
+      ["the change chain", "m/44'/238'/0'/1/0"],
+      ["an unhardened path", "m/44/238/0/0/0"],
+      ["no m/ prefix", "44'/238'/0'/0/0"],
+      ["a prefix before m/", "x/m/44'/238'/0'/0/5"],
+      ["too few components", "m/44'/238'/0'/0"],
+      ["too many components", "m/44'/238'/0'/0/0/1"],
+      ["a hardened index", "m/44'/238'/0'/0/0'"],
+      ["trailing text", "m/44'/238'/0'/0/1junk"],
+      ["exponent notation", "m/44'/238'/0'/0/1e9"],
+      ["hex notation", "m/44'/238'/0'/0/0x10"],
+      ["a fraction", "m/44'/238'/0'/0/1.9"],
+      ["a negative index", "m/44'/238'/0'/0/-1"],
+      ["a leading zero", "m/44'/238'/0'/0/01"],
+      ["an index in the hardened range", "m/44'/238'/0'/0/2147483648"],
+      ["an index beyond 32 bits", "m/44'/238'/0'/0/4294967296"],
+      ["a non-numeric index", "m/44'/238'/0'/0/abc"],
+      ["an empty index", "m/44'/238'/0'/0/"],
+      ["surrounding space", " m/44'/238'/0'/0/0 "],
+      ["a trailing newline", "m/44'/238'/0'/0/0\n"],
+      ["an empty string", ""],
+    ])("should refuse %s", (_what, path) => {
+      expect(() => packDerivationPath(path)).toThrow("Invalid derivation path");
+      expect(isCanonicalDerivationPath(path)).toBe(false);
+    });
 
-      expect(() => packDerivationPath("m/44'/238'/0'/0/0/1")).toThrow(
-        "Invalid derivation path: expected 5 components"
+    it("should refuse a path that is not a string", () => {
+      for (const path of [undefined, null, 0, {}, ["m/44'/238'/0'/0/0"]]) {
+        expect(() => packDerivationPath(path as unknown as string)).toThrow(
+          "Invalid derivation path"
+        );
+        expect(isCanonicalDerivationPath(path)).toBe(false);
+      }
+    });
+  });
+
+  describe("getDerivationPathIndex", () => {
+    it("should return the index of a canonical path", () => {
+      expect(getDerivationPathIndex("m/44'/238'/0'/0/0")).toBe(0);
+      expect(getDerivationPathIndex("m/44'/238'/0'/0/7")).toBe(7);
+      expect(getDerivationPathIndex("m/44'/238'/0'/0/2147483647")).toBe(
+        MAX_DERIVATION_INDEX
       );
     });
 
-    it("should throw error for invalid path component", () => {
-      expect(() => packDerivationPath("m/44'/238'/abc/0/0")).toThrow(
-        "Invalid path component"
-      );
-    });
-
-    it("should handle path without m/ prefix", () => {
-      const path = "44'/238'/0'/0/0";
-      const result = packDerivationPath(path);
-
-      expect(result.length).toBe(21);
-      expect(result[0]).toBe(5);
+    it("should accept every path getDerivationPath generates", () => {
+      for (const index of [0, 1, 9, 10, 99, 1000, MAX_DERIVATION_INDEX]) {
+        const path = getDerivationPath(index);
+        expect(isCanonicalDerivationPath(path)).toBe(true);
+        expect(getDerivationPathIndex(path)).toBe(index);
+      }
     });
   });
 
   describe("getDerivationPath", () => {
+    it("should refuse an index that gives no canonical path", () => {
+      for (const index of [-1, 1.5, NaN, Infinity, MAX_DERIVATION_INDEX + 1]) {
+        expect(() => getDerivationPath(index)).toThrow(
+          "Invalid derivation index"
+        );
+      }
+    });
+
     it("should generate path for index 0", () => {
       const result = getDerivationPath(0);
       expect(result).toBe(`m/44'/${LEDGER_CONFIG.COIN_TYPE}'/0'/0/0`);

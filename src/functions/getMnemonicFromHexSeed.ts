@@ -13,6 +13,12 @@ export const getMnemonicFromHexSeed = (hexSeed?: string) => {
   const withoutPrefix = /^0x/i.test(trimmedHexSeed)
     ? trimmedHexSeed.slice(2)
     : trimmedHexSeed;
+  // `Buffer.from(text, "hex")` stops at the first pair that is not hex and
+  // returns the bytes before it, which would make a mnemonic for a shorter,
+  // different seed. Anything but whole bytes of hex is refused.
+  if (!/^(?:[0-9a-fA-F]{2})+$/.test(withoutPrefix)) {
+    throw new Error("The hex seed is not valid hexadecimal");
+  }
   const hexSeedBin = Buffer.from(withoutPrefix, "hex");
   return binToMnemonic(hexSeedBin);
 };

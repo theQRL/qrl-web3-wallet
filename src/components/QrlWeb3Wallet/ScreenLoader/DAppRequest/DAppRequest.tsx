@@ -1,10 +1,15 @@
 import { DAPP_REQUEST_PORT_NAME } from "@/scripts/constants/streamConstants";
 import { useStore } from "@/stores/store";
+import { getRequestOrigin } from "@/utilities/originUtil";
 import { Loader } from "lucide-react";
 import { observer } from "mobx-react-lite";
 import { useEffect, useState } from "react";
 import browser from "webextension-polyfill";
 import CircuitBackground from "../Shared/CircuitBackground/CircuitBackground";
+import ApprovalErrorBoundary, {
+  ApprovalErrorFallback,
+} from "./ApprovalErrorBoundary/ApprovalErrorBoundary";
+import DAppRequestOrigin from "./DAppRequestOrigin/DAppRequestOrigin";
 import DAppRequestContentSelection from "./DAppRequestContentSelection/DAppRequestContentSelection";
 import PhishingWarning from "./PhishingWarning/PhishingWarning";
 
@@ -14,7 +19,7 @@ const DAppRequest = observer(() => {
   const { isLoading } = qrlConnection;
   const { dAppRequestData, approvalProcessingStatus, onPermission } =
     dAppRequestStore;
-  const { hasCompleted } = approvalProcessingStatus;
+  const { hasCompleted, isProcessing } = approvalProcessingStatus;
   const { phishingDetectionEnabled } = settingsStore;
 
   const [acknowledgedRequestId, setAcknowledgedRequestId] = useState<string>();
@@ -37,13 +42,17 @@ const DAppRequest = observer(() => {
     }
   }, [hasCompleted]);
 
-  // Hold a port open while the dApp request is on screen. The middleware
-  // listens for this port's disconnect to resolve as user-rejected when the
-  // popup is closed without an explicit Approve/Reject click.
+  // Hold a port open while the dApp request is on screen, one port per
+  // request, and tell the middleware which request this screen shows. The
+  // middleware stops its response timer once the port is bound, and listens
+  // for the port's disconnect to resolve as user-rejected when the popup is
+  // closed without an explicit Approve/Reject click.
   useEffect(() => {
+    if (!requestId) return;
     let port: browser.Runtime.Port | undefined;
     try {
       port = browser.runtime.connect({ name: DAPP_REQUEST_PORT_NAME });
+      port.postMessage({ requestId });
     } catch {
       // SW not reachable; the middleware's safety timeout will resolve.
     }
@@ -54,7 +63,7 @@ const DAppRequest = observer(() => {
         // already disconnected
       }
     };
-  }, []);
+  }, [requestId]);
 
   if (isLoading) {
     return (
@@ -64,7 +73,8 @@ const DAppRequest = observer(() => {
     );
   }
 
-  const senderUrl = dAppRequestData?.requestData?.senderData?.url ?? "";
+  const rawSenderUrl: unknown = dAppRequestData?.requestData?.senderData?.url;
+  const senderUrl = typeof rawSenderUrl === "string" ? rawSenderUrl : "";
   let domain = "";
   try {
     domain = new URL(senderUrl).hostname;
@@ -87,7 +97,21 @@ const DAppRequest = observer(() => {
             )}
           </div>
         )}
-        <DAppRequestContentSelection key={requestId} />
+        <ApprovalErrorBoundary
+          key={requestId}
+          fallback={
+            <ApprovalErrorFallback
+              origin={getRequestOrigin(senderUrl)}
+              isRejecting={isProcessing}
+              onReject={() => {
+                void onPermission(false);
+              }}
+            />
+          }
+        >
+          <DAppRequestOrigin />
+          <DAppRequestContentSelection key={requestId} />
+        </ApprovalErrorBoundary>
       </div>
       <PhishingWarning
         isOpen={showPhishingWarning}

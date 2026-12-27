@@ -265,7 +265,7 @@ describe("wallet keystores", () => {
     expect(manifest).toMatchObject({
       content_security_policy: {
         extension_pages:
-          "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
+          "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
       },
     });
   });

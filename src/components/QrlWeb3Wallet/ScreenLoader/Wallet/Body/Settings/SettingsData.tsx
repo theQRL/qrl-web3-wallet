@@ -50,14 +50,13 @@ const SettingsData = observer(() => {
               <WalletFileDialog
                 key={address}
                 address={address}
-                getSeed={async (password) => {
-                  if (
-                    password.normalize("NFC") !==
-                    (await lockStore.getWalletPassword())
-                  )
-                    return "";
-                  return lockStore.getAccountSeed(address);
-                }}
+                // The typed wallet password is checked in the service worker,
+                // by decrypting this account's stored keystore with it. The
+                // seed is released only when that succeeds; "" means the
+                // password was wrong. See CIPH-QRLWEXT-24.
+                getSeed={(password) =>
+                  lockStore.getAccountSeedWithPassword(address, password)
+                }
               />
             </CardContent>
           )}

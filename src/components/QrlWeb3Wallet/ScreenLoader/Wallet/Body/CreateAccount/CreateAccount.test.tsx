@@ -5,6 +5,7 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import CreateAccount from "./CreateAccount";
+import { WalletSessionExpiredError } from "@/stores/lockStore";
 
 const { mockedUseState } = vi.hoisted(() => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -78,8 +79,10 @@ describe("CreateAccount", () => {
     renderComponent(
       mockedStore({
         lockStore: {
-          getWalletPassword: async () => {
-            throw new Error("QRL Web3 Wallet password is unavailable");
+          // The service worker holds no wallet password any more (it
+          // restarted), or the wallet was locked: nothing can be stored.
+          encryptAccount: async () => {
+            throw new WalletSessionExpiredError();
           },
         },
         qrlStore: {
@@ -145,7 +148,6 @@ describe("CreateAccount", () => {
     renderComponent(
       mockedStore({
         lockStore: {
-          getWalletPassword: async () => "password",
           encryptAccount: (acc: { address: string }) => {
             encrypted.push(acc.address);
             return new Promise<void>((resolve, reject) => {
@@ -196,7 +198,6 @@ describe("CreateAccount", () => {
     renderComponent(
       mockedStore({
         lockStore: {
-          getWalletPassword: async () => "password",
           encryptAccount: async (acc: { address: string }) => {
             encrypted.push(acc.address);
           },
@@ -260,7 +261,7 @@ describe("CreateAccount", () => {
           qrlInstance: {
             accounts: {
               create: () => ({
-                address: "Q00000000000000000000000000000000000000000000000000000000205046e6A6E159eD6ACedE46A36CAD6D449C80A100000000000000000000000000000000",
+                address: "Q00000000000000000000000000000000000000000000000000000000205046E6A6E159Ed6aCEdE46A36CaD6D449C80A100000000000000000000000000000000",
                 seed: "",
                 sign: (_data: Record<string, unknown> | string) => {
                   return { messageHash: "", signature: "", message: "" };
@@ -308,7 +309,7 @@ describe("CreateAccount", () => {
           qrlInstance: {
             accounts: {
               create: () => ({
-                address: "Q00000000000000000000000000000000000000000000000000000000205046e6A6E159eD6ACedE46A36CAD6D449C80A100000000000000000000000000000000",
+                address: "Q00000000000000000000000000000000000000000000000000000000205046E6A6E159Ed6aCEdE46A36CaD6D449C80A100000000000000000000000000000000",
                 seed: "",
                 sign: (_data: Record<string, unknown> | string) => {
                   return { messageHash: "", signature: "", message: "" };
@@ -356,7 +357,7 @@ describe("CreateAccount", () => {
     );
     expect(screen.getByText("Account public address:")).toBeInTheDocument();
     expect(
-      screen.getByText("Q 00000 00000 00000 00000 00000 00000 00000 00000 00000 00000 00000 02050 46e6A 6E159 eD6AC edE46 A36CA D6D44 9C80A 10000 00000 00000 00000 00000 00000 000"),
+      screen.getByText("Q 00000 00000 00000 00000 00000 00000 00000 00000 00000 00000 00000 02050 46E6A 6E159 Ed6aC EdE46 A36Ca D6D44 9C80A 10000 00000 00000 00000 00000 00000 000"),
     ).toBeInTheDocument();
     expect(
       screen.getByText(

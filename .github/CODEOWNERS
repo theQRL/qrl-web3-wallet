@@ -1,0 +1,31 @@
+# Code owners for qrl-web3-wallet. CIPH-QRLWEXT-6.
+#
+# A pull request that touches a path below needs an approving review from one
+# of its owners once "Require review from Code Owners" is switched on in the
+# branch protection for `main`. Until then this file only requests reviews.
+#
+# Owners are the accounts with admin access to this repository on 2026-12-26.
+# The organisation has no team with access to the repository; if one is
+# created, replace the three names with it (for example @theQRL/wallet-admins)
+# so membership is managed in one place.
+#
+# The last matching pattern wins, so the general rule comes first.
+
+*                                   @jplomas @cyyber @surg0r
+
+# Pipeline: workflows, release tooling and its lockfile, Dependabot, this file.
+/.github/                           @jplomas @cyyber @surg0r
+/.releaserc.json                    @jplomas @cyyber @surg0r
+
+# What is installed and what ships.
+/package.json                       @jplomas @cyyber @surg0r
+/package-lock.json                  @jplomas @cyyber @surg0r
+/src/manifest.json                  @jplomas @cyyber @surg0r
+/vite.config.ts                     @jplomas @cyyber @surg0r
+
+# Service worker, content and in-page scripts, key handling, phishing list.
+/src/scripts/                       @jplomas @cyyber @surg0r
+/src/functions/                     @jplomas @cyyber @surg0r
+/src/services/ledger/               @jplomas @cyyber @surg0r
+
+/SECURITY.md                        @jplomas @cyyber @surg0r

@@ -23,6 +23,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/UI/Tooltip";
+import { parseAcceptableUrl } from "@/scripts/utils/restrictedMethodsMiddlewareUtils";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Plus, X } from "lucide-react";
 import { useState } from "react";
@@ -32,15 +33,32 @@ import { z } from "zod";
 
 type AddUrlItemProps = {
   addUrl: (url: string) => void;
+  /**
+   * True when the URL is an RPC endpoint. It then has to pass the same
+   * policy as a URL a site offers (HTTPS, or HTTP to localhost, without
+   * credentials) and is added in its normalised form. CIPH-QRLWEXT-19.
+   */
+  isRpcUrl?: boolean;
 };
 
-const FormSchema = z.object({
+const UrlSchema = z.object({
   url: z.string().min(1, "URL is required").url("Invalid URL"),
 });
 
-const AddUrlItem = ({ addUrl }: AddUrlItemProps) => {
+const RpcUrlSchema = z.object({
+  url: z
+    .string()
+    .min(1, "URL is required")
+    .url("Invalid URL")
+    .refine((url) => parseAcceptableUrl(url) !== undefined, {
+      message: "RPC URL must use HTTPS (HTTP only for localhost)",
+    }),
+});
+
+const AddUrlItem = ({ addUrl, isRpcUrl = false }: AddUrlItemProps) => {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const FormSchema = isRpcUrl ? RpcUrlSchema : UrlSchema;
 
   const form = useForm<z.infer<typeof FormSchema>>({
     resolver: zodResolver(FormSchema),
@@ -58,7 +76,9 @@ const AddUrlItem = ({ addUrl }: AddUrlItemProps) => {
   } = form;
 
   async function onSubmit(formData: z.infer<typeof FormSchema>) {
-    addUrl(formData.url);
+    const url = isRpcUrl ? parseAcceptableUrl(formData.url) : formData.url;
+    if (url === undefined) return;
+    addUrl(url);
     setOpen(false);
     form.reset();
   }

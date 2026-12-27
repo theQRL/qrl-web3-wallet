@@ -61,11 +61,11 @@ describe("QRC20Token", () => {
           getQrc20TokenDetails: async (_contractAddress: string) => {
             return {
               token: {
-                balance: 65,
+                balance: "65",
                 decimals: BigInt(18),
                 name: "POWERCOIN",
                 symbol: "POW",
-                totalSupply: 100000,
+                totalSupply: "100000",
                 image: "",
               },
               error: "",

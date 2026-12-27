@@ -59,6 +59,29 @@ const mockedStoreValues: StoreType = {
     getNativeTokenGas: async () => {
       return "";
     },
+    getNativeTokenFeeQuote: async () => ({
+      quote: { gasLimit: 21000, maxFeePerGas: 0n, maxPriorityFeePerGas: 0n },
+      fee: "",
+    }),
+    getQrc20TokenFeeQuote: async () => ({
+      quote: { gasLimit: 65000, maxFeePerGas: 0n, maxPriorityFeePerGas: 0n },
+      fee: "",
+    }),
+    getNftTransferFeeQuote: async () => ({
+      quote: { gasLimit: 150000, maxFeePerGas: 0n, maxPriorityFeePerGas: 0n },
+      fee: "",
+    }),
+    getSigningChainId: async () => DEFAULT_BLOCKCHAIN.chainId,
+    getSigningFees: async (gasLimit: number) => ({
+      gasLimit,
+      maxFeePerGas: 0n,
+      maxPriorityFeePerGas: 0n,
+    }),
+    getReplacementFeeQuote: async () => ({
+      gasLimit: 21000,
+      maxFeePerGas: 0n,
+      maxPriorityFeePerGas: 0n,
+    }),
     signNativeToken: async (
       _from: string,
       _to: string,
@@ -133,7 +156,7 @@ const mockedStoreValues: StoreType = {
           tabId: 1,
           title: "Mocked Page Title",
           url: "http://localhost/",
-          favIconUrl: "http://localhost/mocked-fav-icon.svg",
+          favIconUrl: "https://dapp.example/mocked-fav-icon.svg",
         },
       },
       phishingResult: {
@@ -187,13 +210,16 @@ const mockedStoreValues: StoreType = {
     initialize: () => {},
     lock: async () => {},
     initializeStorageListener: () => {},
-    getWalletPassword: async () => {
-      return "";
-    },
     getMnemonicPhrases: async (accountAddress: string) => {
       return accountAddress;
     },
     getAccountSeed: async (accountAddress: string) => {
+      return accountAddress;
+    },
+    getAccountSeedWithPassword: async (
+      accountAddress: string,
+      _password: string,
+    ) => {
       return accountAddress;
     },
     changePassword: async () => {
@@ -206,6 +232,7 @@ const mockedStoreValues: StoreType = {
     deviceInfo: null,
     connectionError: "",
     accounts: [],
+    pageAccounts: [],
     isLoadingAccounts: false,
     signingState: "idle",
     signingStatus: null,
@@ -218,8 +245,10 @@ const mockedStoreValues: StoreType = {
     isAwaitingConfirmation: false,
     connect: async () => {},
     disconnect: async () => {},
-    loadAccounts: async () => {},
+    reloadAccounts: async () => {},
     fetchPageAccounts: async () => {},
+    clearPageAccounts: () => {},
+    importAccounts: async () => [],
     addAccount: async () => ({
       address: "",
       derivationPath: "",
@@ -239,6 +268,7 @@ const mockedStoreValues: StoreType = {
   transactionHistoryStore: {
     transactions: [],
     isLoading: false,
+    loadedAccount: "",
     filter: "all" as const,
     filteredTransactions: [],
     pendingTransactions: [],

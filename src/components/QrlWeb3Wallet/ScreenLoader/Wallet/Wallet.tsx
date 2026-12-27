@@ -1,3 +1,4 @@
+import PendingTransactionPoller from "@/components/QrlWeb3Wallet/ScreenLoader/Wallet/PendingTransactionPoller/PendingTransactionPoller";
 import withSuspense from "@/functions/withSuspense";
 import { lazy } from "react";
 
@@ -16,6 +17,7 @@ const Body = withSuspense(
 const Wallet = () => {
   return (
     <>
+      <PendingTransactionPoller />
       <Header />
       <Body />
     </>

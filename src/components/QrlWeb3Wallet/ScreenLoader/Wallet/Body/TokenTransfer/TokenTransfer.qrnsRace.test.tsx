@@ -1,4 +1,4 @@
-import { mockedStore } from "@/__mocks__/mockedStore";
+import { mockedStoreWithFees as mockedStore } from "@/components/QrlWeb3Wallet/ScreenLoader/Wallet/Body/TokenTransfer/__mocks__/mockedStoreWithFees";
 import { StoreProvider } from "@/stores/store";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
@@ -103,5 +103,96 @@ describe("TokenTransfer QRNS resolution", () => {
     });
     const args = signNativeToken.mock.calls[0] as unknown as unknown[];
     expect(args[1]).toBe(BOB);
+  }, 20000);
+
+  it("estimates the fee of a QRC-20 transfer to a name for the resolved address", async () => {
+    const tokenQuote = {
+      gasLimit: 65000,
+      maxFeePerGas: 1000n,
+      maxPriorityFeePerGas: 100n,
+    };
+    // As the store does: a name is not an address the transfer can encode.
+    const getQrc20TokenFeeQuote = vi.fn(async (_from: string, to: string) => {
+      if (!to.startsWith("Q")) throw new Error("Invalid address");
+      // No fee text: the mocked balances are not what is tested here.
+      return { quote: tokenQuote, fee: "" };
+    });
+    const signQrc20Token = vi.fn(async () => ({
+      transactionHash: "0xtxhash",
+      rawTransaction: "0xraw",
+      error: "",
+      nonce: 0,
+      maxFeePerGas: "1000",
+      maxPriorityFeePerGas: "100",
+      gasLimit: 65000,
+    }));
+    const store = mockedStore({
+      qrlStore: {
+        getQrc20TokenFeeQuote,
+        signQrc20Token,
+        sendRawTransaction: vi.fn(async () => undefined),
+      } as never,
+      transactionHistoryStore: {
+        addTransaction: vi.fn<() => Promise<void>>().mockResolvedValue(),
+      },
+    });
+    const tokenDetails = {
+      isQrc20Token: true,
+      tokenContractAddress: `Q${"cc".repeat(64)}`,
+      tokenDecimals: 18,
+      tokenImage: "",
+      tokenBalance: "100 TST",
+      tokenName: "Test",
+      tokenSymbol: "TST",
+    };
+    render(
+      <StoreProvider value={store}>
+        <MemoryRouter
+          initialEntries={[{ pathname: "/", state: { tokenDetails } }]}
+        >
+          <TokenTransfer />
+        </MemoryRouter>
+      </StoreProvider>,
+    );
+    const user = userEvent.setup();
+    const send = await screen.findByRole("button", { name: "Send TST" });
+    await user.click(screen.getByRole("textbox", { name: "receiverAddress" }));
+    await user.paste("alice.qrl");
+    await user.type(screen.getByRole("spinbutton", { name: "amount" }), "2.5");
+    await waitFor(
+      () => {
+        expect(lookups.has("alice.qrl")).toBe(true);
+      },
+      { timeout: 3000 },
+    );
+    // No estimate for the name itself while it is unresolved.
+    expect(getQrc20TokenFeeQuote).not.toHaveBeenCalled();
+
+    await act(async () => {
+      lookups.get("alice.qrl")?.(ALICE);
+    });
+    await waitFor(() => {
+      expect(getQrc20TokenFeeQuote).toHaveBeenCalled();
+    });
+    for (const call of getQrc20TokenFeeQuote.mock.calls) {
+      expect(call[1]).toBe(ALICE);
+    }
+
+    await waitFor(() => expect(send).toBeEnabled());
+    await act(async () => {
+      await user.click(send);
+    });
+    await waitFor(() => {
+      expect(signQrc20Token).toHaveBeenCalledTimes(1);
+    });
+    // Signed for the address the displayed fee was estimated for.
+    const args = signQrc20Token.mock.calls[0] as unknown as unknown[];
+    expect(args[1]).toBe(ALICE);
+    expect(args[7]).toEqual(
+      expect.objectContaining({ feeQuote: tokenQuote }),
+    );
+    expect(
+      screen.queryByText(/fee.*not.*displayed/i),
+    ).not.toBeInTheDocument();
   }, 20000);
 });

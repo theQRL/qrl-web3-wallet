@@ -1,6 +1,6 @@
 import { mockedStore } from "@/__mocks__/mockedStore";
 import { StoreProvider } from "@/stores/store";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
@@ -49,11 +49,31 @@ describe("ImportLedger", () => {
     mockSetLedgerAccounts.mockReset().mockResolvedValue(undefined);
     mockGetLedgerAccounts.mockReset().mockResolvedValue([]);
     mockGetAllAccounts.mockReset().mockResolvedValue([]);
+    mockImportAccounts.mockReset().mockImplementation(async (accounts: unknown) => accounts);
+    mockClearPageAccounts.mockReset();
   });
 
-  const renderComponent = (storeOverrides = {}) =>
+  // What the wizard uses of the Ledger store beyond the shared mock:
+  // the page of device addresses, which is not the imported list
+  // (CIPH-QRLWEXT-21), and the import itself.
+  const mockImportAccounts = vi.fn<any>(async (accounts: unknown) => accounts);
+  const mockClearPageAccounts = vi.fn<any>();
+
+  const renderComponent = (
+    storeOverrides: { ledgerStore?: any; qrlStore?: any } = {},
+  ) =>
     render(
-      <StoreProvider value={mockedStore(storeOverrides)}>
+      <StoreProvider
+        value={mockedStore({
+          ...storeOverrides,
+          ledgerStore: {
+            pageAccounts: [],
+            importAccounts: mockImportAccounts,
+            clearPageAccounts: mockClearPageAccounts,
+            ...storeOverrides.ledgerStore,
+          },
+        })}
+      >
         <MemoryRouter>
           <ImportLedger />
         </MemoryRouter>
@@ -159,7 +179,7 @@ describe("ImportLedger", () => {
       renderComponent({
         ledgerStore: {
           isConnected: true,
-          accounts: ledgerAccounts,
+          pageAccounts: ledgerAccounts,
           fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
         } as any,
       });
@@ -174,7 +194,7 @@ describe("ImportLedger", () => {
       renderComponent({
         ledgerStore: {
           isConnected: true,
-          accounts: ledgerAccounts,
+          pageAccounts: ledgerAccounts,
           deviceInfo: { model: "Nano S Plus", version: "1.2.3" },
           fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
         } as any,
@@ -189,7 +209,7 @@ describe("ImportLedger", () => {
       renderComponent({
         ledgerStore: {
           isConnected: true,
-          accounts: [],
+          pageAccounts: [],
           isLoadingAccounts: true,
           fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
         } as any,
@@ -208,7 +228,7 @@ describe("ImportLedger", () => {
       const { container } = renderComponent({
         ledgerStore: {
           isConnected: true,
-          accounts: ledgerAccounts,
+          pageAccounts: ledgerAccounts,
           fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
         } as any,
       });
@@ -226,7 +246,7 @@ describe("ImportLedger", () => {
       renderComponent({
         ledgerStore: {
           isConnected: true,
-          accounts: ledgerAccounts,
+          pageAccounts: ledgerAccounts,
           fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
         } as any,
       });
@@ -254,7 +274,7 @@ describe("ImportLedger", () => {
       renderComponent({
         ledgerStore: {
           isConnected: true,
-          accounts: ledgerAccounts,
+          pageAccounts: ledgerAccounts,
           fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
         } as any,
       });
@@ -263,21 +283,13 @@ describe("ImportLedger", () => {
       expect(importButton).toBeDisabled();
     });
 
-    it("should import selected accounts and merge with existing", async () => {
-      const existingAccount = {
-        address: "Q0000000000000000000000000000000000000000000000000000000020eee555fff666aaa777bbb888ccc999dddEEE0E00000000000000000000000000000000",
-        index: 5,
-        derivationPath: "m/44'/238'/0'/0/5",
-        publicKey: "0xpubExisting",
-      };
-      mockGetLedgerAccounts.mockReset().mockResolvedValue([existingAccount]);
-
+    it("should hand the selected accounts to the store's import and refresh the wallet's accounts", async () => {
       const mockFetchAccounts = vi.fn<any>().mockResolvedValue(undefined);
 
       renderComponent({
         ledgerStore: {
           isConnected: true,
-          accounts: ledgerAccounts,
+          pageAccounts: ledgerAccounts,
           fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
         } as any,
         qrlStore: {
@@ -295,39 +307,36 @@ describe("ImportLedger", () => {
       );
 
       await waitFor(() => {
-        expect(mockAddLedgerAccountToAllAccounts).toHaveBeenCalledTimes(2);
-        expect(mockAddLedgerAccountToAllAccounts).toHaveBeenCalledWith(
-          ledgerAccounts[0].address,
-        );
-        expect(mockAddLedgerAccountToAllAccounts).toHaveBeenCalledWith(
-          ledgerAccounts[2].address,
-        );
+        expect(mockImportAccounts).toHaveBeenCalledTimes(1);
       });
-
-      // Should merge with existing accounts
-      expect(mockSetLedgerAccounts).toHaveBeenCalledWith([
-        existingAccount,
+      expect(mockImportAccounts).toHaveBeenCalledWith([
         ledgerAccounts[0],
         ledgerAccounts[2],
       ]);
+      // The wizard writes nothing itself: the store merges into the stored
+      // list (CIPH-QRLWEXT-21).
+      expect(mockSetLedgerAccounts).not.toHaveBeenCalled();
+      expect(mockAddLedgerAccountToAllAccounts).not.toHaveBeenCalled();
       expect(mockFetchAccounts).toHaveBeenCalled();
 
       // Should transition to success step
-      expect(screen.getByText("Import Successful")).toBeInTheDocument();
+      expect(await screen.findByText("Import Successful")).toBeInTheDocument();
       expect(screen.getByText("2 accounts imported")).toBeInTheDocument();
     });
 
     it("should show error when import fails", async () => {
-      mockAddLedgerAccountToAllAccounts.mockReset().mockRejectedValue(
-        new Error("Storage full"),
+      mockImportAccounts.mockReset().mockRejectedValue(
+        new Error("The connected Ledger does not hold this account."),
       );
+      const mockFetchAccounts = vi.fn<any>().mockResolvedValue(undefined);
 
       renderComponent({
         ledgerStore: {
           isConnected: true,
-          accounts: ledgerAccounts,
+          pageAccounts: ledgerAccounts,
           fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
         } as any,
+        qrlStore: { fetchAccounts: mockFetchAccounts },
       });
 
       await userEvent.click(screen.getByText("Account #1"));
@@ -336,17 +345,25 @@ describe("ImportLedger", () => {
       );
 
       await waitFor(() => {
-        expect(screen.getByText("Storage full")).toBeInTheDocument();
+        expect(
+          screen.getByText("The connected Ledger does not hold this account."),
+        ).toBeInTheDocument();
       });
+      // Still on the selection step, and the selection can be tried again.
+      expect(screen.queryByText("Import Successful")).not.toBeInTheDocument();
+      expect(mockFetchAccounts).not.toHaveBeenCalled();
+      expect(
+        screen.getByRole("button", { name: /Import 1 account$/i }),
+      ).toBeEnabled();
     });
 
     it("should show generic error when import fails with non-Error", async () => {
-      mockAddLedgerAccountToAllAccounts.mockReset().mockRejectedValue("unknown");
+      mockImportAccounts.mockReset().mockRejectedValue("unknown");
 
       renderComponent({
         ledgerStore: {
           isConnected: true,
-          accounts: ledgerAccounts,
+          pageAccounts: ledgerAccounts,
           fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
         } as any,
       });
@@ -360,6 +377,124 @@ describe("ImportLedger", () => {
         expect(screen.getByText("Failed to import accounts")).toBeInTheDocument();
       });
     });
+
+    it("should show the page of device addresses, not the wallet's imported Ledger accounts", () => {
+      // CIPH-QRLWEXT-21: the two lists are separate.
+      const { container } = renderComponent({
+        ledgerStore: {
+          isConnected: true,
+          accounts: [ledgerAccounts[2]],
+          pageAccounts: [ledgerAccounts[0]],
+          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+        } as any,
+      });
+
+      const text = container.textContent.toLowerCase();
+      expect(text).toContain(ledgerAccounts[0].address.toLowerCase());
+      expect(text).not.toContain(ledgerAccounts[2].address.toLowerCase());
+    });
+
+    it("should clear the page and disconnect when the wizard is left", () => {
+      const mockDisconnect = vi.fn<any>().mockResolvedValue(undefined);
+      const { unmount } = renderComponent({
+        ledgerStore: {
+          isConnected: true,
+          pageAccounts: ledgerAccounts,
+          disconnect: mockDisconnect,
+          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+        } as any,
+      });
+
+      unmount();
+
+      expect(mockClearPageAccounts).toHaveBeenCalled();
+      expect(mockDisconnect).toHaveBeenCalled();
+    });
+  });
+
+  // CIPH-QRLWEXT-23
+  describe("Step 2: Verify on device", () => {
+    const ledgerAccounts = [
+      { address: "Q0000000000000000000000000000000000000000000000000000000020aaa111bbb222ccc333ddd444eee555fff6660A00000000000000000000000000000000", index: 0, derivationPath: "m/44'/238'/0'/0/0", publicKey: "" },
+      { address: "Q0000000000000000000000000000000000000000000000000000000020bbb222ccc333ddd444eee555fff666aaa7770B00000000000000000000000000000000", index: 1, derivationPath: "m/44'/238'/0'/0/1", publicKey: "" },
+    ];
+    const renderSelect = (verifyAddress: any) =>
+      renderComponent({
+        ledgerStore: {
+          isConnected: true,
+          pageAccounts: ledgerAccounts,
+          verifyAddress,
+          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+        } as any,
+      });
+    const verifyButtons = () =>
+      screen.getAllByRole("button", { name: /Verify on device/i });
+
+    it("should offer it for every listed address", () => {
+      renderSelect(vi.fn<any>());
+
+      expect(verifyButtons()).toHaveLength(2);
+    });
+
+    it("should show the address on the device and report a match, without selecting the account", async () => {
+      const verifyAddress = vi.fn<any>().mockResolvedValue(true);
+      renderSelect(verifyAddress);
+
+      await userEvent.click(verifyButtons()[1]);
+
+      expect(verifyAddress).toHaveBeenCalledWith(ledgerAccounts[1].address);
+      expect(
+        await screen.findByText("The Ledger shows this address."),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: /Import 0 accounts/i }),
+      ).toBeDisabled();
+    });
+
+    it("should ask to compare on the device while it waits", async () => {
+      let answer: (matches: boolean) => void = () => undefined;
+      const verifyAddress = vi.fn<any>(
+        () =>
+          new Promise<boolean>((resolve) => {
+            answer = resolve;
+          }),
+      );
+      renderSelect(verifyAddress);
+
+      await userEvent.click(verifyButtons()[0]);
+
+      expect(
+        await screen.findByText(/Compare the address shown on your Ledger/),
+      ).toBeInTheDocument();
+      // One request at a time goes to the device.
+      for (const button of verifyButtons()) expect(button).toBeDisabled();
+      expect(screen.getByRole("button", { name: /Next/i })).toBeDisabled();
+
+      answer(true);
+      await waitFor(() => {
+        expect(verifyButtons()[0]).toBeEnabled();
+      });
+    });
+
+    it("should warn when the device reports another address", async () => {
+      renderSelect(vi.fn<any>().mockResolvedValue(false));
+
+      await userEvent.click(verifyButtons()[0]);
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        /holds a different address/i,
+      );
+    });
+
+    it("should show the device's error when the check fails", async () => {
+      renderSelect(vi.fn<any>().mockRejectedValue(new Error("User rejected on device")));
+
+      await userEvent.click(verifyButtons()[0]);
+
+      expect(
+        await screen.findByText("User rejected on device"),
+      ).toBeInTheDocument();
+    });
   });
 
   describe("Step 2: Pagination", () => {
@@ -372,7 +507,7 @@ describe("ImportLedger", () => {
       renderComponent({
         ledgerStore: {
           isConnected: true,
-          accounts: ledgerAccounts,
+          pageAccounts: ledgerAccounts,
           fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
         } as any,
       });
@@ -385,7 +520,7 @@ describe("ImportLedger", () => {
       renderComponent({
         ledgerStore: {
           isConnected: true,
-          accounts: ledgerAccounts,
+          pageAccounts: ledgerAccounts,
           fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
         } as any,
       });
@@ -400,7 +535,7 @@ describe("ImportLedger", () => {
       renderComponent({
         ledgerStore: {
           isConnected: true,
-          accounts: ledgerAccounts,
+          pageAccounts: ledgerAccounts,
           fetchPageAccounts: mockFetchPageAccounts,
         } as any,
       });
@@ -419,7 +554,7 @@ describe("ImportLedger", () => {
       renderComponent({
         ledgerStore: {
           isConnected: true,
-          accounts: ledgerAccounts,
+          pageAccounts: ledgerAccounts,
           fetchPageAccounts: mockFetchPageAccounts,
         } as any,
       });
@@ -441,7 +576,7 @@ describe("ImportLedger", () => {
       renderComponent({
         ledgerStore: {
           isConnected: true,
-          accounts: ledgerAccounts,
+          pageAccounts: ledgerAccounts,
           isLoadingAccounts: true,
           fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
         } as any,
@@ -459,7 +594,7 @@ describe("ImportLedger", () => {
       renderComponent({
         ledgerStore: {
           isConnected: true,
-          accounts: ledgerAccounts,
+          pageAccounts: ledgerAccounts,
           fetchPageAccounts: mockFetchPageAccounts,
         } as any,
       });
@@ -479,7 +614,7 @@ describe("ImportLedger", () => {
       renderComponent({
         ledgerStore: {
           isConnected: true,
-          accounts: ledgerAccounts,
+          pageAccounts: ledgerAccounts,
           fetchPageAccounts: mockFetchPageAccounts,
         } as any,
       });
@@ -499,16 +634,25 @@ describe("ImportLedger", () => {
       { address: "Q0000000000000000000000000000000000000000000000000000000020ccc333ddd444eee555fff666aaa777bbb8880C00000000000000000000000000000000", index: 2, derivationPath: "m/44'/238'/0'/0/2", publicKey: "0xpub3" },
     ];
 
+    // An imported account has a Ledger record and is in the wallet's
+    // account list. The list is in lower case here: addresses are compared
+    // without regard to case.
+    beforeEach(() => {
+      mockGetAllAccounts.mockResolvedValue(
+        ledgerAccounts.map((account) => account.address.toLowerCase()),
+      );
+    });
+
     it("should show 'Already imported' for previously imported accounts", async () => {
-      mockGetAllAccounts.mockReset().mockResolvedValue([
-        ledgerAccounts[0].address,
-        ledgerAccounts[2].address,
+      mockGetLedgerAccounts.mockReset().mockResolvedValue([
+        ledgerAccounts[0],
+        ledgerAccounts[2],
       ]);
 
       renderComponent({
         ledgerStore: {
           isConnected: true,
-          accounts: ledgerAccounts,
+          pageAccounts: ledgerAccounts,
           fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
         } as any,
       });
@@ -520,12 +664,12 @@ describe("ImportLedger", () => {
     });
 
     it("should not toggle already-imported accounts when clicked", async () => {
-      mockGetAllAccounts.mockReset().mockResolvedValue([ledgerAccounts[0].address]);
+      mockGetLedgerAccounts.mockReset().mockResolvedValue([ledgerAccounts[0]]);
 
       renderComponent({
         ledgerStore: {
           isConnected: true,
-          accounts: ledgerAccounts,
+          pageAccounts: ledgerAccounts,
           fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
         } as any,
       });
@@ -542,12 +686,12 @@ describe("ImportLedger", () => {
     });
 
     it("should only count newly selected accounts in Import button", async () => {
-      mockGetAllAccounts.mockReset().mockResolvedValue([ledgerAccounts[0].address]);
+      mockGetLedgerAccounts.mockReset().mockResolvedValue([ledgerAccounts[0]]);
 
       renderComponent({
         ledgerStore: {
           isConnected: true,
-          accounts: ledgerAccounts,
+          pageAccounts: ledgerAccounts,
           fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
         } as any,
       });
@@ -563,15 +707,13 @@ describe("ImportLedger", () => {
       expect(screen.getByRole("button", { name: /Import 1 account$/i })).toBeEnabled();
     });
 
-    it("should not re-import already-imported accounts during merge", async () => {
-      const existingAccount = ledgerAccounts[0];
-      mockGetAllAccounts.mockReset().mockResolvedValue([existingAccount.address]);
-      mockGetLedgerAccounts.mockReset().mockResolvedValue([existingAccount]);
+    it("should not hand already-imported accounts to the import", async () => {
+      mockGetLedgerAccounts.mockReset().mockResolvedValue([ledgerAccounts[0]]);
 
       renderComponent({
         ledgerStore: {
           isConnected: true,
-          accounts: ledgerAccounts,
+          pageAccounts: ledgerAccounts,
           fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
         } as any,
         qrlStore: {
@@ -583,7 +725,8 @@ describe("ImportLedger", () => {
         expect(screen.getByText("Already imported")).toBeInTheDocument();
       });
 
-      // Select account #2 (not imported)
+      // Account #1 is imported already; select account #2.
+      await userEvent.click(screen.getByText("Account #1"));
       await userEvent.click(screen.getByText("Account #2"));
 
       await userEvent.click(
@@ -594,11 +737,65 @@ describe("ImportLedger", () => {
         expect(screen.getByText("Import Successful")).toBeInTheDocument();
       });
 
-      // Should merge: existing + new
-      expect(mockSetLedgerAccounts).toHaveBeenCalledWith([
-        existingAccount,
+      expect(mockImportAccounts).toHaveBeenCalledWith([ledgerAccounts[1]]);
+    });
+
+    it("should let an address be imported again when only the wallet's account list holds it", async () => {
+      // Its Ledger record was lost or did not pass validation: importing
+      // it again restores the record (CIPH-QRLWEXT-23).
+      mockGetAllAccounts.mockReset().mockResolvedValue([ledgerAccounts[0].address]);
+      mockGetLedgerAccounts.mockReset().mockResolvedValue([]);
+
+      renderComponent({
+        ledgerStore: {
+          isConnected: true,
+          pageAccounts: ledgerAccounts,
+          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+        } as any,
+      });
+
+      await userEvent.click(screen.getByText("Account #1"));
+
+      expect(screen.queryByText("Already imported")).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: /Import 1 account$/i }),
+      ).toBeEnabled();
+    });
+
+    it("should let an address be imported again when it has a Ledger record but is not in the wallet's account list", async () => {
+      // The import stored the record and then failed: the account is not
+      // in the wallet yet, and importing it again finishes the job.
+      mockGetLedgerAccounts.mockReset().mockResolvedValue([
+        ledgerAccounts[0],
         ledgerAccounts[1],
       ]);
+      mockGetAllAccounts.mockReset().mockResolvedValue([ledgerAccounts[1].address]);
+
+      renderComponent({
+        ledgerStore: {
+          isConnected: true,
+          pageAccounts: ledgerAccounts,
+          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+        } as any,
+        qrlStore: {
+          fetchAccounts: vi.fn<any>().mockResolvedValue(undefined),
+        },
+      });
+
+      // Only account #2 is complete.
+      await waitFor(() => {
+        expect(screen.getAllByText("Already imported")).toHaveLength(1);
+      });
+
+      await userEvent.click(screen.getByText("Account #1"));
+      await userEvent.click(
+        screen.getByRole("button", { name: /Import 1 account$/i }),
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText("Import Successful")).toBeInTheDocument();
+      });
+      expect(mockImportAccounts).toHaveBeenCalledWith([ledgerAccounts[0]]);
     });
   });
 
@@ -611,7 +808,7 @@ describe("ImportLedger", () => {
       renderComponent({
         ledgerStore: {
           isConnected: true,
-          accounts: ledgerAccounts,
+          pageAccounts: ledgerAccounts,
           fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
         } as any,
         qrlStore: {
@@ -649,7 +846,7 @@ describe("ImportLedger", () => {
       renderComponent({
         ledgerStore: {
           isConnected: true,
-          accounts: [],
+          pageAccounts: [],
           fetchPageAccounts: vi.fn<any>().mockRejectedValue(new Error("App not open")),
         } as any,
       });
@@ -663,7 +860,7 @@ describe("ImportLedger", () => {
       renderComponent({
         ledgerStore: {
           isConnected: true,
-          accounts: [],
+          pageAccounts: [],
           fetchPageAccounts: vi.fn<any>().mockRejectedValue("unknown"),
         } as any,
       });

@@ -222,4 +222,71 @@ describe("ReplacementConfirmationDialog", () => {
       screen.queryByText("Speed Up Transaction"),
     ).not.toBeInTheDocument();
   });
+
+  it("should not let the replacement be confirmed before its fee is displayed", async () => {
+    const onConfirm = vi.fn();
+    render(
+      <ReplacementConfirmationDialog
+        {...defaultProps}
+        estimatedNewGasFee=""
+        onConfirm={onConfirm}
+      />,
+    );
+
+    const confirm = screen.getByRole("button", { name: "Speed Up" });
+    expect(confirm).toBeDisabled();
+    await userEvent.click(confirm);
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("should warn about a fee above the wallet's bound", () => {
+    render(<ReplacementConfirmationDialog {...defaultProps} isHighFee />);
+
+    expect(
+      screen.getByText(
+        "This gas fee is unusually high. Confirm only if you intend to pay it.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("should not warn about an ordinary fee", () => {
+    render(<ReplacementConfirmationDialog {...defaultProps} />);
+
+    expect(screen.queryByText(/unusually high/)).not.toBeInTheDocument();
+  });
+
+  // ── Failed estimate ──
+
+  it("should say that the estimate failed and offer to ask again", async () => {
+    const onRetryEstimate = vi.fn();
+    render(
+      <ReplacementConfirmationDialog
+        {...defaultProps}
+        estimatedNewGasFee=""
+        isEstimateFailed
+        onRetryEstimate={onRetryEstimate}
+      />,
+    );
+
+    expect(
+      screen.getByText("The new gas fee could not be estimated."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Estimating...")).not.toBeInTheDocument();
+    // Nothing to sign without a displayed fee.
+    expect(screen.getByRole("button", { name: "Speed Up" })).toBeDisabled();
+
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onRetryEstimate).toHaveBeenCalledTimes(1);
+  });
+
+  it("should show Estimating while the estimate has not failed", () => {
+    render(
+      <ReplacementConfirmationDialog {...defaultProps} estimatedNewGasFee="" />,
+    );
+
+    expect(screen.getByText("Estimating...")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Try again" }),
+    ).not.toBeInTheDocument();
+  });
 });

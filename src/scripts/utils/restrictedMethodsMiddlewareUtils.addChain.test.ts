@@ -85,6 +85,27 @@ describe("wallet_addQRLChain optional fields", () => {
     expect(result.proceedError?.code).toBe(-32602);
   });
 
+  it("drops the icon URLs the wallet would not request (CIPH-QRLWEXT-18)", async () => {
+    const request = {
+      ...validRequest,
+      iconUrls: [
+        "http://icons.example/chain.png",
+        "https://127.0.0.1/chain.png",
+        "https://router.local/chain.png",
+        "javascript:alert(1)",
+        "icons/chains/zond_mainnet.svg",
+        "https://icons.example/chain.png",
+        "data:image/png;base64,AAAA",
+      ],
+    };
+    const result = await checkWalletAddQrlChainParams(request as never);
+    expect(result.canProceed).toBe(true);
+    expect(request.iconUrls).toEqual([
+      "https://icons.example/chain.png",
+      "data:image/png;base64,AAAA",
+    ]);
+  });
+
   it.each([[{ first: "Quanta" }], [7], [["Quanta"]]])(
     "refuses a nativeCurrency name of %j",
     async (name) => {
@@ -95,4 +116,54 @@ describe("wallet_addQRLChain optional fields", () => {
       expect(result.proceedError?.code).toBe(-32602);
     },
   );
+});
+
+describe("the wallet's own chain form (CIPH-QRLWEXT-19)", () => {
+  const formChain = {
+    ...validRequest,
+    defaultRpcUrl: "https://rpc.example/rpc",
+    defaultBlockExplorerUrl: "https://explorer.example",
+    defaultIconUrl: "",
+    isTestnet: false,
+    isCustomChain: true,
+  };
+  const checkForm = (overrides: Record<string, unknown>) =>
+    checkWalletAddQrlChainParams({ ...formChain, ...overrides } as never, true);
+
+  it("accepts a chain whose RPC URLs and default all pass the URL policy", async () => {
+    expect((await checkForm({})).canProceed).toBe(true);
+  });
+
+  it("accepts a default that differs from its list entry only in normalisation", async () => {
+    expect(
+      (
+        await checkForm({
+          rpcUrls: ["http://127.0.0.1:8545"],
+          defaultRpcUrl: "http://127.0.0.1:8545/",
+        })
+      ).canProceed,
+    ).toBe(true);
+  });
+
+  it.each(["http://rpc.example/rpc", "https://user:pw@rpc.example/rpc", "ws://localhost/rpc"])(
+    "refuses a list with %s in it, even beside an acceptable URL",
+    async (url) => {
+      const result = await checkForm({
+        rpcUrls: ["https://rpc.example/rpc", url],
+      });
+      expect(result.canProceed).toBe(false);
+      expect(result.proceedError?.code).toBe(-32602);
+    },
+  );
+
+  it.each([
+    ["is not acceptable", "http://rpc.example/rpc"],
+    ["is not one of the RPC URLs", "https://other.example/rpc"],
+    ["is empty", ""],
+    ["is missing", undefined],
+  ])("refuses a default RPC URL that %s", async (_label, defaultRpcUrl) => {
+    const result = await checkForm({ defaultRpcUrl });
+    expect(result.canProceed).toBe(false);
+    expect(result.proceedError?.message).toContain("default RPC url");
+  });
 });

@@ -81,6 +81,8 @@ vi.mock("webextension-polyfill", () => ({
       },
     },
     runtime: {
+      id: "test-wallet",
+      getURL: (path: string) => `chrome-extension://test-wallet/${path}`,
       onMessage: { addListener: vi.fn() },
       sendMessage: vi.fn(() => Promise.resolve()),
       connect: vi.fn(() => ({
@@ -155,15 +157,15 @@ async function advanceAndFireAlarms(ms: number): Promise<number> {
 
 /** Simulate sending a message through the lockManagerListener (like the popup does). */
 async function sendMessage(name: string, data?: any) {
-  return LockManager.lockManagerListener({ name, data });
+  return LockManager.lockManagerListener(
+    { name, data },
+    { id: "test-wallet", url: "chrome-extension://test-wallet/index.html" },
+  );
 }
 
 async function unlockWallet() {
   // Mirror a real unlock (lockStore.unlock): send the password alongside
-  // the keys, not just the bare keys array. GET_WALLET_PASSWORD now fails
-  // closed when the password was never set, so a scenario that later
-  // exercises that message needs a wallet that was actually "unlocked
-  // with a password", not just holding decrypted keys.
+  // the keys, not just the bare keys array.
   return sendMessage(LOCK_MANAGER_MESSAGES.SET_DECRYPTED_KEYS, {
     keys: MOCK_KEYS,
     walletPassword: "correct horse battery staple",
@@ -251,8 +253,8 @@ describe("Auto-lock integration scenarios", () => {
       expect(await checkLocked()).toBe(false);
 
       // Activity at 10 min: sends a USER_ACTIVITY ping (a read like
-      // GET_WALLET_PASSWORD is no longer treated as activity; see the
-      // auto-lock activity allow-list).
+      // GET_DECRYPTED_KEYS is not treated as activity; see the auto-lock
+      // activity allow-list).
       // This triggers the activity reset in lockManagerListener
       await sendMessage(LOCK_MANAGER_MESSAGES.USER_ACTIVITY);
       // The alarm was recreated with fresh 15 minutes from now
@@ -300,7 +302,6 @@ describe("Auto-lock integration scenarios", () => {
         expect(await checkLocked()).toBe(false);
         await sendMessage(LOCK_MANAGER_MESSAGES.IS_LOCKED);
         await sendMessage(LOCK_MANAGER_MESSAGES.GET_DECRYPTED_KEYS);
-        await sendMessage(LOCK_MANAGER_MESSAGES.GET_WALLET_PASSWORD);
       }
       // 12 minutes of reads have passed; still well inside the original,
       // never-postponed 15-minute window.
@@ -308,6 +309,27 @@ describe("Auto-lock integration scenarios", () => {
 
       // 3 more minutes (15 total from unlockWallet(), none of it reset by
       // the reads above): the original alarm fires on schedule.
+      const fired = await advanceAndFireAlarms(minutes(3) + 1);
+      expect(fired).toBeGreaterThanOrEqual(1);
+      expect(await checkLocked()).toBe(true);
+    });
+    it("should still lock on schedule while export-password guesses keep arriving", async () => {
+      await unlockWallet();
+
+      // A seed-export request every 3 minutes, each with a wrong password.
+      // Guessing the password is not user activity: none of these postpone
+      // the auto-lock timer set by unlockWallet() above.
+      for (let i = 0; i < 4; i++) {
+        await advanceAndFireAlarms(minutes(3));
+        expect(await checkLocked()).toBe(false);
+        const answer = await sendMessage(
+          LOCK_MANAGER_MESSAGES.VERIFY_PASSWORD_AND_GET_SEED,
+          { address: MOCK_KEYS[0].address, password: `guess ${String(i)}` },
+        );
+        expect(answer).toEqual({ verified: false });
+      }
+      expect(await checkLocked()).toBe(false);
+
       const fired = await advanceAndFireAlarms(minutes(3) + 1);
       expect(fired).toBeGreaterThanOrEqual(1);
       expect(await checkLocked()).toBe(true);

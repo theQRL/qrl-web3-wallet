@@ -30,6 +30,7 @@ import { Label } from "@/components/UI/Label";
 import MnemonicWordListing from "@/components/QrlWeb3Wallet/ScreenLoader/Wallet/Body/CreateAccount/MnemonicDisplay/MnemonicWordListing/MnemonicWordListing";
 import { getHexSeedFromMnemonic } from "@/functions/getHexSeedFromMnemonic";
 import { useStore } from "@/stores/store";
+import FullAddress from "@/components/QrlWeb3Wallet/ScreenLoader/Shared/FullAddress/FullAddress";
 import { WalletFileDialog } from "@/components/QrlWeb3Wallet/ScreenLoader/Shared/WalletFile";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { TFunction } from "i18next";
@@ -81,6 +82,14 @@ const AddOrImportAccount = observer(
     const [addedAccount, setAddedAccount] = useState<
       Web3BaseWalletAccount | undefined
     >();
+    // The account the typed mnemonic phrases give, shown for confirmation
+    // and not stored yet. The mnemonic has no checksum: one wrong word that
+    // is in the word list gives another, valid account. See
+    // CIPH-QRLWEXT-33.
+    const [pendingAccount, setPendingAccount] = useState<
+      Web3BaseWalletAccount | undefined
+    >();
+    const [confirming, setConfirming] = useState(false);
 
     const form = useForm<z.infer<typeof FormSchema>>({
       resolver: zodResolver(FormSchema),
@@ -124,9 +133,8 @@ const AddOrImportAccount = observer(
           getHexSeedFromMnemonic(formData.mnemonicPhrases.trim()),
         );
         if (account) {
-          await onImportAccount(account);
-          setOpen(false);
-          form.reset();
+          // Nothing is stored yet: the derived address is shown first.
+          setPendingAccount(account);
         } else {
           control.setError("mnemonicPhrases", {
             message: t("onboarding.account.importError"),
@@ -136,6 +144,24 @@ const AddOrImportAccount = observer(
         control.setError("mnemonicPhrases", {
           message: t("onboarding.account.importMnemonicError", { error: String(error) }),
         });
+      }
+    }
+
+    async function onConfirmImport() {
+      if (!pendingAccount || confirming) return;
+      setConfirming(true);
+      try {
+        await onImportAccount(pendingAccount);
+        setOpen(false);
+        setPendingAccount(undefined);
+        form.reset();
+      } catch (error) {
+        setPendingAccount(undefined);
+        control.setError("mnemonicPhrases", {
+          message: t("onboarding.account.importMnemonicError", { error: String(error) }),
+        });
+      } finally {
+        setConfirming(false);
       }
     }
 
@@ -239,13 +265,21 @@ const AddOrImportAccount = observer(
                   name="importAccountForm"
                   aria-label="importAccountForm"
                 >
-                  <Dialog open={open} onOpenChange={setOpen}>
+                  <Dialog
+                    open={open}
+                    onOpenChange={(next) => {
+                      if (confirming) return;
+                      setPendingAccount(undefined);
+                      setOpen(next);
+                    }}
+                  >
                     <Button
                       className="w-full"
                       type="button"
                       disabled={creating}
                       onClick={() => {
                         form.reset();
+                        setPendingAccount(undefined);
                         setOpen(true);
                       }}
                     >
@@ -256,6 +290,41 @@ const AddOrImportAccount = observer(
                       <DialogHeader className="text-left">
                         <DialogTitle>{t("onboarding.account.importDialogTitle")}</DialogTitle>
                       </DialogHeader>
+                      {pendingAccount ? (
+                        <>
+                          <DialogDescription>
+                            {t("importAccount.confirmDescription")}
+                          </DialogDescription>
+                          <FullAddress
+                            address={pendingAccount.address}
+                            className="font-mono text-xs"
+                          />
+                          <DialogFooter className="flex flex-row gap-2">
+                            <Button
+                              className="w-full"
+                              type="button"
+                              variant="outline"
+                              disabled={confirming}
+                              onClick={() => {
+                                setPendingAccount(undefined);
+                              }}
+                            >
+                              <Undo className="mr-2 h-4 w-4" />
+                              {t("importAccount.confirmBack")}
+                            </Button>
+                            <Button
+                              className="w-full"
+                              type="button"
+                              disabled={confirming}
+                              onClick={() => void onConfirmImport()}
+                            >
+                              <Download className="mr-2 h-4 w-4" />
+                              {t("importAccount.confirmButton")}
+                            </Button>
+                          </DialogFooter>
+                        </>
+                      ) : (
+                        <>
                       <FormField
                         control={control}
                         name="mnemonicPhrases"
@@ -267,6 +336,9 @@ const AddOrImportAccount = observer(
                                 {...field}
                                 aria-label={field.name}
                                 autoComplete="off"
+                                autoCorrect="off"
+                                autoCapitalize="off"
+                                spellCheck={false}
                                 disabled={isSubmitting}
                                 placeholder={t("onboarding.account.importPlaceholder")}
                                 type="text"
@@ -303,6 +375,8 @@ const AddOrImportAccount = observer(
                           {t("onboarding.account.importSubmit")}
                         </Button>
                       </DialogFooter>
+                        </>
+                      )}
                     </DialogContent>
                   </Dialog>
                 </form>

@@ -23,8 +23,9 @@ describe("DAppRequestWebsite", () => {
   it("should render the dapp request website component", () => {
     renderComponent();
 
-    expect(screen.getByText("http://localhost")).toBeInTheDocument();
-    expect(screen.getByText("Mocked Page Title")).toBeInTheDocument();
+    // Who is asking is shown once, above every approval, by
+    // DAppRequestOrigin; this card holds the details of the request.
+    expect(screen.queryByText("http://localhost")).not.toBeInTheDocument();
     expect(screen.getByText("Mocked DApp Request Feature")).toBeInTheDocument();
   });
 });

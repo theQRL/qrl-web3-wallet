@@ -14,15 +14,48 @@ The pre-built extension is published as a `.zip` on every tagged release. To ins
 
 1. Open the [latest release](https://github.com/theQRL/qrl-web3-wallet/releases/latest) page.
 2. Under **Assets**, download `qrl-web3-wallet-chrome-vX.Y.Z.zip`.
-3. Unzip the file. You'll get a folder named `qrl-web3-wallet-chrome-vX.Y.Z/`.
-4. Open Chrome and navigate to `chrome://extensions`.
-5. Toggle **Developer mode** on (top-right).
-6. Click **Load unpacked** and select the unzipped folder from step 3.
-7. The QRL Web3 Wallet icon appears in your browser toolbar and can be pinned for easy access.
+3. Verify the download before you open it: follow [Verify the download](#verify-the-download) below. Do not unzip or load a file that fails the check.
+4. Unzip the file. You'll get a folder named `qrl-web3-wallet-chrome-vX.Y.Z/`.
+5. Open Chrome and navigate to `chrome://extensions`.
+6. Toggle **Developer mode** on (top-right).
+7. Click **Load unpacked** and select the unzipped folder from step 4.
+8. The QRL Web3 Wallet icon appears in your browser toolbar and can be pinned for easy access.
 
 The same flow works on Brave, Edge, Vivaldi, and other Chromium-based browsers. Firefox is not currently supported.
 
-> Releases are tagged, built and attested by the project's release pipeline, which also publishes a `.sha256` checksum next to the zip. You can verify a download with `gh attestation verify <zip> --repo theQRL/qrl-web3-wallet`. Always download from the official `theQRL/qrl-web3-wallet` GitHub releases page. **Never** download or install from a third-party mirror.
+Always download from the official `theQRL/qrl-web3-wallet` GitHub releases page. **Never** download or install from a third-party mirror.
+
+### Verify the download
+
+Releases are tagged, built and attested by the project's release pipeline. Before you unzip the file (step 3 above), check with the [GitHub CLI](https://cli.github.com/) that it was built by this repository's release workflow from the tag you expect. Replace `1.1.1` in both places with the version you downloaded:
+
+```sh
+gh attestation verify qrl-web3-wallet-chrome-v1.1.1.zip \
+  --repo theQRL/qrl-web3-wallet \
+  --source-ref refs/tags/v1.1.1 \
+  --signer-workflow theQRL/qrl-web3-wallet/.github/workflows/release-artifact.yml
+```
+
+The command must exit with status 0. Use all three flags:
+
+- `--repo` accepts only an attestation issued for this repository.
+- `--source-ref` accepts only a build of that release tag, not of a branch or another tag.
+- `--signer-workflow` accepts only an attestation signed by `release-artifact.yml`, not by another workflow in the repository.
+
+The `.sha256` file published next to the zip detects a damaged download (`sha256sum -c qrl-web3-wallet-chrome-v1.1.1.zip.sha256`). It is stored beside the zip, so it does not show where the file came from; the attestation does.
+
+### Updates
+
+An extension installed with **Load unpacked** is not updated by the browser. The wallet asks the GitHub releases API once a day whether a newer version exists and shows a notice when one does. It does not download or install anything.
+
+To update:
+
+1. Export a backup first (**Settings → Data → Export Backup**) and make sure you have your recovery words or wallet files.
+2. Download the new zip and verify it as above.
+3. Replace the contents of the folder you loaded originally with the contents of the new unzipped folder.
+4. Open `chrome://extensions` and press the reload icon on the QRL Web3 Wallet entry.
+
+Keep the same folder. The browser identifies an unpacked extension by the path of its folder and stores the wallet's data under that identity, so loading the new version from a different folder starts with an empty wallet beside the old one.
 
 > [!WARNING]
 > **Seeing a "Manifest file is missing or unreadable" error?**

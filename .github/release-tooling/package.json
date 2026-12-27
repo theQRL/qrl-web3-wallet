@@ -1,0 +1,13 @@
+{
+  "name": "qrl-web3-wallet-release-tooling",
+  "description": "Pinned semantic-release toolchain for .github/workflows/release.yml. Installed with `npm ci --ignore-scripts`; never bundled into the extension.",
+  "private": true,
+  "version": "0.0.0",
+  "dependencies": {
+    "@semantic-release/changelog": "6.0.3",
+    "@semantic-release/exec": "6.0.3",
+    "@semantic-release/git": "10.0.1",
+    "conventional-changelog-conventionalcommits": "8.0.0",
+    "semantic-release": "24.2.9"
+  }
+}

@@ -1,0 +1,58 @@
+# Scheduled version updates. Security updates are enabled separately in the
+# repository settings and are not limited by the schedule or the cooldown.
+# CIPH-QRLWEXT-27.
+#
+# Minor and patch updates arrive as one grouped pull request per ecosystem a
+# week. A major update gets its own pull request so it can be reviewed, and
+# deferred, on its own.
+
+version: 2
+
+updates:
+  # The wallet: everything in package.json / package-lock.json.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    # Leave a new release on the registry for a week before proposing it.
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 10
+    groups:
+      # Packages bundled into the extension. Reviewed as shipped code.
+      runtime-minor-patch:
+        dependency-type: production
+        update-types: [minor, patch]
+      # Build, lint and test tooling.
+      tooling-minor-patch:
+        dependency-type: development
+        update-types: [minor, patch]
+
+  # The pinned semantic-release toolchain used by release.yml. It runs with
+  # the key that can push to main, so its lockfile is kept current too.
+  - package-ecosystem: npm
+    directory: /.github/release-tooling
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      release-tooling:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  # Actions in .github/workflows. Dependabot keeps the commit-SHA pin and
+  # updates the version comment beside it.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+        update-types: [minor, patch]

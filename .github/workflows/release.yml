@@ -4,28 +4,59 @@ name: Release
 # `release-artifact.yml` on the new tag to build, attest and upload the Chrome
 # extension zip to the resulting GitHub Release.
 #
+# semantic-release creates the GitHub Release as a *draft* (`draftRelease` in
+# .releaserc.json). `release-artifact.yml` uploads the zip to the draft and
+# only then publishes it, so the release is complete at the moment it becomes
+# public and the repository's "immutable releases" setting can be on: an
+# immutable release accepts no asset after it is published. CIPH-QRLWEXT-6.
+#
 # This package is `"private": true` and is *not* published to npm. No
 # `@semantic-release/npm` plugin is configured. The release artifact is the
 # Chrome extension zip uploaded by `release-artifact.yml`.
 #
-# CI (lint/test/build) runs separately via `ci.yml` on push and pull_request.
+# Order: `ci` (lint, test, build of the pushed commit) must pass before
+# `release` tags anything, so a red tree is never tagged or published.
+# CIPH-QRLWEXT-38.
 
 on:
   push:
     branches: [main, master]
 
+# A newer run waits for this one; it never cancels it (see the release job).
+# The group name must differ from `<workflow name>-<ref>`: `ci.yml`, called
+# below, builds its own group from the *caller's* workflow name and ref, and
+# two groups of the same name in one run would deadlock it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: release-pipeline-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
+  ci:
+    name: CI
+    if: github.repository == 'theQRL/qrl-web3-wallet'
+    permissions:
+      contents: read # check out the repository
+    uses: ./.github/workflows/ci.yml
+
   release:
     name: Release
     runs-on: ubuntu-latest
+    needs: ci
     if: github.event_name == 'push' && github.repository == 'theQRL/qrl-web3-wallet'
+    # The job pushes a commit and a tag. A run cancelled between the push and
+    # the GitHub Release would leave a tag with no release or artifact, so a
+    # newer run waits for this one instead of cancelling it. CIPH-QRLWEXT-38.
+    concurrency:
+      group: semantic-release-${{ github.ref }}
+      cancel-in-progress: false
+    # BYPASS_SSH_KEY is a secret of this environment, not of the repository.
+    # The environment is limited to the `main` branch and has a required
+    # reviewer (repository settings), so no other workflow, branch or job can
+    # read the key. CIPH-QRLWEXT-5.
+    environment: release
     permissions:
       contents: write # push release commits and tags via semantic-release
       issues: write # semantic-release opens issues for release failures
@@ -44,44 +75,95 @@ jobs:
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e  # v6.4.0
         with:
           node-version: '22.x'
+          # No dependency cache: this job holds the push key.
+          package-manager-cache: false
 
       - name: Get current version (before semantic-release)
         id: version-before
         run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
 
-      - name: Setup SSH Agent
-        uses: webfactory/ssh-agent@a6f90b1f127823b31d4d4a8d96047790581349bd  # v0.9.1
-        with:
-          ssh-private-key: ${{ secrets.BYPASS_SSH_KEY }}
+      # The release tooling (semantic-release, its plugins and everything
+      # below them, about 500 packages) is installed from a committed
+      # lockfile, with every tarball checked against its recorded hash and no
+      # install script run. Nothing is resolved at run time. No secret and no
+      # ssh-agent exists yet when this step runs. To change a version, edit
+      # .github/release-tooling/package.json and regenerate the lockfile there
+      # (`npm install --package-lock-only --ignore-scripts`).
+      # CIPH-QRLWEXT-5, CIPH-QRLW326-12.
+      - name: Install release tooling from the lockfile
+        working-directory: .github/release-tooling
+        run: npm ci --ignore-scripts --no-audit --no-fund
 
       - name: Configure Git for SSH
         run: |
           mkdir -p ~/.ssh
-          ssh-keyscan github.com >> ~/.ssh/known_hosts
+          chmod 700 ~/.ssh
+          # GitHub's published SSH host keys, pinned here instead of trusting
+          # whatever `ssh-keyscan` is served at run time. Source:
+          # https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints
+          # (also `GET https://api.github.com/meta`, field `ssh_keys`).
+          # If GitHub rotates a key the push fails closed; update the lines
+          # below from that page. CIPH-QRLWEXT-38.
+          cat > ~/.ssh/known_hosts <<'KNOWN_HOSTS'
+          github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+          github.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=
+          github.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk=
+          KNOWN_HOSTS
+          chmod 600 ~/.ssh/known_hosts
+          printf 'Host github.com\n  StrictHostKeyChecking yes\n  UserKnownHostsFile ~/.ssh/known_hosts\n' > ~/.ssh/config
+          chmod 600 ~/.ssh/config
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
           git config --global url."git@github.com:".insteadOf "https://github.com/"
           git remote set-url origin "git@github.com:${GITHUB_REPOSITORY}.git"
 
-      - name: Semantic Release (version, changelog, GitHub release)
+      # The deploy key goes into an ssh-agent on a private socket. The socket
+      # path is not exported to the job: only the next step, the one that
+      # pushes, is given it. The key material itself is in this step's
+      # environment alone and is never in the environment of the release
+      # tooling. The agent drops the key after 15 minutes and is killed at the
+      # end of the job. CIPH-QRLWEXT-5.
+      - name: Load the deploy key into a step-scoped ssh-agent
+        env:
+          BYPASS_SSH_KEY: ${{ secrets.BYPASS_SSH_KEY }}
+          AGENT_SOCK: ${{ runner.temp }}/release-agent.sock
+          AGENT_PID_FILE: ${{ runner.temp }}/release-agent.pid
+        run: |
+          if [ -z "$BYPASS_SSH_KEY" ]; then
+            echo "::error::BYPASS_SSH_KEY is not available to the release environment"
+            exit 1
+          fi
+          eval "$(ssh-agent -a "$AGENT_SOCK")" > /dev/null
+          echo "$SSH_AGENT_PID" > "$AGENT_PID_FILE"
+          printf '%s\n' "$BYPASS_SSH_KEY" | tr -d '\r' | ssh-add -q -t 900 -
+
+      - name: Semantic Release (version, changelog, draft GitHub release)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GIT_AUTHOR_NAME: github-actions[bot]
           GIT_AUTHOR_EMAIL: github-actions[bot]@users.noreply.github.com
           GIT_COMMITTER_NAME: github-actions[bot]
           GIT_COMMITTER_EMAIL: github-actions[bot]@users.noreply.github.com
+          SSH_AUTH_SOCK: ${{ runner.temp }}/release-agent.sock
         run: |
-          # Exact versions, not major ranges. These run with `contents: write`
-          # and the branch-protection bypass key in the ssh-agent, so a malicious
-          # publish inside a `^` range would gain push access to main.
-          # CIPH-QRLW326-12.
-          npx --yes \
-            -p semantic-release@24.2.9 \
-            -p @semantic-release/changelog@6.0.3 \
-            -p @semantic-release/exec@6.0.3 \
-            -p @semantic-release/git@10.0.1 \
-            -p conventional-changelog-conventionalcommits@8.0.0 \
-            semantic-release --repository-url "git@github.com:${GITHUB_REPOSITORY}.git"
+          # The binary installed by `npm ci` above, run by path: nothing can
+          # be downloaded here. (`npx --prefix` is avoided because it exports
+          # npm_config_prefix, which would point the `npm version` call in
+          # .releaserc.json at the tooling package instead of the wallet's.)
+          "${GITHUB_WORKSPACE}/.github/release-tooling/node_modules/.bin/semantic-release" \
+            --repository-url "git@github.com:${GITHUB_REPOSITORY}.git"
+
+      - name: Stop the ssh-agent
+        if: always()
+        env:
+          AGENT_SOCK: ${{ runner.temp }}/release-agent.sock
+          AGENT_PID_FILE: ${{ runner.temp }}/release-agent.pid
+        run: |
+          if [ -f "$AGENT_PID_FILE" ]; then
+            SSH_AUTH_SOCK="$AGENT_SOCK" ssh-add -D 2> /dev/null || true
+            kill "$(cat "$AGENT_PID_FILE")" 2> /dev/null || true
+            rm -f "$AGENT_PID_FILE" "$AGENT_SOCK"
+          fi
 
       - name: Check if release happened
         id: check-release
@@ -109,6 +191,8 @@ jobs:
       # Build, attest and upload in a workflow run for the released tag, so the
       # provenance names the release commit rather than the commit that
       # triggered this run. See release-artifact.yml for why it is dispatched.
+      # That run also publishes the draft release; until it succeeds the
+      # release stays a draft and is not public.
       - name: Start release-artifact.yml on the released tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

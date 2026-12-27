@@ -17,6 +17,14 @@ import {
 import { Input } from "@/components/UI/Input";
 import { Label } from "@/components/UI/Label";
 import { NFT_UNITS_OF_GAS, QRC_721_CONTRACT_ABI } from "@/constants/nftToken";
+import { getOptimalGasFee } from "@/functions/getOptimalGasFee";
+import {
+  FeeGuardError,
+  type FeeGuardErrorCode,
+  type FeeQuote,
+  type FeeSigningOptions,
+  planckToQuantaText,
+} from "@/functions/transactionFeeGuard";
 import { ROUTES } from "@/router/router";
 import { useStore } from "@/stores/store";
 import type { TransactionHistoryEntry } from "@/types/transactionHistory";
@@ -54,6 +62,14 @@ const createFormSchema = (t: TFunction) =>
         message: t("validation.addressInvalid"),
         path: ["receiverAddress"],
       },
+    )
+    // Nobody holds the key of the zero address: what is sent there is lost.
+    .refine(
+      (fields) => !AddressUtil.isZeroAddress(fields.receiverAddress),
+      {
+        message: t("validation.zeroAddress"),
+        path: ["receiverAddress"],
+      },
     );
 
 const NFTTransfer = observer(() => {
@@ -70,7 +86,9 @@ const NFTTransfer = observer(() => {
     fetchAccounts,
     sendRawTransaction,
     qrlInstance,
-    getGasFeeData,
+    getSigningChainId,
+    getSigningFees,
+    getNftTransferFeeQuote,
   } = qrlStore;
   const { accountAddress } = activeAccount;
 
@@ -85,6 +103,28 @@ const NFTTransfer = observer(() => {
   const [resolvedName, setResolvedName] = useState<string | null>(null);
   const [qrnsResolving, setQrnsResolving] = useState(false);
   const [qrnsError, setQrnsError] = useState<string | null>(null);
+  // The fee displayed for the transfer and the values behind it: those
+  // values are the ones signed.
+  const [feeEstimate, setFeeEstimate] = useState<{
+    quote?: FeeQuote;
+    fee: string;
+    isLoading: boolean;
+    error: string;
+  }>({ fee: "", isLoading: false, error: "" });
+  const [feeRefreshKey, setFeeRefreshKey] = useState(0);
+  // Why nothing was signed and the fee is fetched again. Not an error of
+  // the receiver field: that would keep the form invalid, and sending
+  // disabled, after the new fee is displayed.
+  const [feeRefreshMessage, setFeeRefreshMessage] = useState("");
+  // The total fee, in planck, the user was shown as unusually high. Sending
+  // again confirms a fee up to this figure, and nothing above it.
+  const [highFeeToConfirm, setHighFeeToConfirm] = useState<
+    bigint | undefined
+  >();
+  const feeSigningOptions = (): FeeSigningOptions => ({
+    feeQuote: feeEstimate.quote,
+    confirmedMaxFee: highFeeToConfirm,
+  });
 
   const { prefix, addressSplit } = StringUtil.getSplitAddress(contractAddress);
 
@@ -112,6 +152,9 @@ const NFTTransfer = observer(() => {
     maxPriorityFeePerGas?: string;
     gasLimit?: number;
     data?: string;
+    errorCode?: FeeGuardErrorCode;
+    refusedMaxFee?: string;
+    chainId?: string;
   };
 
   const signNftTransferWithLedger = async (
@@ -134,16 +177,24 @@ const NFTTransfer = observer(() => {
         BigInt(tokenId),
       );
       const encodedData = transferCall.encodeABI();
-      const { maxFeePerGas, maxPriorityFeePerGas } = await getGasFeeData();
+      // The chain ID of the wallet's stored active chain, never the node's
+      // answer; signing is refused when the node reports another one.
+      const chainId = await getSigningChainId();
+      // The fee values the form displayed, within the fee bound.
+      const { gasLimit, maxFeePerGas, maxPriorityFeePerGas } =
+        await getSigningFees(
+          feeEstimate.quote?.gasLimit ?? NFT_UNITS_OF_GAS,
+          undefined,
+          feeSigningOptions(),
+        );
       const nonce = await qrlInstance.getTransactionCount(accountAddress, "pending");
-      const chainId = await qrlInstance.getChainId();
 
-      const common = Common.custom({ chainId: Number(chainId) });
+      const common = Common.custom({ chainId: Number(BigInt(chainId)) });
       const txData = {
         nonce: `0x${(nonce ?? 0).toString(16)}`,
-        maxPriorityFeePerGas: `0x${Number(maxPriorityFeePerGas).toString(16)}`,
-        maxFeePerGas: `0x${Number(maxFeePerGas).toString(16)}`,
-        gasLimit: `0x${BigInt(NFT_UNITS_OF_GAS).toString(16)}`,
+        maxPriorityFeePerGas: `0x${maxPriorityFeePerGas.toString(16)}`,
+        maxFeePerGas: `0x${maxFeePerGas.toString(16)}`,
+        gasLimit: `0x${BigInt(gasLimit).toString(16)}`,
         to: contractAddress,
         value: "0x0",
         data: encodedData,
@@ -163,18 +214,27 @@ const NFTTransfer = observer(() => {
         nonce: Number(nonce),
         maxFeePerGas: maxFeePerGas.toString(),
         maxPriorityFeePerGas: maxPriorityFeePerGas.toString(),
-        gasLimit: NFT_UNITS_OF_GAS,
+        gasLimit,
         data: encodedData,
+        chainId,
       };
     } catch (error) {
       console.error("[NFTTransfer] Ledger signing failed:", error);
-      result.error = error instanceof Error ? error.message : String(error);
+      result = {
+        ...result,
+        error: error instanceof Error ? error.message : String(error),
+        ...(error instanceof FeeGuardError && {
+          errorCode: error.code,
+          refusedMaxFee: error.maxFee.toString(),
+        }),
+      };
     }
 
     return result;
   };
 
   async function onSubmit(formData: z.infer<typeof FormSchema>) {
+    setFeeRefreshMessage("");
     try {
       let receiver = formData.receiverAddress.trim();
       if (isQrnsName(receiver)) {
@@ -182,6 +242,22 @@ const NFTTransfer = observer(() => {
           return;
         }
         receiver = resolvedAddress;
+      }
+
+      // A name can resolve to the zero address; the field's own check only
+      // sees the name.
+      if (AddressUtil.isZeroAddress(receiver)) {
+        control.setError("receiverAddress", {
+          message: t("validation.zeroAddress"),
+        });
+        return;
+      }
+
+      // What is signed is the fee the form displayed.
+      if (!feeEstimate.quote) {
+        setFeeRefreshKey((key) => key + 1);
+        setFeeRefreshMessage(t("transfer.errorFeeNotDisplayed"));
+        return;
       }
 
       const isLedgerAccount = ledgerStore.isLedgerAccount(accountAddress);
@@ -193,6 +269,8 @@ const NFTTransfer = observer(() => {
             tokenId,
             await getAccountSeed(accountAddress),
             contractAddress,
+            undefined,
+            feeSigningOptions(),
           );
 
       const {
@@ -204,7 +282,23 @@ const NFTTransfer = observer(() => {
         maxPriorityFeePerGas,
         gasLimit,
         data,
+        errorCode,
+        refusedMaxFee,
       } = signResult;
+
+      if (errorCode === "FEE_ABOVE_BOUND" && refusedMaxFee) {
+        // Nothing was signed. The figure is shown, and sending again
+        // confirms a fee up to it.
+        setHighFeeToConfirm(BigInt(refusedMaxFee));
+        return;
+      }
+
+      if (errorCode === "FEE_CHANGED") {
+        // Nothing was signed. The new fee is fetched and shown.
+        setFeeRefreshKey((key) => key + 1);
+        setFeeRefreshMessage(t("transfer.errorFeeChanged"));
+        return;
+      }
 
       if (error) {
         control.setError("receiverAddress", {
@@ -220,7 +314,9 @@ const NFTTransfer = observer(() => {
         return;
       }
 
-      const { chainId } = await StorageUtil.getActiveBlockChain();
+      // Filed under the chain the transaction was signed for.
+      const chainId =
+        signResult.chainId ?? (await StorageUtil.getActiveBlockChain()).chainId;
       const historyEntry: TransactionHistoryEntry = {
         id: transactionHash,
         from: accountAddress,
@@ -342,6 +438,50 @@ const NFTTransfer = observer(() => {
     };
   }, [watchedReceiver]);
 
+  // The address the NFT would go to, once the field holds one.
+  const trimmedReceiver = (watchedReceiver ?? "").trim();
+  const feeReceiver = isQrnsName(trimmedReceiver)
+    ? resolvedName === trimmedReceiver
+      ? (resolvedAddress ?? "")
+      : ""
+    : AddressUtil.isQrlAddress(trimmedReceiver) &&
+        !AddressUtil.isZeroAddress(trimmedReceiver)
+      ? trimmedReceiver
+      : "";
+  useEffect(() => {
+    setFeeRefreshMessage("");
+  }, [feeReceiver]);
+  useEffect(() => {
+    setHighFeeToConfirm(undefined);
+    if (!feeReceiver || !contractAddress || !tokenId || !accountAddress) {
+      setFeeEstimate({ fee: "", isLoading: false, error: "" });
+      return;
+    }
+    let isStale = false;
+    setFeeEstimate({ fee: "", isLoading: true, error: "" });
+    getNftTransferFeeQuote(accountAddress, feeReceiver, tokenId, contractAddress)
+      .then(({ quote, fee }) => {
+        if (isStale) return;
+        setFeeEstimate({ quote, fee, isLoading: false, error: "" });
+      })
+      .catch((error: unknown) => {
+        if (isStale) return;
+        setFeeEstimate({
+          fee: "",
+          isLoading: false,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+    return () => {
+      isStale = true;
+    };
+  }, [feeReceiver, contractAddress, tokenId, accountAddress, feeRefreshKey]);
+
+  // An NFT sent to its own collection contract is, as a rule, lost.
+  const isReceiverNftContract =
+    !!feeReceiver &&
+    AddressUtil.isSameQrlAddress(feeReceiver, contractAddress);
+
   const [imageError, setImageError] = useState(false);
 
   // A page reopened by RouteMonitor has no route state to say which NFT.
@@ -442,10 +582,48 @@ const NFTTransfer = observer(() => {
                     {qrnsError && !qrnsResolving && (
                       <p className="text-xs text-destructive">{qrnsError}</p>
                     )}
+                    {isReceiverNftContract && (
+                      <p
+                        role="alert"
+                        className="text-xs font-medium text-amber-500"
+                      >
+                        {t("nft.warningReceiverIsContract")}
+                      </p>
+                    )}
                     <FormMessage />
                   </FormItem>
                 )}
               />
+              {feeReceiver && (
+                <div className="text-xs text-muted-foreground">
+                  {feeEstimate.isLoading ? (
+                    <span className="flex items-center gap-1">
+                      <Loader className="h-3 w-3 animate-spin" />
+                      {t("gasFee.estimating")}
+                    </span>
+                  ) : feeEstimate.error ? (
+                    <span className="text-destructive">
+                      {t("nft.feeUnavailable", { error: feeEstimate.error })}
+                    </span>
+                  ) : feeEstimate.fee ? (
+                    t("gasFee.estimated", {
+                      amount: getOptimalGasFee(feeEstimate.fee),
+                    })
+                  ) : null}
+                </div>
+              )}
+              {feeRefreshMessage && (
+                <p role="alert" className="text-sm font-medium text-destructive">
+                  {feeRefreshMessage}
+                </p>
+              )}
+              {highFeeToConfirm !== undefined && (
+                <p role="alert" className="text-sm font-medium text-destructive">
+                  {t("transfer.highFeeConfirm", {
+                    fee: planckToQuantaText(highFeeToConfirm),
+                  })}
+                </p>
+              )}
             </CardContent>
             <CardFooter className="gap-4">
               <Button

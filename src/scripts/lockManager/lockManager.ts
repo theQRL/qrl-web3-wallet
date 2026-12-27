@@ -2,6 +2,7 @@ import StorageUtil, { LockState } from "@/utilities/storageUtil";
 import type { TransactionHistoryEntry } from "@/types/transactionHistory";
 import { Bytes, KeyStore } from "@theqrl/web3";
 import { decrypt, encrypt } from "./keystore";
+import { KeystoreKdfMemoryError } from "./kdfFailure";
 import { getMnemonicFromHexSeed } from "@/functions/getMnemonicFromHexSeed";
 import { EXTENSION_MESSAGES } from "../constants/streamConstants";
 import browser from "webextension-polyfill";
@@ -24,9 +25,28 @@ type MessageType = {
 export const SESSION_KEYS_STORAGE_KEY = "_LM_CACHED_KEYS";
 export const KEEP_ALIVE_SESSION_KEY = "keepAlive";
 
+// ENCRYPT_ACCOUNT payload. The password is given for the first account of a
+// new wallet only, where it becomes the wallet's password. Every later
+// account is stored under the copy this worker holds from the unlock; a
+// window neither receives that copy nor has to send one. See
+// CIPH-QRLWEXT-24.
 export type EncryptAccountType = {
   seed: Bytes;
+  password?: string;
+};
+
+// VERIFY_PASSWORD_AND_GET_SEED payload: the account whose seed is asked for,
+// and the wallet password as the user typed it into the export prompt.
+export type VerifyPasswordAndGetSeedPayload = {
+  address: string;
   password: string;
+};
+
+// Its answer. The seed is present only when the typed password decrypted
+// that account's stored keystore.
+export type VerifyPasswordAndGetSeedResult = {
+  verified: boolean;
+  seed?: string;
 };
 
 // REPLACE_KEYSTORES payload. With `expected`, the stored list is replaced
@@ -68,7 +88,10 @@ export const LOCK_MANAGER_MESSAGES = {
   UNLOCK: "LOCK_MANAGER_UNLOCK",
   LOCK_MANAGER_KEEP_LIVE: "LOCK_MANAGER_KEEP_LIVE",
   GET_DECRYPTED_KEYS: "GET_DECRYPTED_KEYS",
-  GET_WALLET_PASSWORD: "GET_WALLET_PASSWORD",
+  // The export prompt: the worker decrypts the account's stored keystore
+  // with the typed password and releases the seed only when that succeeds.
+  // There is no message that returns the wallet password itself.
+  VERIFY_PASSWORD_AND_GET_SEED: "LOCK_MANAGER_VERIFY_PASSWORD_AND_GET_SEED",
   SET_DECRYPTED_KEYS: "SET_DECRYPTED_KEYS",
   // An open window offers the keys it still holds to a worker that has
   // none, to carry an unlocked wallet over a restart of the worker. A
@@ -97,6 +120,12 @@ export const LOCK_MANAGER_MESSAGES = {
 export const LOCK_CLEANUP_FAILED =
   "The wallet is locked, but a cleanup step failed";
 
+// The errors of a request that needs an unlocked session, or the password
+// of one. The windows tell them from a failed write; see LockStore.
+export const WALLET_LOCKED_MESSAGE = "QRL Web3 Wallet is locked";
+export const WALLET_PASSWORD_UNAVAILABLE_MESSAGE =
+  "QRL Web3 Wallet password is unavailable";
+
 export const OUTDATED_STORAGE_MESSAGE =
   "QRL Web3 Wallet needs a fresh wallet before it can be used. Open the extension to continue.";
 
@@ -109,6 +138,10 @@ export const OUTDATED_STORAGE_MESSAGE =
 const AUTO_LOCK_ACTIVITY_MESSAGE_NAMES: ReadonlySet<string> = new Set([
   LOCK_MANAGER_MESSAGES.SET_DECRYPTED_KEYS,
   LOCK_MANAGER_MESSAGES.ENCRYPT_ACCOUNT,
+  // VERIFY_PASSWORD_AND_GET_SEED is deliberately not here: a page that
+  // guesses the export password must not keep the wallet unlocked with its
+  // guesses. The export prompt's own typing and clicks arrive as
+  // USER_ACTIVITY.
   LOCK_MANAGER_MESSAGES.UPDATE_AUTO_LOCK,
   LOCK_MANAGER_MESSAGES.USER_ACTIVITY,
 ]);
@@ -123,8 +156,9 @@ const AUTO_LOCK_ACTIVITY_MESSAGE_NAMES: ReadonlySet<string> = new Set([
  */
 class LockManager {
   private static decryptedKeys?: DecryptedKeyType[];
-  // Held in memory only — never written to session storage. Separating the
-  // password from `decryptedKeys` reduces blast radius if either store leaks.
+  // Held in memory only — never written to session storage, and never
+  // returned to a window. Separating the password from `decryptedKeys`
+  // reduces blast radius if either store leaks.
   private static walletPassword?: string;
   // Counts the keystores this worker has stored since the last lock; see
   // isLocked.
@@ -202,7 +236,9 @@ class LockManager {
 
   static async startKeepAlive() {
     await browser.alarms.create(this.KEEP_ALIVE_ALARM, {
-      periodInMinutes: 0.4, // ~24 seconds — under Chrome's 30s kill threshold
+      // 30 seconds, the shortest period Chrome accepts: it raises anything
+      // lower to this (CIPH-QRLWEXT-39).
+      periodInMinutes: 0.5,
     });
   }
 
@@ -374,13 +410,13 @@ class LockManager {
       // A lock during the decryption ended the session it started in.
       if (session !== this.session) return false;
       this.walletPassword = normalisedPassword;
-      await this.setDecryptedKeys(
-        Array.from(
-          new Map(
-            decryptedKeys.map((item) => [item.address.toLowerCase(), item]),
-          ).values(),
-        ),
+      const keys = Array.from(
+        new Map(
+          decryptedKeys.map((item) => [item.address.toLowerCase(), item]),
+        ).values(),
       );
+      await this.setDecryptedKeys(keys);
+      await this.restoreAccountList(keys);
       return true;
     } catch {
       this.clearDecryptedKeys();
@@ -395,25 +431,29 @@ class LockManager {
   }> {
     const keystoreWrites = this.keystoreWrites;
     const keyStores = await StorageUtil.getKeystores();
-    const accounts = await StorageUtil.getAllAccounts();
     if (keystoreWrites !== this.keystoreWrites) {
       // encryptAccount stored a keystore while this read was under way. The
-      // lists above can predate it, and judging by them would take the first
+      // list above can predate it, and judging by it would take the first
       // account of a new wallet for "no wallet" and drop the session that
       // was set a moment ago. Read again.
       return this.isLocked();
     }
-    const hasPasswordSet = keyStores.length > 0 && accounts.length > 0;
-    // The popup writes the account list on its own, and at first start it
-    // can arrive after the keystore this worker has just stored. That is a
-    // wallet being set up, and its session stays.
-    const accountListPending = keyStores.length > 0 && this.keystoreWrites > 0;
-    if (!hasPasswordSet && !accountListPending) {
-      // Storage looks like a first-run / partial-reset state. Drop any
-      // in-memory keys but do NOT wipe persistent storage from a query
-      // path — the popup's onboarding flow will guide the user. An
-      // explicit factory-reset action lives in settings for intentional
-      // wipes.
+    // A stored keystore is a wallet, whether or not the account list has
+    // been written. The window writes that list on its own, after the
+    // keystore this worker stores for the first account; a window that went
+    // away in between leaves a keystore and no list. That wallet is
+    // unlocked with its password like any other, and the unlock writes the
+    // list again (see restoreAccountList). Judging by the list as well
+    // would offer the onboarding for it, where no account can be stored
+    // under any password. See CIPH-QRLWEXT-32.
+    const hasPasswordSet = keyStores.length > 0;
+    if (!hasPasswordSet) {
+      // No keystore: a first run, or storage that was cleared. Drop any
+      // in-memory keys, but do NOT wipe persistent storage from a query
+      // path; the onboarding guides the user from here. The wallet has no
+      // reset action of its own: stored data is removed only for a store
+      // of an earlier build (resetOutdatedStorage), or by removing the
+      // extension.
       this.clearDecryptedKeys();
       this.walletPassword = undefined;
     }
@@ -441,13 +481,59 @@ class LockManager {
     if (!Array.isArray(payload) && payload.walletPassword) {
       this.walletPassword = payload.walletPassword;
     }
-    await this.setDecryptedKeys(
-      Array.from(
-        new Map(
-          keys.map((item) => [item.address.toLowerCase(), item]),
-        ).values(),
-      ),
+    const uniqueKeys = Array.from(
+      new Map(keys.map((item) => [item.address.toLowerCase(), item])).values(),
     );
+    await this.setDecryptedKeys(uniqueKeys);
+    await this.restoreAccountList(uniqueKeys);
+  }
+
+  /**
+   * Writes the wallet's account list again when an unlock finds none: the
+   * addresses of the keys that were just decrypted, and those of the stored
+   * Ledger accounts. This is the wallet whose first-run page went away
+   * between the keystore and the account list (see isLocked). A list that
+   * holds anything is left alone, and so is an active account that is set.
+   * The two are looked at separately: a list that was written without its
+   * active account, because that write failed, gets one on the next unlock.
+   * Best effort: a failed write leaves the wallet unlocked, and the next
+   * unlock tries again.
+   */
+  private static async restoreAccountList(keys: DecryptedKeyType[]) {
+    try {
+      if (keys.length === 0) return;
+      const hasAccountList = (await StorageUtil.getAllAccounts()).length > 0;
+      if (hasAccountList && (await StorageUtil.getActiveAccount())) return;
+      const ledgerAccounts = await StorageUtil.getLedgerAccounts();
+      const addresses = Array.from(
+        new Map(
+          [
+            ...keys.map((key) => key.address),
+            ...ledgerAccounts.map((account) => account.address),
+          ].map((address) => [address.toLowerCase(), address]),
+        ).values(),
+      );
+      if (!hasAccountList) {
+        // The check is made again under the lock of the accounts record: a
+        // list another window wrote since the read above is kept as it is.
+        await StorageUtil.updateAllAccounts((accountList) =>
+          accountList.length > 0 ? accountList : addresses,
+        );
+      }
+      // The first account of the stored list that this unlock knows, so that
+      // the active account is always one of the list. The check for a stored
+      // selection and the write are one locked operation: a selection another
+      // window makes meanwhile is kept.
+      const known = new Set(addresses.map((address) => address.toLowerCase()));
+      await StorageUtil.setActiveAccountIfNone((accountList) =>
+        accountList.find((address) => known.has(address.toLowerCase())),
+      );
+    } catch (error) {
+      console.warn(
+        "QrlWeb3Wallet: the account list was not written again",
+        error,
+      );
+    }
   }
 
   /**
@@ -580,23 +666,46 @@ class LockManager {
     return { success: true };
   }
 
-  static async encryptAccount(accountData: EncryptAccountType) {
-    const { password: rawPassword, seed } = accountData;
-    const password = rawPassword.normalize("NFC");
+  /**
+   * The password a new account is stored under.
+   *
+   * For a wallet that exists it is the copy this worker holds from the
+   * unlock, and nothing else: the wallet must be unlocked, and a window
+   * does not send the password (nor can it ask for it). A password that is
+   * sent all the same must be the wallet's, as before. For the first
+   * account of a new wallet it is the password the onboarding sends.
+   */
+  private static async passwordForNewAccount(offered: unknown) {
+    const offeredPassword =
+      typeof offered === "string" ? offered.normalize("NFC") : "";
+    if ((await StorageUtil.getKeystores()).length > 0) {
+      const walletPassword = this.getWalletPassword();
+      if (offeredPassword && offeredPassword !== walletPassword) {
+        throw new Error(
+          "Refusing to store an account under a password that is not the wallet's",
+        );
+      }
+      return walletPassword;
+    }
     // Never persist a keystore under an empty password: the KDF accepts ""
     // and the ciphertext is then trivially recomputable from the cleartext
-    // salt stored beside it. Defence in depth behind getWalletPassword's own
-    // guard below, which is the path every caller is expected to use.
-    if (!password) {
+    // salt stored beside it.
+    if (!offeredPassword) {
       throw new Error("Refusing to encrypt an account without a password");
     }
+    return offeredPassword;
+  }
+
+  static async encryptAccount(accountData: EncryptAccountType) {
+    const { password: offeredPassword, seed } = accountData;
+    // Noted before the first await: a lock while the stored keystores are
+    // read ends this session too, and the first account of a new wallet is
+    // then stored with the wallet left locked.
     const session = this.session;
-    // Checked before the derivation is paid for, and once more below
-    // against the wallet as it is when the keystore is written.
-    this.assertWalletPassword(
-      (await StorageUtil.getKeystores()).length,
-      password,
-    );
+    const password = await this.passwordForNewAccount(offeredPassword);
+    // The password was checked above, before the derivation is paid for,
+    // and is checked once more below against the wallet as it is when the
+    // keystore is written.
     const encryptedKeyStore = await encrypt(seed, password);
     // The stored list is read after the derivation and written back in the
     // same step of the queue, so an account stored meanwhile, from this
@@ -670,25 +779,73 @@ class LockManager {
     await this.backupKeysToSession(session);
   }
 
+  /**
+   * The wallet password of the unlocked session, for this worker's own use
+   * (storing a new account). No message returns it to a window: see
+   * lockManagerListener and CIPH-QRLWEXT-24.
+   */
   static getWalletPassword() {
     // Force the locked-state error if keys are gone.
     this.getDecryptedKeys();
     // After a service-worker restart the decrypted keys self-heal from
     // session storage, but the password does not: it is held in memory
-    // only (see the field comment above). Returning "" here would let a
-    // caller silently encrypt a new account's keystore under an empty
-    // password. Fail closed: the caller asks the user to unlock again. No
-    // password is taken from a window; see restoreKeysFromPopup().
+    // only (see the field comment above). Using "" here would silently
+    // encrypt a new account's keystore under an empty password. Fail
+    // closed: the caller asks the user to unlock again. No password is
+    // taken from a window; see restoreKeysFromPopup().
     if (!this.walletPassword) {
-      throw new Error("QRL Web3 Wallet password is unavailable");
+      throw new Error(WALLET_PASSWORD_UNAVAILABLE_MESSAGE);
     }
     return this.walletPassword;
+  }
+
+  /**
+   * The export prompt. The wallet must be unlocked. The typed password is
+   * checked by decrypting the stored keystore of the account that is asked
+   * for, which costs one key derivation per attempt, and the seed is the
+   * one that decryption yields. A wrong password, or an address without a
+   * keystore, gets no seed. See CIPH-QRLWEXT-24.
+   */
+  static async verifyPasswordAndGetSeed(
+    payload: VerifyPasswordAndGetSeedPayload,
+  ): Promise<VerifyPasswordAndGetSeedResult> {
+    const { address, password } = payload ?? {};
+    // A locked wallet releases nothing, whatever is typed.
+    this.getDecryptedKeys();
+    if (
+      typeof address !== "string" ||
+      !address ||
+      typeof password !== "string" ||
+      !password
+    ) {
+      return { verified: false };
+    }
+    const session = this.session;
+    const keystore = (await StorageUtil.getKeystores()).find(
+      (stored) =>
+        typeof stored?.address === "string" &&
+        stored.address.toLowerCase() === address.toLowerCase(),
+    );
+    if (!keystore) return { verified: false };
+    let seed: string;
+    try {
+      ({ seed } = await decrypt(keystore, password.normalize("NFC")));
+    } catch (error) {
+      // Not a wrong password: the derivation could not run at all.
+      if (error instanceof KeystoreKdfMemoryError) throw error;
+      return { verified: false };
+    }
+    // A lock during the derivation ended the session that asked.
+    if (session !== this.session || this.decryptedKeys === undefined) {
+      throw new Error(WALLET_LOCKED_MESSAGE);
+    }
+    return { verified: true, seed };
   }
 
   static getDecryptedKeys() {
     if (!this.decryptedKeys) {
       this.clearDecryptedKeys();
-      throw new Error("QRL Web3 Wallet is locked");
+      throw new Error(WALLET_LOCKED_MESSAGE);
     }
     return this.decryptedKeys;
   }
@@ -697,25 +854,45 @@ class LockManager {
     this.decryptedKeys = undefined;
   }
 
+  /**
+   * Whether a message comes from a page of this extension: the sender
+   * carries this extension's id and a URL under the extension's own origin.
+   * Anything missing counts as "no".
+   */
+  private static isExtensionPageSender(
+    sender?: browser.Runtime.MessageSender,
+  ): boolean {
+    const extensionId = browser.runtime.id;
+    const extensionUrlPrefix = browser.runtime.getURL("");
+    return (
+      sender !== undefined &&
+      typeof extensionId === "string" &&
+      extensionId !== "" &&
+      sender.id === extensionId &&
+      typeof sender.url === "string" &&
+      typeof extensionUrlPrefix === "string" &&
+      extensionUrlPrefix !== "" &&
+      sender.url.startsWith(extensionUrlPrefix)
+    );
+  }
+
   static async lockManagerListener(
     message: MessageType,
     sender?: browser.Runtime.MessageSender,
   ) {
-    // Reject any same-extension caller that is not an extension page (popup,
-    // options, side panel). Content scripts are part of the same extension
+    // Only an extension page (popup, options, side panel, tab) of this
+    // extension is answered. Content scripts are part of the same extension
     // but run with `sender.url === <page-url>`; the only legitimate callers
     // for these messages are extension pages, whose `sender.url` starts with
     // the extension's own origin. Defence in depth: today no content script
     // sends LOCK_MANAGER messages, but a future code-path that forwards
     // arbitrary messages should not be able to read decrypted keys.
-    if (sender !== undefined) {
-      const extensionUrlPrefix = browser.runtime.getURL("");
-      if (
-        typeof sender.url === "string" &&
-        !sender.url.startsWith(extensionUrlPrefix)
-      ) {
-        return undefined;
-      }
+    //
+    // The check fails closed: a message without a sender, without this
+    // extension's id, or without a URL is refused like one from elsewhere.
+    // See CIPH-QRLWEXT-34.
+    if (!LockManager.isExtensionPageSender(sender)) {
+      return undefined;
     }
     if (message.name === LOCK_MANAGER_MESSAGES.RESET_OUTDATED_STORAGE) {
       return await LockManager.resetOutdatedStorage();
@@ -756,8 +933,10 @@ class LockManager {
       result = { success: true };
     } else if (message.name === LOCK_MANAGER_MESSAGES.GET_DECRYPTED_KEYS) {
       result = LockManager.getDecryptedKeys();
-    } else if (message.name === LOCK_MANAGER_MESSAGES.GET_WALLET_PASSWORD) {
-      result = LockManager.getWalletPassword();
+    } else if (
+      message.name === LOCK_MANAGER_MESSAGES.VERIFY_PASSWORD_AND_GET_SEED
+    ) {
+      result = await LockManager.verifyPasswordAndGetSeed(message?.data);
     } else if (message.name === LOCK_MANAGER_MESSAGES.ENCRYPT_ACCOUNT) {
       result = await LockManager.encryptAccount(message?.data ?? {});
     } else if (message.name === LOCK_MANAGER_MESSAGES.REPLACE_KEYSTORES) {
