@@ -17,6 +17,9 @@ type DecodedCallNoticeProps = {
 
 type TokenUnits = { symbol: string; decimals: number };
 
+const isApprove = (decodedCall: DecodedCall) =>
+  decodedCall.kind === DECODED_CALL_KINDS.APPROVE;
+
 /**
  * Says in words what a recognised token call does, with a warning: an
  * approval hands another address the right to move the user's tokens, and
@@ -28,6 +31,8 @@ const DecodedCallNotice = observer(
     const { t } = useTranslation();
     const { qrlStore } = useStore();
     const [tokenUnits, setTokenUnits] = useState<TokenUnits>();
+    const [isNftCollection, setIsNftCollection] = useState(false);
+    const needsStandard = isApprove(decodedCall);
 
     // The token's symbol and decimals come from the contract, when it
     // answers. Without them the amount is shown in the token's smallest
@@ -53,6 +58,28 @@ const DecodedCallNotice = observer(
       };
     }, [contractAddress, qrlStore]);
 
+    // approve(address,uint256) is the call of a QRC-20 token and of an NFT
+    // collection alike: the second argument is an amount for the one and a
+    // token ID for the other. The contract is asked which it is, and until
+    // it answers the statement names both readings.
+    useEffect(() => {
+      const lookup = { isCurrent: true };
+      setIsNftCollection(false);
+      if (!contractAddress || !needsStandard) return;
+      void (async () => {
+        try {
+          const { collection } =
+            await qrlStore.getNftCollectionDetails(contractAddress);
+          if (lookup.isCurrent) setIsNftCollection(collection !== undefined);
+        } catch {
+          // The standard stays unknown.
+        }
+      })();
+      return () => {
+        lookup.isCurrent = false;
+      };
+    }, [contractAddress, needsStandard, qrlStore]);
+
     const amountText = (amount: bigint) =>
       tokenUnits
         ? `${formatTokenAmount(amount, tokenUnits.decimals)} ${tokenUnits.symbol}`
@@ -62,15 +89,30 @@ const DecodedCallNotice = observer(
     let isHighRisk = false;
     switch (decodedCall.kind) {
       case DECODED_CALL_KINDS.APPROVE:
-        isHighRisk = decodedCall.isUnlimited;
-        statement = decodedCall.isUnlimited
-          ? t("dapp.decodedCall.approveUnlimited", {
-              spender: decodedCall.spender,
-            })
-          : t("dapp.decodedCall.approve", {
-              spender: decodedCall.spender,
-              amount: amountText(decodedCall.amount),
-            });
+        if (isNftCollection && !tokenUnits) {
+          // A token ID, however large, is one NFT and no allowance.
+          statement = t("dapp.decodedCall.approveNft", {
+            spender: decodedCall.spender,
+            tokenId: decodedCall.amount.toString(),
+          });
+        } else if (decodedCall.isUnlimited) {
+          // Without a known standard a value this large is read as the
+          // worse of the two: an unlimited allowance.
+          isHighRisk = true;
+          statement = t("dapp.decodedCall.approveUnlimited", {
+            spender: decodedCall.spender,
+          });
+        } else if (tokenUnits && !isNftCollection) {
+          statement = t("dapp.decodedCall.approve", {
+            spender: decodedCall.spender,
+            amount: amountText(decodedCall.amount),
+          });
+        } else {
+          statement = t("dapp.decodedCall.approveUnknown", {
+            spender: decodedCall.spender,
+            amount: decodedCall.amount.toString(),
+          });
+        }
         break;
       case DECODED_CALL_KINDS.INCREASE_ALLOWANCE:
         isHighRisk = decodedCall.isUnlimited;

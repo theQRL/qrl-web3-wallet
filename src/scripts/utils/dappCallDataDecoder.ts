@@ -22,7 +22,13 @@ export type DecodedCall =
   | {
       kind: typeof DECODED_CALL_KINDS.APPROVE;
       spender: string;
+      /**
+       * A token amount for a QRC-20 token, a token ID for an NFT: both
+       * standards share approve(address,uint256), and the call data does not
+       * say which contract it goes to.
+       */
       amount: bigint;
+      /** Only meaningful when the contract is a QRC-20 token. */
       isUnlimited: boolean;
     }
   | {

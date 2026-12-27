@@ -132,6 +132,10 @@ const TokenTransfer = observer(() => {
   // The fee values behind the fee the selector displays: these are signed.
   const [feeQuote, setFeeQuote] = useState<FeeQuote | undefined>();
   const [feeRefreshKey, setFeeRefreshKey] = useState(0);
+  // Why nothing was signed and the fee is fetched again. Not an error of
+  // the amount field: that would keep the form invalid, and sending
+  // disabled, after the new fee is displayed.
+  const [feeRefreshMessage, setFeeRefreshMessage] = useState("");
   // The total fee, in planck, the user was shown as unusually high. Sending
   // again confirms a fee up to this figure, and nothing above it.
   const [highFeeToConfirm, setHighFeeToConfirm] = useState<
@@ -339,6 +343,7 @@ const TokenTransfer = observer(() => {
 
   async function onSubmit(formData: z.infer<typeof FormSchema>) {
     if (balanceError || isBalanceUnavailable) return;
+    setFeeRefreshMessage("");
     // The amount as typed (a number would round a long one), read once: the
     // field can change or be reset while the transaction is being signed,
     // and what is signed must be what the history records. The address is
@@ -373,9 +378,7 @@ const TokenTransfer = observer(() => {
       // fields open the user's own values are signed instead.
       if (gasFeeOverrides?.tier !== "advanced" && !feeQuote) {
         setFeeRefreshKey((key) => key + 1);
-        control.setError("amount", {
-          message: t("transfer.errorFeeNotDisplayed"),
-        });
+        setFeeRefreshMessage(t("transfer.errorFeeNotDisplayed"));
         return;
       }
 
@@ -411,9 +414,7 @@ const TokenTransfer = observer(() => {
       if (errorCode === "FEE_CHANGED") {
         // Nothing was signed. The selector fetches and shows the new fee.
         setFeeRefreshKey((key) => key + 1);
-        control.setError("amount", {
-          message: t("transfer.errorFeeChanged"),
-        });
+        setFeeRefreshMessage(t("transfer.errorFeeChanged"));
         return;
       }
 
@@ -677,6 +678,18 @@ const TokenTransfer = observer(() => {
       resolvedAddress ?? watchedReceiver ?? "",
       tokenContractAddress,
     );
+  // The fee is estimated for the address that will be signed: the field's
+  // address or, for a name, the address resolved from the name now in the
+  // field. Until a name has resolved there is no address to estimate for.
+  const trimmedReceiver = (watchedReceiver ?? "").trim();
+  const feeReceiver = isQrnsName(trimmedReceiver)
+    ? resolvedAddress && resolvedName === trimmedReceiver
+      ? resolvedAddress
+      : ""
+    : trimmedReceiver;
+  useEffect(() => {
+    setFeeRefreshMessage("");
+  }, [feeReceiver, watchedAmount]);
   const resolveTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
@@ -863,7 +876,7 @@ const TokenTransfer = observer(() => {
                     tokenContractAddress={tokenContractAddress}
                     tokenDecimals={tokenDecimals}
                     from={accountAddress}
-                    to={watch().receiverAddress}
+                    to={feeReceiver}
                     value={watch().amount}
                     disabled={isSubmitting}
                     onOverridesChange={setGasFeeOverrides}
@@ -871,6 +884,14 @@ const TokenTransfer = observer(() => {
                     onFeeQuoteChange={setFeeQuote}
                     refreshKey={feeRefreshKey}
                   />
+                  {feeRefreshMessage && (
+                    <p
+                      role="alert"
+                      className="text-sm font-medium text-destructive"
+                    >
+                      {feeRefreshMessage}
+                    </p>
+                  )}
                   {highFeeToConfirm !== undefined && (
                     <p
                       role="alert"

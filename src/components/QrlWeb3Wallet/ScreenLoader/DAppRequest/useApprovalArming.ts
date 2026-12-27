@@ -30,11 +30,17 @@ export const useApprovalArming = (requestId?: string) => {
       timer = undefined;
       setArmed(false);
     };
+    // The wait only runs, and only ends, in a document the user can see and
+    // that has the focus: a request that appears or changes behind another
+    // window stays disarmed until the focus or the page comes back.
+    const isDocumentActive = () =>
+      document.visibilityState === "visible" && document.hasFocus();
     const rearm = () => {
       disarm();
+      if (!isDocumentActive()) return;
       timer = setTimeout(() => {
         timer = undefined;
-        setArmed(true);
+        if (isDocumentActive()) setArmed(true);
       }, APPROVAL_ARMING_DELAY_MS);
     };
     const onVisibilityChange = () => {

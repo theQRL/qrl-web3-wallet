@@ -1,6 +1,6 @@
 import { mockedStore } from "@/__mocks__/mockedStore";
 import { StoreProvider } from "@/stores/store";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
@@ -634,6 +634,15 @@ describe("ImportLedger", () => {
       { address: "Q0000000000000000000000000000000000000000000000000000000020ccc333ddd444eee555fff666aaa777bbb8880C00000000000000000000000000000000", index: 2, derivationPath: "m/44'/238'/0'/0/2", publicKey: "0xpub3" },
     ];
 
+    // An imported account has a Ledger record and is in the wallet's
+    // account list. The list is in lower case here: addresses are compared
+    // without regard to case.
+    beforeEach(() => {
+      mockGetAllAccounts.mockResolvedValue(
+        ledgerAccounts.map((account) => account.address.toLowerCase()),
+      );
+    });
+
     it("should show 'Already imported' for previously imported accounts", async () => {
       mockGetLedgerAccounts.mockReset().mockResolvedValue([
         ledgerAccounts[0],
@@ -751,6 +760,42 @@ describe("ImportLedger", () => {
       expect(
         screen.getByRole("button", { name: /Import 1 account$/i }),
       ).toBeEnabled();
+    });
+
+    it("should let an address be imported again when it has a Ledger record but is not in the wallet's account list", async () => {
+      // The import stored the record and then failed: the account is not
+      // in the wallet yet, and importing it again finishes the job.
+      mockGetLedgerAccounts.mockReset().mockResolvedValue([
+        ledgerAccounts[0],
+        ledgerAccounts[1],
+      ]);
+      mockGetAllAccounts.mockReset().mockResolvedValue([ledgerAccounts[1].address]);
+
+      renderComponent({
+        ledgerStore: {
+          isConnected: true,
+          pageAccounts: ledgerAccounts,
+          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+        } as any,
+        qrlStore: {
+          fetchAccounts: vi.fn<any>().mockResolvedValue(undefined),
+        },
+      });
+
+      // Only account #2 is complete.
+      await waitFor(() => {
+        expect(screen.getAllByText("Already imported")).toHaveLength(1);
+      });
+
+      await userEvent.click(screen.getByText("Account #1"));
+      await userEvent.click(
+        screen.getByRole("button", { name: /Import 1 account$/i }),
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText("Import Successful")).toBeInTheDocument();
+      });
+      expect(mockImportAccounts).toHaveBeenCalledWith([ledgerAccounts[0]]);
     });
   });
 

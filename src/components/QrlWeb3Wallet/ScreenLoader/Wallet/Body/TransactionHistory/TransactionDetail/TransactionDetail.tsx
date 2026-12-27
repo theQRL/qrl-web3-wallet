@@ -37,7 +37,7 @@ import {
   Zap,
 } from "lucide-react";
 import { observer } from "mobx-react-lite";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import browser from "webextension-polyfill";
@@ -180,6 +180,12 @@ const TransactionDetail = observer(() => {
   const [replacementQuote, setReplacementQuote] = useState<
     { action: "speed-up" | "cancel"; quote: FeeQuote } | undefined
   >();
+  // The estimate for the open dialog failed: the dialog says so and offers
+  // to ask again, instead of showing "Estimating..." for good.
+  const [isReplacementEstimateFailed, setIsReplacementEstimateFailed] =
+    useState(false);
+  // Only the answer to the latest request is used.
+  const replacementEstimateRequest = useRef(0);
   const [actionError, setActionError] = useState("");
 
   // Open dialog automatically if navigated with an action
@@ -191,15 +197,20 @@ const TransactionDetail = observer(() => {
   const estimateReplacementGas = useCallback(
     async (tx: TransactionHistoryEntry, isCancelAction: boolean) => {
       const action = isCancelAction ? "cancel" : "speed-up";
+      const request = ++replacementEstimateRequest.current;
       setReplacementQuote(undefined);
+      setIsReplacementEstimateFailed(false);
       try {
         // The same function the signer takes its fee values from.
         const quote = await qrlStore.getReplacementFeeQuote(tx, action, {
           tier: "aggressive",
         });
+        if (request !== replacementEstimateRequest.current) return;
         setReplacementQuote({ action, quote });
       } catch {
+        if (request !== replacementEstimateRequest.current) return;
         setReplacementQuote(undefined);
+        setIsReplacementEstimateFailed(true);
       }
     },
     [qrlStore],
@@ -700,6 +711,8 @@ const TransactionDetail = observer(() => {
         action="speed-up"
         originalTransaction={transaction}
         estimatedNewGasFee={estimatedNewGasFee}
+        isEstimateFailed={isReplacementEstimateFailed}
+        onRetryEstimate={() => estimateReplacementGas(transaction, false)}
         isHighFee={isHighReplacementFee}
         isProcessing={isProcessing}
         error={actionError}
@@ -711,6 +724,8 @@ const TransactionDetail = observer(() => {
         action="cancel"
         originalTransaction={transaction}
         estimatedNewGasFee={estimatedNewGasFee}
+        isEstimateFailed={isReplacementEstimateFailed}
+        onRetryEstimate={() => estimateReplacementGas(transaction, true)}
         isHighFee={isHighReplacementFee}
         isProcessing={isProcessing}
         error={actionError}

@@ -254,4 +254,39 @@ describe("ReplacementConfirmationDialog", () => {
 
     expect(screen.queryByText(/unusually high/)).not.toBeInTheDocument();
   });
+
+  // ── Failed estimate ──
+
+  it("should say that the estimate failed and offer to ask again", async () => {
+    const onRetryEstimate = vi.fn();
+    render(
+      <ReplacementConfirmationDialog
+        {...defaultProps}
+        estimatedNewGasFee=""
+        isEstimateFailed
+        onRetryEstimate={onRetryEstimate}
+      />,
+    );
+
+    expect(
+      screen.getByText("The new gas fee could not be estimated."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Estimating...")).not.toBeInTheDocument();
+    // Nothing to sign without a displayed fee.
+    expect(screen.getByRole("button", { name: "Speed Up" })).toBeDisabled();
+
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(onRetryEstimate).toHaveBeenCalledTimes(1);
+  });
+
+  it("should show Estimating while the estimate has not failed", () => {
+    render(
+      <ReplacementConfirmationDialog {...defaultProps} estimatedNewGasFee="" />,
+    );
+
+    expect(screen.getByText("Estimating...")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Try again" }),
+    ).not.toBeInTheDocument();
+  });
 });

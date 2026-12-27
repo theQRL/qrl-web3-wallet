@@ -2,8 +2,9 @@ import { mockedStore } from "@/__mocks__/mockedStore";
 import { StoreProvider } from "@/stores/store";
 import type { TransactionHistoryEntry } from "@/types/transactionHistory";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { observable, runInAction } from "mobx";
 import { MemoryRouter } from "react-router-dom";
 import TransactionHistory from "./TransactionHistory";
 
@@ -170,6 +171,9 @@ describe("TransactionHistory", () => {
           updateTransaction,
         } as any,
       });
+      // The store holds the active account's history.
+      store.transactionHistoryStore.loadedAccount =
+        store.qrlStore.activeAccount.accountAddress;
       return { store, updateTransaction, getTransactionReceipt };
     };
 
@@ -234,6 +238,91 @@ describe("TransactionHistory", () => {
       await screen.findByText("Confirmed");
 
       expect(getTransactionReceipt).not.toHaveBeenCalled();
+    });
+
+    describe("the one-time recheck of settled entries", () => {
+      // Marked cancelled by an earlier version; the original was mined.
+      const settledEntry = makeSampleEntry({
+        pendingStatus: "cancelled",
+        replacementTransactionHash: "0xcancel",
+        replacedByAction: "cancel",
+      });
+
+      // A store whose history arrives after the screen has mounted.
+      const storeLoadingLater = (
+        initial: { transactions: TransactionHistoryEntry[]; loadedAccount: string },
+      ) => {
+        const { store, updateTransaction, getTransactionReceipt } = storeWith(
+          [],
+          { "0xtxhash1": { status: 1n, blockNumber: 9n } },
+        );
+        const historyStore = observable({
+          transactions: initial.transactions,
+          filteredTransactions: initial.transactions,
+          loadedAccount: initial.loadedAccount,
+          isLoading: false,
+          filter: "all",
+          loadHistory: async () => {},
+          updateTransaction,
+          setFilter: () => {},
+        });
+        store.transactionHistoryStore = historyStore as any;
+        const completeLoad = async () => {
+          await act(async () => {
+            runInAction(() => {
+              historyStore.transactions = [settledEntry];
+              historyStore.filteredTransactions = [settledEntry];
+              historyStore.loadedAccount =
+                store.qrlStore.activeAccount.accountAddress;
+            });
+          });
+        };
+        return { store, updateTransaction, getTransactionReceipt, completeLoad };
+      };
+
+      it("waits for the account's history, then rechecks its settled entries", async () => {
+        const { store, updateTransaction, getTransactionReceipt, completeLoad } =
+          storeLoadingLater({ transactions: [], loadedAccount: "" });
+
+        renderComponent(store);
+        await act(async () => {});
+        // Nothing is loaded yet: the recheck is not spent on an empty list.
+        expect(getTransactionReceipt).not.toHaveBeenCalled();
+
+        await completeLoad();
+
+        await waitFor(() => {
+          expect(updateTransaction).toHaveBeenCalledWith(
+            expect.any(String),
+            "0xtxhash1",
+            expect.objectContaining({ pendingStatus: "confirmed" }),
+          );
+        });
+      });
+
+      it("does not run against the previous account's entries", async () => {
+        const previousAccountEntry = makeSampleEntry({
+          transactionHash: "0xprevious",
+          pendingStatus: "cancelled",
+          replacementTransactionHash: "0xpreviouscancel",
+        });
+        const { store, getTransactionReceipt, completeLoad } =
+          storeLoadingLater({
+            transactions: [previousAccountEntry],
+            loadedAccount: `Q${"ab".repeat(64)}`,
+          });
+
+        renderComponent(store);
+        await act(async () => {});
+        expect(getTransactionReceipt).not.toHaveBeenCalled();
+
+        await completeLoad();
+
+        await waitFor(() => {
+          expect(getTransactionReceipt).toHaveBeenCalledWith("0xtxhash1");
+        });
+        expect(getTransactionReceipt).not.toHaveBeenCalledWith("0xprevious");
+      });
     });
   });
 });

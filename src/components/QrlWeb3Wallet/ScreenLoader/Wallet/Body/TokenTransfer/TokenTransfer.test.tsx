@@ -1170,6 +1170,52 @@ describe("TokenTransfer", () => {
       await waitFor(() => { expect(addTransaction).toHaveBeenCalledTimes(1); });
     });
 
+    it("can send again, without changing the form, after the fee rose at signing", async () => {
+      const signNativeToken = vi
+        .fn<any>()
+        .mockResolvedValueOnce({
+          error: "Transaction could not be signed.",
+          errorCode: "FEE_CHANGED" as const,
+          refusedMaxFee: "1",
+        })
+        .mockResolvedValue({
+          transactionHash: "0xtxhash",
+          rawTransaction: "0xraw",
+          error: "",
+        });
+      const addTransaction = vi.fn<any>().mockResolvedValue(undefined);
+      renderComponent(
+        mockedStore({
+          qrlStore: { signNativeToken },
+          transactionHistoryStore: { addTransaction },
+        }),
+      );
+
+      await fillForm("2.5");
+      const sendButton = screen.getByRole("button", { name: "Send QRL" });
+      await waitFor(() => expect(sendButton).toBeEnabled());
+      await act(async () => {
+        await userEvent.click(sendButton);
+      });
+      expect(
+        await screen.findByText(
+          "The network fee rose after it was displayed. Nothing was signed. Review the new fee and send again.",
+        ),
+      ).toBeInTheDocument();
+
+      // The new fee is displayed: the form can be sent as it is.
+      await waitFor(() => expect(sendButton).toBeEnabled());
+      await act(async () => {
+        await userEvent.click(sendButton);
+      });
+      await waitFor(() => { expect(signNativeToken).toHaveBeenCalledTimes(2); });
+      expect(signNativeToken.mock.calls[1][5]).toEqual({
+        feeQuote: MOCKED_FEE_QUOTE,
+        confirmedMaxFee: undefined,
+      });
+      await waitFor(() => { expect(addTransaction).toHaveBeenCalledTimes(1); });
+    });
+
     it("shows the new fee and signs nothing when the fee rose after it was displayed (CIPH-QRLWEXT-3)", async () => {
       const getNativeTokenFeeQuote = vi.fn(async () => ({
         quote: MOCKED_FEE_QUOTE,

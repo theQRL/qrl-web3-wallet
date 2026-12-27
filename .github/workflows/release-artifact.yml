@@ -164,4 +164,13 @@ jobs:
               exit 1
             fi
           done
-          gh release edit "v${VERSION}" --draft=false --repo "${GITHUB_REPOSITORY}"
+          # `make_latest=legacy` lets GitHub pick "Latest" by creation date
+          # and version, so publishing the draft of an older version (a retry
+          # after a newer release went out) does not take "Latest" from the
+          # newer one. The API default, `true`, would. The wallet's update
+          # notice reads `releases/latest`.
+          RELEASE_ID=$(gh release view "v${VERSION}" --repo "${GITHUB_REPOSITORY}" --json databaseId --jq '.databaseId')
+          gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+            -F draft=false \
+            -f make_latest=legacy \
+            --silent

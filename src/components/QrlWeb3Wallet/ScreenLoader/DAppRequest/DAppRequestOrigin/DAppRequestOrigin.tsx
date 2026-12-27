@@ -3,7 +3,7 @@ import { useStore } from "@/stores/store";
 import { getRequestOrigin } from "@/utilities/originUtil";
 import { toSafeImageUrl } from "@/utilities/remoteUrlUtil";
 import { observer } from "mobx-react-lite";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 
 /**
  * Who is asking. Shown above every approval, whatever the request: the
@@ -42,7 +42,7 @@ const DAppRequestOrigin = observer(() => {
             className="h-6 w-6 shrink-0 opacity-70"
             src={favIconUrl}
             alt=""
-            title="page-supplied icon"
+            title={t("dapp.origin.pageSuppliedIcon")}
             referrerPolicy="no-referrer"
           />
         )}
@@ -56,11 +56,11 @@ const DAppRequestOrigin = observer(() => {
           {title && (
             <span
               className="text-xm break-words opacity-60"
-              title="page-supplied title — do not trust as origin"
+              title={t("dapp.origin.pageSuppliedTitle")}
             >
               {title}{" "}
               <span className="text-[10px] uppercase tracking-wide">
-                (page-supplied)
+                {t("dapp.origin.pageSupplied")}
               </span>
             </span>
           )}
@@ -68,9 +68,17 @@ const DAppRequestOrigin = observer(() => {
       </div>
       {isCrossOriginIframe && (
         <div className="rounded-md border border-yellow-500 bg-yellow-50 p-2 text-xs text-yellow-900 dark:bg-yellow-900/30 dark:text-yellow-200">
-          <strong>Embedded request:</strong> this dApp is loaded inside an
-          iframe on <span className="break-all font-mono">{parentOrigin}</span>
-          . Verify you trust the page hosting the iframe before approving.
+          {/* The origin is the element's own child, not part of the
+              translated text: no markup is read from it. */}
+          <Trans
+            i18nKey="dapp.origin.embeddedRequest"
+            components={{
+              strong: <strong />,
+              origin: (
+                <span className="break-all font-mono">{parentOrigin}</span>
+              ),
+            }}
+          />
         </div>
       )}
     </Card>

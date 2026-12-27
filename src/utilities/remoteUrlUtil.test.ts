@@ -12,6 +12,10 @@ import {
 
 const CID_V0 = "QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG";
 const CID_V1 = "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi";
+// The same kind of CIDv1 in base58btc ("z") and base16 ("f").
+const CID_V1_BASE58 = "zb2rhe5P4gXftAwvA4eXQ5HJwsER2owDyS9sKaQRRVQPn93bA";
+const CID_V1_BASE16 =
+  "f01701220c3c4733ec8affd06cf9e9ff50ffc6bcd2ec85a6170004bb709669c31de94391a";
 
 describe("isNonPublicHost", () => {
   it.each([
@@ -102,6 +106,18 @@ describe("ipfsToGatewayUrl", () => {
     expect(ipfsToGatewayUrl(`${CID_V0}/meta.json`)).toBe(
       `https://ipfs.io/ipfs/${CID_V0}/meta.json`,
     );
+  });
+
+  it("accepts a CIDv1 in base58btc and in base16", () => {
+    expect(ipfsToGatewayUrl(`ipfs://${CID_V1_BASE58}/1.json`)).toBe(
+      `https://ipfs.io/ipfs/${CID_V1_BASE58}/1.json`,
+    );
+    expect(ipfsToGatewayUrl(`ipfs://${CID_V1_BASE16}`)).toBe(
+      `https://ipfs.io/ipfs/${CID_V1_BASE16}`,
+    );
+    // Too short to be a CIDv1, and a character outside the alphabet.
+    expect(ipfsToGatewayUrl("ipfs://zb2rhe5P4gXftAwvA4eXQ5HJwsER")).toBe("");
+    expect(ipfsToGatewayUrl(`ipfs://${CID_V1_BASE58.slice(0, -1)}0`)).toBe("");
   });
 
   it("refuses a malformed CID and a path that leaves the CID", () => {

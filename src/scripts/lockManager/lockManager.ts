@@ -493,13 +493,17 @@ class LockManager {
    * addresses of the keys that were just decrypted, and those of the stored
    * Ledger accounts. This is the wallet whose first-run page went away
    * between the keystore and the account list (see isLocked). A list that
-   * holds anything is left alone. Best effort: a failed write leaves the
-   * wallet unlocked, and the next unlock tries again.
+   * holds anything is left alone, and so is an active account that is set.
+   * The two are looked at separately: a list that was written without its
+   * active account, because that write failed, gets one on the next unlock.
+   * Best effort: a failed write leaves the wallet unlocked, and the next
+   * unlock tries again.
    */
   private static async restoreAccountList(keys: DecryptedKeyType[]) {
     try {
       if (keys.length === 0) return;
-      if ((await StorageUtil.getAllAccounts()).length > 0) return;
+      const hasAccountList = (await StorageUtil.getAllAccounts()).length > 0;
+      if (hasAccountList && (await StorageUtil.getActiveAccount())) return;
       const ledgerAccounts = await StorageUtil.getLedgerAccounts();
       const addresses = Array.from(
         new Map(
@@ -509,10 +513,21 @@ class LockManager {
           ].map((address) => [address.toLowerCase(), address]),
         ).values(),
       );
-      await StorageUtil.setAllAccounts(addresses);
-      if (!(await StorageUtil.getActiveAccount())) {
-        await StorageUtil.setActiveAccount(addresses[0]);
+      if (!hasAccountList) {
+        // The check is made again under the lock of the accounts record: a
+        // list another window wrote since the read above is kept as it is.
+        await StorageUtil.updateAllAccounts((accountList) =>
+          accountList.length > 0 ? accountList : addresses,
+        );
       }
+      // The first account of the stored list that this unlock knows, so that
+      // the active account is always one of the list. The check for a stored
+      // selection and the write are one locked operation: a selection another
+      // window makes meanwhile is kept.
+      const known = new Set(addresses.map((address) => address.toLowerCase()));
+      await StorageUtil.setActiveAccountIfNone((accountList) =>
+        accountList.find((address) => known.has(address.toLowerCase())),
+      );
     } catch (error) {
       console.warn(
         "QrlWeb3Wallet: the account list was not written again",

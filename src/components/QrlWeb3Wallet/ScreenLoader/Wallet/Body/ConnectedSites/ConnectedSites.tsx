@@ -20,13 +20,22 @@ const ConnectedSites = observer(() => {
   const { t } = useTranslation();
   const { dAppRequestStore } = useStore();
   const [grants, setGrants] = useState<ConnectedAccountsDataType[]>();
+  const [loadFailed, setLoadFailed] = useState(false);
   const [revokingOrigin, setRevokingOrigin] = useState("");
+  const [revokeFailedOrigin, setRevokeFailedOrigin] = useState("");
 
+  // A read that fails is not an empty list: the grants are still there, so
+  // the screen must not say that no site is connected.
   const loadGrants = useCallback(async () => {
     try {
-      setGrants(await GrantUtil.getAllGrants());
+      const allGrants = await GrantUtil.getAllGrants();
+      setGrants(allGrants);
+      setLoadFailed(false);
+      return allGrants;
     } catch {
-      setGrants([]);
+      setGrants(undefined);
+      setLoadFailed(true);
+      return undefined;
     }
   }, []);
 
@@ -36,12 +45,20 @@ const ConnectedSites = observer(() => {
 
   const revoke = async (urlOrigin: string) => {
     setRevokingOrigin(urlOrigin);
+    setRevokeFailedOrigin("");
+    let failed = false;
     try {
       await dAppRequestStore.revokeOrigin(urlOrigin);
-    } finally {
-      await loadGrants();
-      setRevokingOrigin("");
+    } catch {
+      failed = true;
     }
+    const remaining = await loadGrants();
+    // The stored grants decide: a revocation that failed after the grant
+    // was removed has still disconnected the site.
+    if (failed && remaining?.some((grant) => grant.urlOrigin === urlOrigin)) {
+      setRevokeFailedOrigin(urlOrigin);
+    }
+    setRevokingOrigin("");
   };
 
   return (
@@ -52,6 +69,30 @@ const ConnectedSites = observer(() => {
         <div className="text-sm opacity-80">
           {t("dapp.connectedSites.description")}
         </div>
+        {loadFailed && (
+          <Card className="flex flex-col gap-2 p-4">
+            <p role="alert" className="text-sm font-medium text-destructive">
+              {t("dapp.connectedSites.loadError")}
+            </p>
+            <Button
+              className="w-full"
+              variant="outline"
+              type="button"
+              onClick={() => {
+                void loadGrants();
+              }}
+            >
+              {t("dapp.connectedSites.retry")}
+            </Button>
+          </Card>
+        )}
+        {revokeFailedOrigin !== "" && (
+          <p role="alert" className="text-sm font-medium text-destructive">
+            {t("dapp.connectedSites.revokeError", {
+              origin: revokeFailedOrigin,
+            })}
+          </p>
+        )}
         {grants?.length === 0 && (
           <Card className="p-4">{t("dapp.connectedSites.none")}</Card>
         )}

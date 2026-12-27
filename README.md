@@ -14,11 +14,12 @@ The pre-built extension is published as a `.zip` on every tagged release. To ins
 
 1. Open the [latest release](https://github.com/theQRL/qrl-web3-wallet/releases/latest) page.
 2. Under **Assets**, download `qrl-web3-wallet-chrome-vX.Y.Z.zip`.
-3. Unzip the file. You'll get a folder named `qrl-web3-wallet-chrome-vX.Y.Z/`.
-4. Open Chrome and navigate to `chrome://extensions`.
-5. Toggle **Developer mode** on (top-right).
-6. Click **Load unpacked** and select the unzipped folder from step 3.
-7. The QRL Web3 Wallet icon appears in your browser toolbar and can be pinned for easy access.
+3. Verify the download before you open it: follow [Verify the download](#verify-the-download) below. Do not unzip or load a file that fails the check.
+4. Unzip the file. You'll get a folder named `qrl-web3-wallet-chrome-vX.Y.Z/`.
+5. Open Chrome and navigate to `chrome://extensions`.
+6. Toggle **Developer mode** on (top-right).
+7. Click **Load unpacked** and select the unzipped folder from step 4.
+8. The QRL Web3 Wallet icon appears in your browser toolbar and can be pinned for easy access.
 
 The same flow works on Brave, Edge, Vivaldi, and other Chromium-based browsers. Firefox is not currently supported.
 
@@ -26,7 +27,7 @@ Always download from the official `theQRL/qrl-web3-wallet` GitHub releases page.
 
 ### Verify the download
 
-Releases are tagged, built and attested by the project's release pipeline. Before you unzip the file, check with the [GitHub CLI](https://cli.github.com/) that it was built by this repository's release workflow from the tag you expect. Replace `1.1.1` in both places with the version you downloaded:
+Releases are tagged, built and attested by the project's release pipeline. Before you unzip the file (step 3 above), check with the [GitHub CLI](https://cli.github.com/) that it was built by this repository's release workflow from the tag you expect. Replace `1.1.1` in both places with the version you downloaded:
 
 ```sh
 gh attestation verify qrl-web3-wallet-chrome-v1.1.1.zip \

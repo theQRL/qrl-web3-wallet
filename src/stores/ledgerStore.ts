@@ -297,37 +297,46 @@ class LedgerStore {
    * Reads the imported Ledger accounts from storage into this store.
    * StorageUtil returns valid records only (address format, canonical
    * path), so a record that was tampered with is not a Ledger account here.
+   * A read that fails is logged and leaves the store as it was.
    */
   async reloadAccounts(): Promise<void> {
     try {
-      const storedAccounts = await StorageUtil.getLedgerAccounts();
-      runInAction(() => {
-        this.accounts = storedAccounts;
-        this.nextAccountIndex =
-          storedAccounts.length > 0
-            ? Math.max(...storedAccounts.map((a) => a.index)) + 1
-            : 0;
-      });
-      console.log(
-        "[LedgerStore] Loaded accounts from storage:",
-        storedAccounts.length
-      );
+      await this.readStoredAccounts();
     } catch (error) {
       console.error("[LedgerStore] Failed to load accounts from storage:", error);
     }
   }
 
+  /** reloadAccounts() for callers that must know that the read failed. */
+  private async readStoredAccounts(): Promise<void> {
+    const storedAccounts = await StorageUtil.getLedgerAccounts();
+    runInAction(() => {
+      this.accounts = storedAccounts;
+      this.nextAccountIndex =
+        storedAccounts.length > 0
+          ? Math.max(...storedAccounts.map((a) => a.index)) + 1
+          : 0;
+    });
+    console.log(
+      "[LedgerStore] Loaded accounts from storage:",
+      storedAccounts.length
+    );
+  }
+
   /**
    * Changes the stored Ledger account list and reads the result back into
    * this store. The stored list is the one that is changed, never the copy
-   * held here, which can be older than what another window has written.
+   * held here, which can be older than what another window has written;
+   * it is read and written under one lock, so that no change made in
+   * between is lost. A read back that fails is thrown: the store would
+   * otherwise report a change it does not show. The caller can run the
+   * same change again.
    */
   private async updateStoredAccounts(
     change: (stored: LedgerAccount[]) => LedgerAccount[]
   ): Promise<void> {
-    const stored = await StorageUtil.getLedgerAccounts();
-    await StorageUtil.setLedgerAccounts(change(stored));
-    await this.reloadAccounts();
+    await StorageUtil.updateLedgerAccounts(change);
+    await this.readStoredAccounts();
   }
 
   /** Connects when no device is connected, and throws when that fails. */

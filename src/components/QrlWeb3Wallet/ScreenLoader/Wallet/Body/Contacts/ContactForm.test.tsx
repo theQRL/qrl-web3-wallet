@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import i18n from "i18next";
 import ContactForm from "./ContactForm";
 
 describe("ContactForm", () => {
@@ -191,5 +192,24 @@ describe("ContactForm", () => {
     expect(saveButton).toBeDisabled();
     await user.click(saveButton);
     expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("should refuse the zero address in the language of the wallet", async () => {
+    const user = userEvent.setup();
+    await i18n.changeLanguage("de");
+    try {
+      render(<ContactForm onSave={vi.fn()} onCancel={vi.fn()} />);
+
+      await user.click(screen.getByPlaceholderText("Q address"));
+      await user.paste(`Q${"0".repeat(128)}`);
+
+      expect(
+        await screen.findByText(
+          "Die Nulladresse kann nicht als Kontakt gespeichert werden",
+        ),
+      ).toBeInTheDocument();
+    } finally {
+      await i18n.changeLanguage("en");
+    }
   });
 });

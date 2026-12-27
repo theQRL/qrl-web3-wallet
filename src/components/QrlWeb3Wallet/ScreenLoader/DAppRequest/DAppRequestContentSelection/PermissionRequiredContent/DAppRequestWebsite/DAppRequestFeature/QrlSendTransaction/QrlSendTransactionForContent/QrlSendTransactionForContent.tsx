@@ -12,7 +12,14 @@ import StringUtil from "@/utilities/stringUtil";
 import { Copy } from "lucide-react";
 import { observer } from "mobx-react-lite";
 import { useTranslation } from "react-i18next";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { utils, qrl } from "@theqrl/web3";
 import {
   normalizeChainId,
@@ -79,9 +86,10 @@ const senderAsStored = (request: unknown, canonicalSender: string) => {
     : canonicalSender;
 };
 
-// How often the displayed fee is refreshed while the approval is open, so
-// the values that are signed are not stale by the time the user confirms.
-const FEE_QUOTE_REFRESH_MS = 20 * 1000;
+// How long after one fee quote arrives the next is asked for while the
+// approval is open, so the values that are signed are not stale by the time
+// the user confirms.
+export const FEE_QUOTE_REFRESH_MS = 20 * 1000;
 
 const QrlSendTransactionForContent = observer(
   () => {
@@ -136,9 +144,13 @@ const QrlSendTransactionForContent = observer(
 
     const [feeQuote, setFeeQuote] = useState<FeeQuote>();
     const [feeQuoteError, setFeeQuoteError] = useState("");
-    // The quote the screen shows, as a promise: an approval waits for the
-    // same quote instead of fetching fee values of its own.
-    const feeQuoteRef = useRef<Promise<FeeQuote> | undefined>(undefined);
+    // The quote that is on screen, set when it is drawn. An approval signs
+    // this one: a newer quote that is still on its way, or that arrives
+    // after the user confirmed, is not the one the user saw.
+    const shownFeeQuoteRef = useRef<FeeQuote | undefined>(undefined);
+    useLayoutEffect(() => {
+      shownFeeQuoteRef.current = feeQuote;
+    }, [feeQuote]);
 
     // The node is asked for an estimate before the user is asked, and a gas
     // limit named by the site is capped against it. What the signature can
@@ -181,36 +193,42 @@ const QrlSendTransactionForContent = observer(
     }, [transaction, getGasFeeData, qrlInstance]);
 
     useEffect(() => {
-      if (!isConnected || !transaction) {
-        feeQuoteRef.current = undefined;
-        setFeeQuote(undefined);
-        return;
-      }
+      // A quote made for another request or another connection is neither
+      // shown nor signed for this one.
+      shownFeeQuoteRef.current = undefined;
+      setFeeQuote(undefined);
+      if (!isConnected || !transaction) return;
       let isCurrent = true;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      // One request at a time: the next quote is asked for once this one has
+      // arrived or failed, so a slow node's answer is never thrown away for
+      // a newer request that is no further along.
       const refresh = () => {
-        const quote = loadFeeQuote();
-        // The approval reads the newest quote that was requested.
-        feeQuoteRef.current = quote;
-        quote.then(
-          (resolved) => {
-            if (!isCurrent || feeQuoteRef.current !== quote) return;
-            setFeeQuote(resolved);
-            setFeeQuoteError("");
-          },
-          (error: unknown) => {
-            if (!isCurrent || feeQuoteRef.current !== quote) return;
-            setFeeQuote(undefined);
-            setFeeQuoteError(
-              error instanceof Error ? error.message : String(error),
-            );
-          },
-        );
+        timer = undefined;
+        loadFeeQuote()
+          .then(
+            (resolved) => {
+              if (!isCurrent) return;
+              setFeeQuote(resolved);
+              setFeeQuoteError("");
+            },
+            (error: unknown) => {
+              if (!isCurrent) return;
+              setFeeQuote(undefined);
+              setFeeQuoteError(
+                error instanceof Error ? error.message : String(error),
+              );
+            },
+          )
+          .finally(() => {
+            if (!isCurrent) return;
+            timer = setTimeout(refresh, FEE_QUOTE_REFRESH_MS);
+          });
       };
       refresh();
-      const interval = setInterval(refresh, FEE_QUOTE_REFRESH_MS);
       return () => {
         isCurrent = false;
-        clearInterval(interval);
+        if (timer !== undefined) clearTimeout(timer);
       };
     }, [isConnected, transaction, loadFeeQuote]);
 
@@ -218,6 +236,9 @@ const QrlSendTransactionForContent = observer(
       if (isConnected) {
         const onPermissionCallBack = async (hasApproved: boolean) => {
           if (hasApproved) {
+            // Read before anything is awaited: the quote that was on screen
+            // when the user confirmed.
+            const approvedQuote = shownFeeQuoteRef.current;
             const authorization = await revalidateAuthorizedDAppRequest(
               dAppRequestData,
             );
@@ -225,7 +246,7 @@ const QrlSendTransactionForContent = observer(
               addToResponseData({ error: authorization.proceedError });
               return;
             }
-            await signAndBroadcast();
+            await signAndBroadcast(approvedQuote);
           }
         };
         setOnPermissionCallBack(
@@ -465,10 +486,10 @@ const QrlSendTransactionForContent = observer(
 
     // One signing path for a transfer, a contract call and a deployment. The
     // fields are the canonical ones the screen shows; the gas limit and the
-    // fee per gas are the ones of the displayed quote; the chain ID is the
-    // one the service worker authorized the request for, not one the node
-    // reports.
-    const signAndBroadcast = async () => {
+    // fee per gas are the ones of the quote the user confirmed; the chain ID
+    // is the one the service worker authorized the request for, not one the
+    // node reports.
+    const signAndBroadcast = async (quote: FeeQuote | undefined) => {
       const request: unknown = dAppRequestData?.params?.[0];
       try {
         refuseUnreadInput(request);
@@ -481,7 +502,6 @@ const QrlSendTransactionForContent = observer(
         // the wallet's own records spell it.
         const from = senderAsStored(request, parsed.transaction.from);
         const isTransfer = parsed.kind === DAPP_TRANSACTION_KINDS.QRL_TRANSFER;
-        const quote = await feeQuoteRef.current;
         if (!quote) {
           throw new Error("The network fee of the transaction is not known.");
         }

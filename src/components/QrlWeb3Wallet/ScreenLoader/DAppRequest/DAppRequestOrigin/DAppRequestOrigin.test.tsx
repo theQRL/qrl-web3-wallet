@@ -1,6 +1,7 @@
 import { mockedStore } from "@/__mocks__/mockedStore";
 import { StoreProvider } from "@/stores/store";
-import { cleanup, render, screen } from "@testing-library/react";
+import i18n from "@/__mocks__/i18nTestSetup";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import DAppRequestOrigin from "./DAppRequestOrigin";
 
@@ -61,6 +62,71 @@ describe("DAppRequestOrigin (CIPH-QRLWEXT-9)", () => {
     });
 
     expect(screen.queryByText("Embedded request:")).not.toBeInTheDocument();
+  });
+
+  it("says what the page supplied in the titles of the icon and the page title", () => {
+    const { container } = renderWith({
+      url: "https://dapp.example/",
+      title: "A page title",
+      favIconUrl: "https://dapp.example/icon.png",
+    });
+
+    expect(container.querySelector("img")).toHaveAttribute(
+      "title",
+      "page-supplied icon",
+    );
+    expect(screen.getByText(/A page title/)).toHaveAttribute(
+      "title",
+      "page-supplied title — do not trust as origin",
+    );
+  });
+
+  it.each([
+    [
+      "de",
+      "Eingebettete Anfrage:",
+      "(von der Seite geliefert)",
+      "Eingebettete Anfrage: Diese dApp wird in einem iframe auf https://host.example geladen.",
+    ],
+    [
+      "es",
+      "Solicitud incrustada:",
+      "(proporcionado por la página)",
+      "Solicitud incrustada: esta dApp se carga dentro de un iframe en https://host.example.",
+    ],
+  ])(
+    "shows the warnings in the selected language (%s)",
+    async (language, label, pageSupplied, sentence) => {
+      await act(() => i18n.changeLanguage(language));
+      try {
+        renderWith({
+          url: "https://frame.example/widget",
+          title: "A page title",
+          mainFrameOrigin: "https://host.example",
+        });
+
+        expect(screen.getByText(label)).toBeInTheDocument();
+        expect(screen.getByText(pageSupplied)).toBeInTheDocument();
+        expect(screen.getByText("https://host.example")).toHaveClass("font-mono");
+        expect(screen.getByTestId("dapp-request-origin")).toHaveTextContent(
+          sentence,
+        );
+        expect(screen.queryByText("Embedded request:")).not.toBeInTheDocument();
+      } finally {
+        await act(() => i18n.changeLanguage("en"));
+      }
+    },
+  );
+
+  it("names the origin of the embedding page inside the sentence", () => {
+    renderWith({
+      url: "https://frame.example/widget",
+      mainFrameOrigin: "https://host.example",
+    });
+
+    expect(screen.getByTestId("dapp-request-origin")).toHaveTextContent(
+      "Embedded request: this dApp is loaded inside an iframe on https://host.example. Verify you trust the page hosting the iframe before approving.",
+    );
   });
 
   it.each([

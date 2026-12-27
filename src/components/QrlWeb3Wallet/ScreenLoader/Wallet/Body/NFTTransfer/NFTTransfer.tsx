@@ -112,6 +112,10 @@ const NFTTransfer = observer(() => {
     error: string;
   }>({ fee: "", isLoading: false, error: "" });
   const [feeRefreshKey, setFeeRefreshKey] = useState(0);
+  // Why nothing was signed and the fee is fetched again. Not an error of
+  // the receiver field: that would keep the form invalid, and sending
+  // disabled, after the new fee is displayed.
+  const [feeRefreshMessage, setFeeRefreshMessage] = useState("");
   // The total fee, in planck, the user was shown as unusually high. Sending
   // again confirms a fee up to this figure, and nothing above it.
   const [highFeeToConfirm, setHighFeeToConfirm] = useState<
@@ -230,6 +234,7 @@ const NFTTransfer = observer(() => {
   };
 
   async function onSubmit(formData: z.infer<typeof FormSchema>) {
+    setFeeRefreshMessage("");
     try {
       let receiver = formData.receiverAddress.trim();
       if (isQrnsName(receiver)) {
@@ -251,9 +256,7 @@ const NFTTransfer = observer(() => {
       // What is signed is the fee the form displayed.
       if (!feeEstimate.quote) {
         setFeeRefreshKey((key) => key + 1);
-        control.setError("receiverAddress", {
-          message: t("transfer.errorFeeNotDisplayed"),
-        });
+        setFeeRefreshMessage(t("transfer.errorFeeNotDisplayed"));
         return;
       }
 
@@ -293,9 +296,7 @@ const NFTTransfer = observer(() => {
       if (errorCode === "FEE_CHANGED") {
         // Nothing was signed. The new fee is fetched and shown.
         setFeeRefreshKey((key) => key + 1);
-        control.setError("receiverAddress", {
-          message: t("transfer.errorFeeChanged"),
-        });
+        setFeeRefreshMessage(t("transfer.errorFeeChanged"));
         return;
       }
 
@@ -447,6 +448,9 @@ const NFTTransfer = observer(() => {
         !AddressUtil.isZeroAddress(trimmedReceiver)
       ? trimmedReceiver
       : "";
+  useEffect(() => {
+    setFeeRefreshMessage("");
+  }, [feeReceiver]);
   useEffect(() => {
     setHighFeeToConfirm(undefined);
     if (!feeReceiver || !contractAddress || !tokenId || !accountAddress) {
@@ -607,6 +611,11 @@ const NFTTransfer = observer(() => {
                     })
                   ) : null}
                 </div>
+              )}
+              {feeRefreshMessage && (
+                <p role="alert" className="text-sm font-medium text-destructive">
+                  {feeRefreshMessage}
+                </p>
               )}
               {highFeeToConfirm !== undefined && (
                 <p role="alert" className="text-sm font-medium text-destructive">

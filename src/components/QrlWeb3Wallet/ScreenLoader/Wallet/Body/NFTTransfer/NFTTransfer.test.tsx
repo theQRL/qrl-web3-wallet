@@ -375,6 +375,104 @@ describe("NFTTransfer", () => {
       expect(signNftTransfer).not.toHaveBeenCalled();
     });
 
+    it("can send again, without changing the receiver, once the fee that was not displayed arrives", async () => {
+      const signNftTransfer = vi.fn(async () => ({
+        transactionHash: "0xtxhash",
+        rawTransaction: "0xraw",
+        error: "",
+      }));
+      const quote = { ...MOCKED_FEE_QUOTE, gasLimit: 150000 };
+      // The first quote does not arrive; the refreshed one does.
+      const getNftTransferFeeQuote = vi
+        .fn<any>()
+        .mockImplementationOnce(() => new Promise(() => {}))
+        .mockResolvedValue({ quote, fee: "0.001" });
+      renderComponent(
+        defaultState,
+        mockedStore({
+          qrlStore: { signNftTransfer, getNftTransferFeeQuote } as any,
+          transactionHistoryStore: { addTransaction: vi.fn(async () => {}) },
+        }),
+      );
+
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("textbox", { name: "receiverAddress" }));
+      await user.paste(QRL_EXAMPLE_ADDRESS);
+      const sendButton = screen.getByRole("button", { name: "Send NFT" });
+      await waitFor(() => expect(sendButton).toBeEnabled());
+      await user.click(sendButton);
+
+      expect(
+        await screen.findByText(
+          "The network fee is not displayed yet. Wait for the gas fee to appear, then send again.",
+        ),
+      ).toBeInTheDocument();
+      expect(signNftTransfer).not.toHaveBeenCalled();
+
+      // The refreshed fee is displayed: sending is possible again.
+      await waitFor(() => {
+        expect(getNftTransferFeeQuote).toHaveBeenCalledTimes(2);
+      });
+      await waitFor(() => expect(sendButton).toBeEnabled());
+      await user.click(sendButton);
+
+      await waitFor(() => {
+        expect(signNftTransfer).toHaveBeenCalledTimes(1);
+      });
+      expect((signNftTransfer.mock.calls[0] as unknown[])[6]).toEqual({
+        feeQuote: quote,
+        confirmedMaxFee: undefined,
+      });
+    });
+
+    it("can send again, without changing the receiver, after the fee changed at signing", async () => {
+      const signNftTransfer = vi
+        .fn<any>()
+        .mockResolvedValueOnce({
+          error: "The network fee changed",
+          errorCode: "FEE_CHANGED",
+        })
+        .mockResolvedValue({
+          transactionHash: "0xtxhash",
+          rawTransaction: "0xraw",
+          error: "",
+        });
+      const getNftTransferFeeQuote = vi.fn<any>(async () => ({
+        quote: { ...MOCKED_FEE_QUOTE, gasLimit: 150000 },
+        fee: "0.001",
+      }));
+      renderComponent(
+        defaultState,
+        mockedStore({
+          qrlStore: { signNftTransfer, getNftTransferFeeQuote } as any,
+          transactionHistoryStore: { addTransaction: vi.fn(async () => {}) },
+        }),
+      );
+
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("textbox", { name: "receiverAddress" }));
+      await user.paste(QRL_EXAMPLE_ADDRESS);
+      const sendButton = screen.getByRole("button", { name: "Send NFT" });
+      await waitFor(() => expect(sendButton).toBeEnabled());
+      await user.click(sendButton);
+
+      expect(
+        await screen.findByText(
+          "The network fee rose after it was displayed. Nothing was signed. Review the new fee and send again.",
+        ),
+      ).toBeInTheDocument();
+      // The fee was fetched again, and the form can be sent as it is.
+      await waitFor(() => {
+        expect(getNftTransferFeeQuote).toHaveBeenCalledTimes(2);
+      });
+      await waitFor(() => expect(sendButton).toBeEnabled());
+      await user.click(sendButton);
+
+      await waitFor(() => {
+        expect(signNftTransfer).toHaveBeenCalledTimes(2);
+      });
+    });
+
     it("asks for a second confirmation of a fee above the bound (CIPH-QRLWEXT-3)", async () => {
       const refusedMaxFee = 9n * 10n ** 18n;
       const signNftTransfer = vi

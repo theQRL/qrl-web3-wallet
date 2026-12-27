@@ -268,6 +268,7 @@ const mockedStoreValues: StoreType = {
   transactionHistoryStore: {
     transactions: [],
     isLoading: false,
+    loadedAccount: "",
     filter: "all" as const,
     filteredTransactions: [],
     pendingTransactions: [],

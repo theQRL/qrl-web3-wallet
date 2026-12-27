@@ -269,6 +269,32 @@ class StorageUtil {
     }
   }
 
+  /**
+   * Sets the active account only when none is stored, as one locked operation
+   * on the accounts record: a selection another window makes between a check
+   * and a write made separately would be replaced. `choose` is given the
+   * stored account list and returns the account to make active, or
+   * `undefined` to leave the record as it is.
+   */
+  static async setActiveAccountIfNone(
+    choose: (accountList: string[]) => string | undefined,
+  ) {
+    await withStorageLock(STORAGE_LOCK_KEYS.ACCOUNTS, async () => {
+      const existing = (
+        await browser.storage.local.get(ACCOUNTS_IDENTIFIER)
+      )?.[ACCOUNTS_IDENTIFIER];
+      if (existing?.[ACTIVE_ACCOUNT_IDENTIFIER]) return;
+      const activeAccount = choose(await this.getAllAccounts());
+      if (!activeAccount) return;
+      await browser.storage.local.set({
+        [ACCOUNTS_IDENTIFIER]: {
+          ...existing,
+          [ACTIVE_ACCOUNT_IDENTIFIER]: activeAccount,
+        },
+      });
+    });
+  }
+
   static async getActiveAccount() {
     const storedAccounts = (
       await browser.storage.local.get(ACCOUNTS_IDENTIFIER)
@@ -573,11 +599,15 @@ class StorageUtil {
    * Call the getDAppsRequestData function to retrieve the stored value, and clearDAppsRequestData for clearing the stored value.
    */
   static async setDAppsRequestData(dAppsRequestData: DAppRequestType) {
-    await browser.storage.session.set({
-      [DAPPS_IDENTIFIER]: {
-        [DAPPS_REQUEST_DATA_IDENTIFIER]: dAppsRequestData,
-      },
-    });
+    // Under the lock clearDAppsRequestData takes, so that a request is never
+    // stored between that method's check and its write.
+    await withStorageLock(STORAGE_LOCK_KEYS.DAPPS, () =>
+      browser.storage.session.set({
+        [DAPPS_IDENTIFIER]: {
+          [DAPPS_REQUEST_DATA_IDENTIFIER]: dAppsRequestData,
+        },
+      }),
+    );
   }
 
   static async getDAppsRequestData() {
@@ -589,11 +619,18 @@ class StorageUtil {
       | undefined;
   }
 
+  /**
+   * Clears the stored request when it is still the one with `requestId`. The
+   * check and the write are one step under the lock setDAppsRequestData
+   * takes: a request stored in between is not the one that is cleared.
+   */
   static async clearDAppsRequestData(requestId: string) {
-    const storedRequest = await this.getDAppsRequestData();
-    if (storedRequest?.requestId === requestId) {
-      await browser.storage.session.set({ [DAPPS_IDENTIFIER]: {} });
-    }
+    await withStorageLock(STORAGE_LOCK_KEYS.DAPPS, async () => {
+      const storedRequest = await this.getDAppsRequestData();
+      if (storedRequest?.requestId === requestId) {
+        await browser.storage.session.set({ [DAPPS_IDENTIFIER]: {} });
+      }
+    });
   }
 
   /**
@@ -815,6 +852,29 @@ class StorageUtil {
         [LEDGER_IDENTIFIER]: {
           ...existing,
           [LEDGER_ACCOUNTS_IDENTIFIER]: accounts,
+        },
+      });
+    });
+  }
+
+  /**
+   * Replaces the Ledger account list with what `update` makes of the stored
+   * one, under the lock of the Ledger record, so that no update made
+   * between the read and the write is lost.
+   */
+  static async updateLedgerAccounts(
+    update: (accounts: LedgerAccount[]) => LedgerAccount[],
+  ) {
+    await withStorageLock(STORAGE_LOCK_KEYS.LEDGER, async () => {
+      const existing =
+        (await browser.storage.local.get(LEDGER_IDENTIFIER))?.[LEDGER_IDENTIFIER] ?? {};
+
+      await browser.storage.local.set({
+        [LEDGER_IDENTIFIER]: {
+          ...existing,
+          [LEDGER_ACCOUNTS_IDENTIFIER]: update(
+            parseStoredLedgerAccounts(existing[LEDGER_ACCOUNTS_IDENTIFIER]),
+          ),
         },
       });
     });

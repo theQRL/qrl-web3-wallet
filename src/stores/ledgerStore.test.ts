@@ -30,6 +30,7 @@ describe("LedgerStore", () => {
   let storedLedgerAccounts: LedgerAccount[] = [];
   const mockGetLedgerAccounts = vi.fn<any>();
   const mockSetLedgerAccounts = vi.fn<any>();
+  const mockUpdateLedgerAccounts = vi.fn<any>();
   const mockAddLedgerAccountToAllAccounts = vi.fn<any>();
   const mockRemoveLedgerAccountFromAllAccounts = vi.fn<any>();
   const mockRemoveAccountFromAllGrants = vi.fn<any>();
@@ -85,6 +86,14 @@ describe("LedgerStore", () => {
         storedLedgerAccounts = accounts.map((account) => ({ ...account }));
       },
     );
+    // The locked read-and-write of StorageUtil: it reads what is stored
+    // itself, and writes through the mock above.
+    mockUpdateLedgerAccounts.mockImplementation(async (...args: any[]) => {
+      const update: (accounts: LedgerAccount[]) => LedgerAccount[] = args[0];
+      await mockSetLedgerAccounts(
+        update(storedLedgerAccounts.map((account) => ({ ...account }))),
+      );
+    });
     mockGetActiveBlockChain.mockResolvedValue({ chainId: "0x7e7e" });
     mockServiceIsConnected.mockReturnValue(true);
     mockPublicKeyMatchesAddress.mockImplementation(
@@ -178,6 +187,7 @@ describe("LedgerStore", () => {
         getActiveBlockChain: mockGetActiveBlockChain,
         getLedgerAccounts: mockGetLedgerAccounts,
         setLedgerAccounts: mockSetLedgerAccounts,
+        updateLedgerAccounts: mockUpdateLedgerAccounts,
         addLedgerAccountToAllAccounts: mockAddLedgerAccountToAllAccounts,
         removeLedgerAccountFromAllAccounts: mockRemoveLedgerAccountFromAllAccounts,
       },
@@ -680,6 +690,45 @@ describe("LedgerStore", () => {
       );
       expect(mockGetPublicKey).not.toHaveBeenCalled();
     });
+
+    it("changes the stored list in one locked read-and-write", async () => {
+      answerFromDevice(pageOf(0));
+      // Another window has stored an account this store has not read.
+      storedLedgerAccounts = [{ ...pageOf(1)[0], publicKey: pk(addressOf(1)) }];
+
+      await store.importAccounts([pageOf(0)[0]]);
+
+      expect(mockUpdateLedgerAccounts).toHaveBeenCalledTimes(1);
+      expect(storedLedgerAccounts.map((a) => a.index)).toEqual([1, 0]);
+    });
+
+    it("fails, and stops before the wallet's account list, when the stored records cannot be read back", async () => {
+      answerFromDevice(pageOf(0));
+      const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      try {
+        mockGetLedgerAccounts.mockRejectedValueOnce(new Error("storage failed"));
+
+        await expect(store.importAccounts([pageOf(0)[0]])).rejects.toThrow(
+          "storage failed"
+        );
+
+        // The record was written, but the store does not show it, and the
+        // address has not joined the account list.
+        expect(storedLedgerAccounts).toHaveLength(1);
+        expect(store.isLedgerAccount(addressOf(0))).toBe(false);
+        expect(mockAddLedgerAccountToAllAccounts).not.toHaveBeenCalled();
+
+        // The same import can be run again, and then completes.
+        await expect(store.importAccounts([pageOf(0)[0]])).resolves.toHaveLength(1);
+        expect(storedLedgerAccounts).toHaveLength(1);
+        expect(store.isLedgerAccount(addressOf(0))).toBe(true);
+        expect(mockAddLedgerAccountToAllAccounts).toHaveBeenCalledWith(
+          addressOf(0)
+        );
+      } finally {
+        error.mockRestore();
+      }
+    });
   });
 
   describe("addAccount", () => {
@@ -789,6 +838,28 @@ describe("LedgerStore", () => {
       await store.removeAccount(mockAccounts[0].address);
 
       expect(storedLedgerAccounts).toEqual([mockAccounts[1], added]);
+    });
+
+    it("fails when the stored records cannot be read back, and can be run again", async () => {
+      mockGetLedgerAccounts.mockRejectedValueOnce(new Error("storage failed"));
+
+      await expect(
+        store.removeAccount(mockAccounts[0].address)
+      ).rejects.toThrow("storage failed");
+
+      // Not reported as removed: the store still shows the account, and
+      // the account list and the grants were left alone.
+      expect(store.accounts).toEqual(mockAccounts);
+      expect(mockRemoveLedgerAccountFromAllAccounts).not.toHaveBeenCalled();
+      expect(mockRemoveAccountFromAllGrants).not.toHaveBeenCalled();
+
+      await store.removeAccount(mockAccounts[0].address);
+
+      expect(store.accounts).toEqual([mockAccounts[1]]);
+      expect(mockRemoveLedgerAccountFromAllAccounts).toHaveBeenCalledWith(
+        mockAccounts[0].address
+      );
+      expect(mockRemoveAccountFromAllGrants).toHaveBeenCalledTimes(1);
     });
   });
 

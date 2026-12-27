@@ -810,6 +810,102 @@ describe("LedgerService", () => {
         vi.useRealTimers();
       }
     });
+
+    it("gives up on a public-key chunk the device does not answer, and frees the queue", async () => {
+      vi.useFakeTimers();
+      try {
+        const { ledgerTransport: transport } = await import(
+          "./ledgerTransport"
+        );
+        vi.mocked(transport.disconnect).mockResolvedValue(undefined);
+        let answerChunk: (response: Buffer) => void = () => undefined;
+        vi.mocked(transport.send).mockImplementation(
+          (_cla, _ins, _p1, p2) =>
+            // No user is involved in a chunk; the device just never
+            // answers the third one.
+            p2 === 3
+              ? new Promise<Buffer>((resolve) => {
+                  answerChunk = resolve;
+                })
+              : Promise.resolve(publicKeyResponse(p2))
+        );
+
+        const fetching = ledgerService.getPublicKey("m/44'/238'/0'/0/0");
+        const outcome = expect(fetching).rejects.toThrow(
+          LEDGER_ERROR_MESSAGES.TIMEOUT
+        );
+        // connect() waits in the queue behind the stuck operation.
+        const connecting = ledgerService.connect();
+        await vi.advanceTimersByTimeAsync(
+          LEDGER_CONFIG.CONNECTION_TIMEOUT - 1
+        );
+        expect(transport.disconnect).not.toHaveBeenCalled();
+        expect(transport.send).toHaveBeenCalledTimes(4);
+        await vi.advanceTimersByTimeAsync(1);
+        await outcome;
+
+        expect(transport.disconnect).toHaveBeenCalledTimes(1);
+        // The queue is free again, connect() included.
+        vi.mocked(transport.send).mockResolvedValue(STATUS_OK);
+        await expect(connecting).resolves.toMatchObject({ connected: true });
+
+        // A late answer to the abandoned chunk does not resume the fetch.
+        const sent = vi.mocked(transport.send).mock.calls.length;
+        answerChunk(publicKeyResponse(3));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(transport.send).toHaveBeenCalledTimes(sent);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("bounds an address request without confirmation, and connect() itself", async () => {
+      vi.useFakeTimers();
+      try {
+        const { ledgerTransport: transport } = await import(
+          "./ledgerTransport"
+        );
+        vi.mocked(transport.disconnect).mockResolvedValue(undefined);
+        vi.mocked(transport.send).mockImplementation(
+          () => new Promise<Buffer>(() => undefined)
+        );
+
+        const accounts = expect(ledgerService.getAccounts(0, 2)).rejects.toThrow(
+          LEDGER_ERROR_MESSAGES.TIMEOUT
+        );
+        const connecting = expect(ledgerService.connect()).rejects.toThrow(
+          LEDGER_ERROR_MESSAGES.TIMEOUT
+        );
+        await vi.advanceTimersByTimeAsync(LEDGER_CONFIG.CONNECTION_TIMEOUT);
+        await accounts;
+        await vi.advanceTimersByTimeAsync(LEDGER_CONFIG.CONNECTION_TIMEOUT);
+        await connecting;
+
+        // The first address and GET_VERSION; the second address was never
+        // asked for.
+        expect(transport.send).toHaveBeenCalledTimes(2);
+        expect(transport.disconnect).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("frees the queue when the transport fails an exchange whose device was unplugged", async () => {
+      const { ledgerTransport: transport } = await import("./ledgerTransport");
+      vi.mocked(transport.send)
+        .mockRejectedValueOnce(
+          new Error(LEDGER_ERROR_MESSAGES.DEVICE_DISCONNECTED)
+        )
+        .mockResolvedValue(STATUS_OK);
+
+      const address = ledgerService.getAddress("m/44'/238'/0'/0/0");
+      const connecting = ledgerService.connect();
+
+      await expect(address).rejects.toThrow(
+        LEDGER_ERROR_MESSAGES.DEVICE_DISCONNECTED
+      );
+      await expect(connecting).resolves.toMatchObject({ connected: true });
+    });
   });
 
   describe("getPublicKey binding", () => {

@@ -617,7 +617,7 @@ describe("LockManager – keep-alive & auto-lock", () => {
     it("stays unlocked when the list cannot be written", async () => {
       localStore["KEYSTORES"] = JSON.stringify([{ address: ORPHAN }]);
       const spy = vi
-        .spyOn(StorageUtil, "setAllAccounts")
+        .spyOn(StorageUtil, "updateAllAccounts")
         .mockRejectedValueOnce(new Error("storage failed"));
 
       await LockManager.setDecryptedKeysFromPopup({
@@ -626,6 +626,70 @@ describe("LockManager – keep-alive & auto-lock", () => {
       });
 
       expect((await LockManager.isLocked()).isLocked).toBe(false);
+      spy.mockRestore();
+      await LockManager.lock();
+    });
+
+    it("sets the active account on the next unlock when only its write failed", async () => {
+      localStore["KEYSTORES"] = JSON.stringify([{ address: ORPHAN }]);
+      const keys = [{ address: ORPHAN, seed: "0xseed", mnemonicPhrases: "words" }];
+      const spy = vi
+        .spyOn(StorageUtil, "setActiveAccountIfNone")
+        .mockRejectedValueOnce(new Error("storage failed"));
+
+      await LockManager.setDecryptedKeysFromPopup({
+        keys,
+        walletPassword: "correct horse battery staple",
+      });
+      // The list was written, the active account was not.
+      expect(await StorageUtil.getAllAccounts()).toEqual([ORPHAN]);
+      expect(await StorageUtil.getActiveAccount()).toBe("");
+      spy.mockRestore();
+
+      await LockManager.lock();
+      await LockManager.setDecryptedKeysFromPopup({
+        keys,
+        walletPassword: "correct horse battery staple",
+      });
+
+      expect(await StorageUtil.getAllAccounts()).toEqual([ORPHAN]);
+      expect(await StorageUtil.getActiveAccount()).toBe(ORPHAN);
+      await LockManager.lock();
+    });
+
+    it("makes no account active that is not in the stored list", async () => {
+      localStore["KEYSTORES"] = JSON.stringify([{ address: ORPHAN }]);
+      await StorageUtil.setAllAccounts(["Qother"]);
+
+      await LockManager.setDecryptedKeysFromPopup({
+        keys: [{ address: ORPHAN, seed: "0xseed", mnemonicPhrases: "words" }],
+        walletPassword: "correct horse battery staple",
+      });
+
+      expect(await StorageUtil.getAllAccounts()).toEqual(["Qother"]);
+      expect(await StorageUtil.getActiveAccount()).toBe("");
+      await LockManager.lock();
+    });
+
+    it("keeps an account another window adds while the list is restored", async () => {
+      localStore["KEYSTORES"] = JSON.stringify([{ address: ORPHAN }]);
+      // The other window's write lands after this unlock has seen an empty
+      // list, while it reads the Ledger accounts.
+      const spy = vi
+        .spyOn(StorageUtil, "getLedgerAccounts")
+        .mockImplementationOnce(async () => {
+          await StorageUtil.setAllAccounts(["Qadded"]);
+          await StorageUtil.setActiveAccount("Qadded");
+          return [];
+        });
+
+      await LockManager.setDecryptedKeysFromPopup({
+        keys: [{ address: ORPHAN, seed: "0xseed", mnemonicPhrases: "words" }],
+        walletPassword: "correct horse battery staple",
+      });
+
+      expect(await StorageUtil.getAllAccounts()).toEqual(["Qadded"]);
+      expect(await StorageUtil.getActiveAccount()).toBe("Qadded");
       spy.mockRestore();
       await LockManager.lock();
     });

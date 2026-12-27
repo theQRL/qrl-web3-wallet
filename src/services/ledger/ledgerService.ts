@@ -92,7 +92,9 @@ type SequenceSend = (
  * after the other, so the APDUs of two operations never interleave. A
  * sequence also belongs to the connection it started on: when that
  * connection is lost the sequence fails, and is never continued on a
- * device that was connected in its place. See CIPH-QRLWEXT-35.
+ * device that was connected in its place. Every exchange is bounded, so
+ * that a device that does not answer cannot hold the queue for good. See
+ * CIPH-QRLWEXT-35.
  *
  * USAGE:
  * ```typescript
@@ -183,11 +185,36 @@ class LedgerService {
    * the answer to the abandoned prompt must not be read as the answer to a
    * later command.
    */
-  private async awaitUserConfirmation(
-    exchange: Promise<Buffer>
+  private awaitUserConfirmation(exchange: Promise<Buffer>): Promise<Buffer> {
+    return this.awaitExchange(
+      exchange,
+      this._config.signingTimeout ?? LEDGER_CONFIG.SIGNING_TIMEOUT
+    );
+  }
+
+  /**
+   * Waits for an APDU the device answers by itself, for at most the
+   * connection timeout. A device that stops answering (or one whose
+   * disconnect the transport does not report) would otherwise hold the
+   * operation queue for good, connect() included. As for a prompt, the
+   * connection is dropped on a timeout, so that a sequence cannot go on
+   * with the abandoned exchange.
+   */
+  private awaitResponse(exchange: Promise<Buffer>): Promise<Buffer> {
+    return this.awaitExchange(
+      exchange,
+      this._config.connectionTimeout ?? LEDGER_CONFIG.CONNECTION_TIMEOUT
+    );
+  }
+
+  /**
+   * Waits for an exchange for at most `timeoutMs`; see
+   * awaitUserConfirmation() and awaitResponse().
+   */
+  private async awaitExchange(
+    exchange: Promise<Buffer>,
+    timeoutMs: number
   ): Promise<Buffer> {
-    const timeoutMs =
-      this._config.signingTimeout ?? LEDGER_CONFIG.SIGNING_TIMEOUT;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {
@@ -201,8 +228,8 @@ class LedgerService {
         error instanceof Error &&
         error.message === LEDGER_ERROR_MESSAGES.TIMEOUT
       ) {
-        // The abandoned exchange settles whenever the device answers or is
-        // unplugged; nobody is waiting for it any more.
+        // The abandoned exchange settles when the connection is dropped
+        // below; nobody is waiting for it any more.
         exchange.catch(() => undefined);
         // Not awaited: closing waits for that same exchange.
         void ledgerTransport.disconnect().catch(() => undefined);
@@ -258,11 +285,13 @@ class LedgerService {
         await ledgerTransport.connect();
 
         // Send GET_VERSION to verify app
-        return ledgerTransport.send(
-          LEDGER_CONFIG.CLA,
-          LEDGER_CONFIG.INS.GET_VERSION,
-          LEDGER_CONFIG.P1.START,
-          LEDGER_CONFIG.P2.LAST
+        return this.awaitResponse(
+          ledgerTransport.send(
+            LEDGER_CONFIG.CLA,
+            LEDGER_CONFIG.INS.GET_VERSION,
+            LEDGER_CONFIG.P1.START,
+            LEDGER_CONFIG.P2.LAST
+          )
         );
       });
 
@@ -312,11 +341,13 @@ class LedgerService {
    */
   async getAppName(): Promise<string> {
     const response = await this.runExclusive(() =>
-      ledgerTransport.send(
-        LEDGER_CONFIG.CLA,
-        LEDGER_CONFIG.INS.GET_APP_NAME,
-        LEDGER_CONFIG.P1.START,
-        LEDGER_CONFIG.P2.LAST
+      this.awaitResponse(
+        ledgerTransport.send(
+          LEDGER_CONFIG.CLA,
+          LEDGER_CONFIG.INS.GET_APP_NAME,
+          LEDGER_CONFIG.P1.START,
+          LEDGER_CONFIG.P2.LAST
+        )
       )
     );
 
@@ -422,7 +453,7 @@ class LedgerService {
     const pathBuffer = packDerivationPath(derivationPath);
 
     // Send command. With `confirm` the device shows the address and waits
-    // for the user, so the wait is bounded.
+    // for the user; the wait is bounded either way.
     const exchange = ledgerTransport.send(
       LEDGER_CONFIG.CLA,
       LEDGER_CONFIG.INS.GET_PUBLIC_KEY,
@@ -432,7 +463,7 @@ class LedgerService {
     );
     const response = confirm
       ? await this.awaitUserConfirmation(exchange)
-      : await exchange;
+      : await this.awaitResponse(exchange);
 
     // Parse address from response
     const address = parseQrlAddress(response);
@@ -482,7 +513,7 @@ class LedgerService {
         );
         const addressResponse = confirm
           ? await this.awaitUserConfirmation(addressExchange)
-          : await addressExchange;
+          : await this.awaitResponse(addressExchange);
 
         // Parse address from response
         const { address } = parsePublicKeyResponse(addressResponse);
@@ -493,12 +524,14 @@ class LedgerService {
         const publicKeyChunks: Buffer[] = [];
 
         for (let chunkIndex = 0; chunkIndex < PK_CHUNKS; chunkIndex++) {
-          const chunkResponse = await send(
-            LEDGER_CONFIG.CLA,
-            LEDGER_CONFIG.INS.GET_PUBLIC_KEY,
-            0x00, // P1 doesn't matter for chunk fetching
-            chunkIndex + 1, // P2=1-11 for chunks 0-10
-            Buffer.alloc(0) // No data needed
+          const chunkResponse = await this.awaitResponse(
+            send(
+              LEDGER_CONFIG.CLA,
+              LEDGER_CONFIG.INS.GET_PUBLIC_KEY,
+              0x00, // P1 doesn't matter for chunk fetching
+              chunkIndex + 1, // P2=1-11 for chunks 0-10
+              Buffer.alloc(0) // No data needed
+            )
           );
 
           checkStatusWord(chunkResponse);
@@ -618,22 +651,26 @@ class LedgerService {
 
       const fullSignature = await this.runExclusive(() =>
         this.runSequence(async (send) => {
-          await send(
-            LEDGER_CONFIG.CLA,
-            LEDGER_CONFIG.INS.SIGN_TX,
-            0x00, // P1: first packet (BIP32 path)
-            0x00, // P2: last packet of this type
-            pathBuffer
+          await this.awaitResponse(
+            send(
+              LEDGER_CONFIG.CLA,
+              LEDGER_CONFIG.INS.SIGN_TX,
+              0x00, // P1: first packet (BIP32 path)
+              0x00, // P2: last packet of this type
+              pathBuffer
+            )
           );
 
           // Send all chunks except last
           for (let i = 0; i < txChunks.length - 1; i++) {
-            await send(
-              LEDGER_CONFIG.CLA,
-              LEDGER_CONFIG.INS.SIGN_TX,
-              0x01, // P1: more transaction data
-              0x00,
-              txChunks[i]
+            await this.awaitResponse(
+              send(
+                LEDGER_CONFIG.CLA,
+                LEDGER_CONFIG.INS.SIGN_TX,
+                0x01, // P1: more transaction data
+                0x00,
+                txChunks[i]
+              )
             );
           }
 
@@ -671,12 +708,14 @@ class LedgerService {
             chunkIndex < LEDGER_CONFIG.SIGNATURE_CHUNKS;
             chunkIndex++
           ) {
-            const chunkResponse = await send(
-              LEDGER_CONFIG.CLA,
-              LEDGER_CONFIG.INS.SIGN_TX,
-              0x02, // P1: continue fetching signature
-              chunkIndex, // P2: chunk number (1-17)
-              Buffer.alloc(0) // No input data
+            const chunkResponse = await this.awaitResponse(
+              send(
+                LEDGER_CONFIG.CLA,
+                LEDGER_CONFIG.INS.SIGN_TX,
+                0x02, // P1: continue fetching signature
+                chunkIndex, // P2: chunk number (1-17)
+                Buffer.alloc(0) // No input data
+              )
             );
 
             checkStatusWord(chunkResponse);

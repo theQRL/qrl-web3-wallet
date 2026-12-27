@@ -158,12 +158,6 @@ export const GasFeeSelector = observer(
             setTierCosts(costs);
             setTierQuotes(quotes);
             setIsLoadingCosts(false);
-
-            // Report the cost for the currently selected tier
-            if (!showAdvanced) {
-              onGasFeeCalculated?.(costs[selectedTier] ?? "");
-              onFeeQuoteChange?.(quotes[selectedTier]);
-            }
           }
         } catch {
           if (!cancelled) {
@@ -184,6 +178,34 @@ export const GasFeeSelector = observer(
       hasValuesForGasCalculation,
       calculateGasForTier,
       refreshKey,
+    ]);
+
+    // The parent is told what is displayed now, whichever of the costs, the
+    // tier and the advanced fields changed last: the cost and fee values of
+    // the selected tier, and no fee values while the costs load (the ones
+    // kept from the fetch before are not the ones on screen) or the
+    // advanced fields are open.
+    useEffect(() => {
+      if (!hasValuesForGasCalculation || isLoadingCosts) {
+        onFeeQuoteChange?.(undefined);
+        return;
+      }
+      if (showAdvanced) {
+        // The advanced fields are what the user sees; the signer checks the
+        // values typed there against the fee bound.
+        onGasFeeCalculated?.("");
+        onFeeQuoteChange?.(undefined);
+        return;
+      }
+      onGasFeeCalculated?.(tierCosts[selectedTier] ?? "");
+      onFeeQuoteChange?.(tierQuotes[selectedTier]);
+    }, [
+      hasValuesForGasCalculation,
+      isLoadingCosts,
+      showAdvanced,
+      selectedTier,
+      tierCosts,
+      tierQuotes,
     ]);
 
     const buildOverrides = useCallback(
@@ -215,8 +237,6 @@ export const GasFeeSelector = observer(
       setShowAdvanced(false);
       const overrides = buildOverrides(tier);
       onOverridesChange(overrides);
-      onGasFeeCalculated?.(tierCosts[tier] ?? "");
-      onFeeQuoteChange?.(tierQuotes[tier]);
     };
 
     const toggleAdvanced = async () => {
@@ -224,8 +244,6 @@ export const GasFeeSelector = observer(
         // Collapse — revert to selected tier
         const overrides = buildOverrides(selectedTier);
         onOverridesChange(overrides);
-        onGasFeeCalculated?.(tierCosts[selectedTier] ?? "");
-        onFeeQuoteChange?.(tierQuotes[selectedTier]);
         setShowAdvanced(false);
       } else {
         // Expand — pre-fill with current Market values
@@ -244,10 +262,6 @@ export const GasFeeSelector = observer(
           const overrides = buildOverrides("advanced");
           onOverridesChange(overrides);
         }
-        onGasFeeCalculated?.("");
-        // The advanced fields are what the user sees; the signer checks the
-        // values typed there against the fee bound.
-        onFeeQuoteChange?.(undefined);
         setShowAdvanced(true);
       }
     };

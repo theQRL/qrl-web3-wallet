@@ -678,11 +678,61 @@ describe("TransactionDetail", () => {
 
     await userEvent.click(screen.getByText("Speed Up"));
     const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText("Estimating...")).toBeInTheDocument();
+    expect(
+      await within(dialog).findByText("The new gas fee could not be estimated."),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText("Estimating...")).not.toBeInTheDocument();
     const confirm = within(dialog).getByRole("button", { name: "Speed Up" });
     expect(confirm).toBeDisabled();
     await userEvent.click(confirm);
     expect(mockSign).not.toHaveBeenCalled();
+  });
+
+  it("offers to estimate the replacement fee again after it failed, and signs the fee the retry displays", async () => {
+    const quote = {
+      gasLimit: 21000,
+      maxFeePerGas: 220_000_000_000n,
+      maxPriorityFeePerGas: 2_000_000_000n,
+    };
+    const getReplacementFeeQuote = vi
+      .fn<any>()
+      .mockRejectedValueOnce(new Error("RPC request failed"))
+      .mockResolvedValue(quote);
+    const mockSign = vi.fn<any>().mockResolvedValue({
+      transactionHash: "0xnew",
+      error: "",
+    });
+    const store = mockedStore({
+      qrlStore: {
+        getReplacementFeeQuote,
+        signAndSendReplacementTransaction: mockSign,
+      },
+      lockStore: { getAccountSeed: async () => "0xseed" },
+    });
+
+    renderComponent(pendingTransaction, store);
+
+    await userEvent.click(screen.getByText("Speed Up"));
+    const dialog = await screen.findByRole("alertdialog");
+    const confirm = within(dialog).getByRole("button", { name: "Speed Up" });
+    await within(dialog).findByText("The new gas fee could not be estimated.");
+    expect(confirm).toBeDisabled();
+
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Try again" }),
+    );
+
+    await waitFor(() => expect(confirm).toBeEnabled());
+    expect(getReplacementFeeQuote).toHaveBeenCalledTimes(2);
+    expect(
+      within(dialog).queryByText("The new gas fee could not be estimated."),
+    ).not.toBeInTheDocument();
+    await userEvent.click(confirm);
+    await waitFor(() => { expect(mockSign).toHaveBeenCalled(); });
+    expect(mockSign.mock.calls[0][4]).toEqual({
+      feeQuote: quote,
+      confirmedMaxFee: 21000n * 220_000_000_000n,
+    });
   });
 
   it("warns in the dialog when the replacement fee is above the bound (CIPH-QRLWEXT-3)", async () => {

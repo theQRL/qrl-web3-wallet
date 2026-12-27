@@ -43,6 +43,8 @@ const MAX_REPLACEMENTS_RECONCILED_PER_TICK = 10;
 class TransactionHistoryStore {
   transactions: TransactionHistoryEntry[] = [];
   isLoading = false;
+  /** The account whose history `transactions` holds ("" before a load). */
+  loadedAccount = "";
   filter: TokenFilter = "all";
   private pollingInterval: ReturnType<typeof setInterval> | null = null;
   // The account and the connection the poller was last started with. A
@@ -51,17 +53,36 @@ class TransactionHistoryStore {
   private pollingAccount = "";
   private pollingInstance: QrlInstance | null = null;
   private isPollTickRunning = false;
+  // Changes whenever the poller is stopped or started: a tick that began
+  // before the change writes nothing more and restarts nothing.
+  private pollingGeneration = 0;
+  // Where the next tick starts among the originals awaiting a replacement
+  // outcome, so that those over the per-tick bound get their turn.
+  private replacementCursor = 0;
+  // The account a screen last asked for. The load of another account that
+  // finishes late, and the reload after a write to another account, do not
+  // replace its history or its poller.
+  private requestedAccount = "";
 
   constructor() {
     makeAutoObservable<
       TransactionHistoryStore,
-      "pollingAccount" | "pollingInstance" | "isPollTickRunning"
+      | "pollingAccount"
+      | "pollingInstance"
+      | "isPollTickRunning"
+      | "pollingGeneration"
+      | "replacementCursor"
+      | "requestedAccount"
     >(this, {
       pollingAccount: false,
       pollingInstance: false,
       isPollTickRunning: false,
+      pollingGeneration: false,
+      replacementCursor: false,
+      requestedAccount: false,
       transactions: observable,
       isLoading: observable,
+      loadedAccount: observable,
       filter: observable,
       filteredTransactions: computed,
       pendingTransactions: computed,
@@ -94,13 +115,33 @@ class TransactionHistoryStore {
     return this.transactions.filter((tx) => tx.pendingStatus === "pending");
   }
 
+  /** Loads the history of the account the caller is showing. */
   async loadHistory(accountAddress: string, qrlInstance?: QrlInstance) {
-    this.isLoading = true;
+    this.requestedAccount = accountAddress;
+    await this.readHistory(accountAddress, qrlInstance);
+  }
+
+  /**
+   * Reads an account's history from storage into the store, and starts the
+   * poller when an entry is pending. Does nothing for an account other than
+   * the requested one, also when that changed while storage was read.
+   */
+  private async readHistory(accountAddress: string, qrlInstance?: QrlInstance) {
+    const isForRequestedAccount = () =>
+      !this.requestedAccount || this.requestedAccount === accountAddress;
+    if (!isForRequestedAccount()) return;
+    runInAction(() => {
+      this.isLoading = true;
+    });
     try {
       const history =
         await StorageUtil.getTransactionHistory(accountAddress);
+      // Another account was asked for meanwhile: its load has the store
+      // (and `isLoading`) now.
+      if (!isForRequestedAccount()) return;
       runInAction(() => {
         this.transactions = history;
+        this.loadedAccount = accountAddress;
       });
       if (qrlInstance) {
         this.pollingInstance = qrlInstance;
@@ -120,9 +161,11 @@ class TransactionHistoryStore {
     } catch (error) {
       console.error("Failed to load transaction history:", error);
     } finally {
-      runInAction(() => {
-        this.isLoading = false;
-      });
+      if (isForRequestedAccount()) {
+        runInAction(() => {
+          this.isLoading = false;
+        });
+      }
     }
   }
 
@@ -131,7 +174,7 @@ class TransactionHistoryStore {
     entry: TransactionHistoryEntry,
   ) {
     await StorageUtil.setTransactionHistoryEntry(accountAddress, entry);
-    await this.loadHistory(accountAddress);
+    await this.readHistory(accountAddress);
     if (entry.pendingStatus === "confirmed" || entry.pendingStatus === "failed") {
       this.notifyTransactionOutcome({
         status: entry.pendingStatus,
@@ -188,7 +231,7 @@ class TransactionHistoryStore {
       transactionHash,
       updates,
     );
-    await this.loadHistory(accountAddress);
+    await this.readHistory(accountAddress);
   }
 
   setFilter(filter: TokenFilter) {
@@ -207,8 +250,13 @@ class TransactionHistoryStore {
     this.pollingAccount = accountAddress;
     this.pollingInstance = qrlInstance;
 
+    const generation = this.pollingGeneration;
     this.pollingInterval = setInterval(() => {
-      void this.pollPendingTransactions(accountAddress, qrlInstance);
+      void this.pollPendingTransactions(
+        accountAddress,
+        qrlInstance,
+        generation,
+      );
     }, POLLING_INTERVAL_MS);
   }
 
@@ -216,18 +264,24 @@ class TransactionHistoryStore {
    * One tick of the poller: asks for the receipt of every pending entry,
    * then settles the entries that have a replacement (cancel / speed-up).
    * One tick runs at a time; the poller stops when nothing is pending.
+   * A tick that is still running when the poller is stopped or started
+   * again (`generation` is no longer the current one) ends without writing.
    */
   private async pollPendingTransactions(
     accountAddress: string,
     qrlInstance: QrlInstance,
+    generation: number,
   ) {
     if (this.isPollTickRunning) return;
     const pending = this.pendingTransactions;
     if (pending.length === 0) {
-      this.stopPolling();
+      // The connection is kept: a pending entry added later (a reload
+      // without a connection) starts the poller again.
+      this.clearPollingInterval();
       return;
     }
 
+    const isStopped = () => generation !== this.pollingGeneration;
     this.isPollTickRunning = true;
     try {
       for (const tx of pending) {
@@ -235,6 +289,7 @@ class TransactionHistoryStore {
           const receipt = await qrlInstance.getTransactionReceipt(
             tx.transactionHash,
           );
+          if (isStopped()) return;
           if (receipt) {
             const isSuccess = isSuccessfulReceiptStatus(receipt.status);
             const newStatus = isSuccess ? "confirmed" : "failed";
@@ -256,7 +311,12 @@ class TransactionHistoryStore {
           console.error(`Polling error for ${tx.transactionHash}:`, error);
         }
       }
-      await this.reconcilePendingReplacements(accountAddress, qrlInstance);
+      if (isStopped()) return;
+      await this.reconcilePendingReplacements(
+        accountAddress,
+        qrlInstance,
+        isStopped,
+      );
     } finally {
       this.isPollTickRunning = false;
     }
@@ -271,18 +331,30 @@ class TransactionHistoryStore {
    *
    * Bounded: it runs inside the poller's tick (which stops when nothing is
    * pending), asks for receipts of pending originals only, and of at most
-   * MAX_REPLACEMENTS_RECONCILED_PER_TICK of them.
+   * MAX_REPLACEMENTS_RECONCILED_PER_TICK of them. Each tick starts where
+   * the one before ended, so every original is asked about in turn.
    */
   private async reconcilePendingReplacements(
     accountAddress: string,
     qrlInstance: QrlInstance,
+    isStopped: () => boolean,
   ) {
     const transactions = [...this.transactions];
     if (!transactions.some((tx) => !!tx.replacementTransactionHash)) return;
     const awaitingOutcome = transactions.filter(isReplacementPending);
-    const reconciled = new Set(
-      awaitingOutcome.slice(0, MAX_REPLACEMENTS_RECONCILED_PER_TICK),
-    );
+    const reconciled = new Set<TransactionHistoryEntry>();
+    if (awaitingOutcome.length <= MAX_REPLACEMENTS_RECONCILED_PER_TICK) {
+      awaitingOutcome.forEach((tx) => reconciled.add(tx));
+      this.replacementCursor = 0;
+    } else {
+      const start = this.replacementCursor % awaitingOutcome.length;
+      for (let i = 0; i < MAX_REPLACEMENTS_RECONCILED_PER_TICK; i++) {
+        reconciled.add(awaitingOutcome[(start + i) % awaitingOutcome.length]);
+      }
+      this.replacementCursor =
+        (start + MAX_REPLACEMENTS_RECONCILED_PER_TICK) %
+        awaitingOutcome.length;
+    }
     try {
       await reconcileReplacements(
         accountAddress,
@@ -293,8 +365,11 @@ class TransactionHistoryStore {
         {
           getTransactionReceipt: (transactionHash) =>
             qrlInstance.getTransactionReceipt(transactionHash),
-          updateTransaction: (account, transactionHash, updates) =>
-            this.updateTransaction(account, transactionHash, updates),
+          updateTransaction: async (account, transactionHash, updates) => {
+            // Stopped while the receipt was asked for: nothing is written.
+            if (isStopped()) return;
+            await this.updateTransaction(account, transactionHash, updates);
+          },
         },
       );
     } catch (error) {
@@ -302,7 +377,20 @@ class TransactionHistoryStore {
     }
   }
 
+  /**
+   * Stops the poller for its caller's scope (the account or the connection
+   * changed, or the wallet closed). A tick still running writes nothing
+   * more, and the reload after a write does not start the poller again:
+   * only a load with a connection does.
+   */
   stopPolling() {
+    this.clearPollingInterval();
+    this.pollingGeneration++;
+    this.pollingAccount = "";
+    this.pollingInstance = null;
+  }
+
+  private clearPollingInterval() {
     if (this.pollingInterval) {
       clearInterval(this.pollingInterval);
       this.pollingInterval = null;

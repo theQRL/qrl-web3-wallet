@@ -145,4 +145,71 @@ describe("LedgerTransportService connection id", () => {
     expect(service.isConnected()).toBe(false);
     expect(service.getConnectionId()).not.toBe(connected);
   });
+
+  // The WebHID transport reports the unplugging, but leaves the exchange
+  // that was waiting for the device's answer pending for good.
+  it("fails an exchange the device is unplugged before answering", async () => {
+    const first = device();
+    first.send.mockReturnValue(new Promise<Buffer>(() => undefined));
+    create.mockResolvedValueOnce(first as never);
+    await service.connect();
+
+    const exchange = service.send(0xe0, 0x05, 0, 1);
+    const outcome = expect(exchange).rejects.toThrow(
+      LEDGER_ERROR_MESSAGES.DEVICE_DISCONNECTED,
+    );
+    await Promise.resolve();
+    first.unplug();
+    await outcome;
+
+    // The next exchange goes to the device connected in its place.
+    const second = device();
+    create.mockResolvedValueOnce(second as never);
+    await expect(service.send(0xe0, 0x03, 0, 0)).resolves.toEqual(
+      Buffer.from([0x90, 0x00]),
+    );
+    expect(second.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails an exchange that is under way when the connection is dropped", async () => {
+    const connectedDevice = device();
+    connectedDevice.send.mockReturnValue(new Promise<Buffer>(() => undefined));
+    // close() waits for that exchange, and so does not return either.
+    connectedDevice.close.mockReturnValue(new Promise<void>(() => undefined));
+    create.mockResolvedValue(connectedDevice as never);
+    await service.connect();
+
+    const outcome = expect(service.send(0xe0, 0x05, 0, 1)).rejects.toThrow(
+      LEDGER_ERROR_MESSAGES.DEVICE_DISCONNECTED,
+    );
+    await Promise.resolve();
+    void service.disconnect();
+
+    await outcome;
+  });
+
+  it("leaves an exchange alone when a connection it does not use is lost", async () => {
+    const first = device();
+    const second = device();
+    let answer: (response: Buffer) => void = () => undefined;
+    second.send.mockReturnValue(
+      new Promise<Buffer>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    create.mockResolvedValueOnce(first as never).mockResolvedValueOnce(
+      second as never,
+    );
+    await service.connect();
+    await service.disconnect();
+
+    const exchange = service.send(0xe0, 0x05, 0, 1);
+    await Promise.resolve();
+    await Promise.resolve();
+    // The late event of the first device.
+    first.unplug();
+    answer(Buffer.from([0x90, 0x00]));
+
+    await expect(exchange).resolves.toEqual(Buffer.from([0x90, 0x00]));
+  });
 });

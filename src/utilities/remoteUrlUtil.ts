@@ -27,8 +27,12 @@ export const MAX_REMOTE_URL_LENGTH = 2048;
 /** Longest `data:image/*` URL the wallet will render. */
 export const MAX_DATA_IMAGE_URL_LENGTH = 512 * 1024;
 
-// CIDv0 (base58btc, "Qm" + 44) or CIDv1 in base32/base36 ("b"/"k" + 50 or more).
-const CID_PATTERN = /^(Qm[1-9A-HJ-NP-Za-km-z]{44}|[bk][a-z0-9]{50,})$/;
+// CIDv0 (base58btc, "Qm" + 44), or CIDv1 by its multibase prefix: base32 or
+// base36 ("b"/"k" + 50 or more), base58btc ("z" + 46 or more) or base16
+// ("f" + 72 or more). Each alphabet has no "/", "." or "%", so a string that
+// matches cannot change the gateway path.
+const CID_PATTERN =
+  /^(Qm[1-9A-HJ-NP-Za-km-z]{44}|[bk][a-z0-9]{50,}|z[1-9A-HJ-NP-Za-km-z]{46,}|f[0-9a-f]{72,})$/;
 const DATA_IMAGE_PATTERN =
   /^data:image\/(png|jpeg|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon|svg\+xml)[;,]/i;
 // A path inside the extension package, as the built-in chain icons use.

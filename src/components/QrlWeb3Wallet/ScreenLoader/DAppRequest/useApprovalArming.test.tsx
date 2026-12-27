@@ -116,6 +116,78 @@ describe("useApprovalArming (CIPH-QRLWEXT-16)", () => {
     expect(button).toBeEnabled();
   });
 
+  it("does not arm a request that appears while the page is hidden", () => {
+    setVisibility("hidden");
+    render(<Probe requestId="a" />);
+    const button = screen.getByRole("button", { name: "Yes" });
+
+    expect(vi.getTimerCount()).toBe(0);
+    advance(10 * APPROVAL_ARMING_DELAY_MS);
+    expect(button).toBeDisabled();
+
+    setVisibility("visible");
+    expect(button).toBeDisabled();
+    advance(APPROVAL_ARMING_DELAY_MS);
+    expect(button).toBeEnabled();
+  });
+
+  it("does not arm a request that appears while the window is not focused", () => {
+    const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    render(<Probe requestId="a" />);
+    const button = screen.getByRole("button", { name: "Yes" });
+
+    expect(vi.getTimerCount()).toBe(0);
+    advance(10 * APPROVAL_ARMING_DELAY_MS);
+    expect(button).toBeDisabled();
+
+    hasFocus.mockReturnValue(true);
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    advance(APPROVAL_ARMING_DELAY_MS);
+    expect(button).toBeEnabled();
+    hasFocus.mockRestore();
+  });
+
+  it("does not arm a request that changes after the window lost focus", () => {
+    const hasFocus = vi.spyOn(document, "hasFocus");
+    const { rerender } = render(<Probe requestId="a" />);
+    const button = screen.getByRole("button", { name: "Yes" });
+    advance(APPROVAL_ARMING_DELAY_MS);
+    expect(button).toBeEnabled();
+
+    hasFocus.mockReturnValue(false);
+    act(() => {
+      window.dispatchEvent(new Event("blur"));
+    });
+    rerender(<Probe requestId="b" />);
+
+    expect(vi.getTimerCount()).toBe(0);
+    advance(10 * APPROVAL_ARMING_DELAY_MS);
+    expect(button).toBeDisabled();
+
+    hasFocus.mockReturnValue(true);
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(button).toBeDisabled();
+    advance(APPROVAL_ARMING_DELAY_MS);
+    expect(button).toBeEnabled();
+    hasFocus.mockRestore();
+  });
+
+  it("does not arm when the focus is lost during the wait without a blur event", () => {
+    const hasFocus = vi.spyOn(document, "hasFocus");
+    render(<Probe requestId="a" />);
+    const button = screen.getByRole("button", { name: "Yes" });
+
+    hasFocus.mockReturnValue(false);
+    advance(APPROVAL_ARMING_DELAY_MS);
+
+    expect(button).toBeDisabled();
+    hasFocus.mockRestore();
+  });
+
   it("removes its listeners and its timer when the screen goes away", () => {
     const removeWindowListener = vi.spyOn(window, "removeEventListener");
     const { unmount } = render(<Probe requestId="a" />);

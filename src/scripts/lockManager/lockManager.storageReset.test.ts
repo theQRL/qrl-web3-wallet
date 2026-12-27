@@ -75,7 +75,7 @@ const EXTENSION_PAGE = {
 };
 const OLD_WALLET = {
   KEYSTORES: JSON.stringify([{ address: "Qab" }]),
-  ACCOUNTS: { ALL_ACCOUNTS: ["Qab"] },
+  ACCOUNTS: { ALL_ACCOUNTS: ["Qab"], ACTIVE_ACCOUNT: "Qab" },
   SETTINGS: { language: "de" },
 };
 const KEYS = [{ address: "Qab", seed: "0x01", mnemonicPhrases: "words" }];

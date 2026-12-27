@@ -5,7 +5,10 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { TooltipProvider } from "@/components/UI/Tooltip";
-import QrlSendTransactionForContent from "./QrlSendTransactionForContent";
+import QrlSendTransactionForContent, {
+  FEE_QUOTE_REFRESH_MS,
+} from "./QrlSendTransactionForContent";
+import { revalidateAuthorizedDAppRequest } from "@/scripts/utils/restrictedMethodsMiddlewareUtils";
 import { SEND_TRANSACTION_TYPES } from "../QrlSendTransaction";
 import Web3, { qrl } from "@theqrl/web3";
 import { hexToBytes } from "@theqrl/web3-utils";
@@ -84,6 +87,18 @@ describe("QrlSendTransactionForContent", () => {
   afterEach(cleanup);
 
   let capturedPermissionCallback: ((hasApproved: boolean) => Promise<void>) | null = null;
+
+  // An approval signs the fee that is on screen, and Confirm is disabled
+  // until one is. The first quote is let onto the screen before the answer
+  // is given, as a user has to wait for it.
+  const answerRequest = async (hasApproved: boolean) => {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await act(async () => {
+      await capturedPermissionCallback!(hasApproved);
+    });
+  };
 
   const renderComponent = (
     mockedStoreValues = mockedStore(),
@@ -353,9 +368,7 @@ describe("QrlSendTransactionForContent", () => {
     expect(screen.getByText("Value")).toBeInTheDocument();
     expect(screen.getByText("0.000000000000000048 QRL")).toBeInTheDocument();
 
-    await act(async () => {
-      await capturedPermissionCallback!(true);
-    });
+    await answerRequest(true);
 
     // And the signed transaction must carry that same value.
     const signedTx = mockSignTransaction.mock.calls[0][0] as Record<string, unknown>;
@@ -427,9 +440,7 @@ describe("QrlSendTransactionForContent", () => {
       );
 
       expect(capturedPermissionCallback).not.toBeNull();
-      await act(async () => {
-        await capturedPermissionCallback!(true);
-      });
+      await answerRequest(true);
 
       expect(mockSendSignedTransaction).toHaveBeenCalledWith("0xsignedraw");
       expect(mockAddToResponseData).toHaveBeenCalledWith({
@@ -463,9 +474,7 @@ describe("QrlSendTransactionForContent", () => {
         { transactionType: SEND_TRANSACTION_TYPES.QRL_TRANSFER },
       );
 
-      await act(async () => {
-        await capturedPermissionCallback!(true);
-      });
+      await answerRequest(true);
 
       expect(mockSignAndSerialize).toHaveBeenCalled();
       expect(mockSendSignedTransaction).toHaveBeenCalledWith("0xledgersigned");
@@ -504,9 +513,7 @@ describe("QrlSendTransactionForContent", () => {
           { transactionType: SEND_TRANSACTION_TYPES.QRL_TRANSFER },
         );
 
-        await act(async () => {
-          await capturedPermissionCallback!(true);
-        });
+        await answerRequest(true);
 
         const signedTx = mockSignTransaction.mock.calls[0][0] as Record<string, unknown>;
         expect(signedTx).toMatchObject({
@@ -534,9 +541,7 @@ describe("QrlSendTransactionForContent", () => {
         { transactionType: SEND_TRANSACTION_TYPES.QRL_TRANSFER },
       );
 
-      await act(async () => {
-        await capturedPermissionCallback!(true);
-      });
+      await answerRequest(true);
 
       expect(mockAddToResponseData).toHaveBeenCalledWith({
         error: expect.objectContaining({
@@ -568,9 +573,7 @@ describe("QrlSendTransactionForContent", () => {
         { transactionType: SEND_TRANSACTION_TYPES.QRL_TRANSFER },
       );
 
-      await act(async () => {
-        await capturedPermissionCallback!(true);
-      });
+      await answerRequest(true);
 
       expect(mockAddToResponseData).toHaveBeenCalledWith({
         error: expect.objectContaining({
@@ -622,9 +625,7 @@ describe("QrlSendTransactionForContent", () => {
         { transactionType: SEND_TRANSACTION_TYPES.QRL_TRANSFER },
       );
 
-      await act(async () => {
-        await capturedPermissionCallback!(true);
-      });
+      await answerRequest(true);
 
       // The dApp already has its answer, and a pending entry is on record,
       // even though the receipt promise above is still unsettled.
@@ -675,9 +676,7 @@ describe("QrlSendTransactionForContent", () => {
         { transactionType: SEND_TRANSACTION_TYPES.QRL_TRANSFER },
       );
 
-      await act(async () => {
-        await capturedPermissionCallback!(true);
-      });
+      await answerRequest(true);
 
       expect(mockAddToResponseData).not.toHaveBeenCalledWith(
         expect.objectContaining({ transactionHash: expect.anything() }),
@@ -735,9 +734,7 @@ describe("QrlSendTransactionForContent", () => {
 
       // The callback returns, so the dApp is answered, while the history
       // write is still pending.
-      await act(async () => {
-        await capturedPermissionCallback!(true);
-      });
+      await answerRequest(true);
       expect(mockAddToResponseData).toHaveBeenCalledWith({
         transactionHash: "0xslowhistoryhash",
       });
@@ -809,9 +806,7 @@ describe("QrlSendTransactionForContent", () => {
         { transactionType: SEND_TRANSACTION_TYPES.QRL_TRANSFER },
       );
 
-      await act(async () => {
-        await capturedPermissionCallback!(true);
-      });
+      await answerRequest(true);
       expect(mockUpdateTransaction).not.toHaveBeenCalled();
       expect(mockNotify).not.toHaveBeenCalled();
 
@@ -888,9 +883,7 @@ describe("QrlSendTransactionForContent", () => {
         { transactionType: SEND_TRANSACTION_TYPES.QRL_TRANSFER },
       );
 
-      await act(async () => {
-        await capturedPermissionCallback!(true);
-      });
+      await answerRequest(true);
       await act(async () => {
         rejectReceipt(
           Object.assign(new Error("Transaction has been reverted by the QRVM"), {
@@ -950,9 +943,7 @@ describe("QrlSendTransactionForContent", () => {
         { transactionType: SEND_TRANSACTION_TYPES.CONTRACT_DEPLOYMENT },
       );
 
-      await act(async () => {
-        await capturedPermissionCallback!(true);
-      });
+      await answerRequest(true);
 
       expect(mockSendSignedTransaction).toHaveBeenCalledWith("0xsigneddeploy");
       expect(mockAddToResponseData).toHaveBeenCalledWith({
@@ -987,9 +978,7 @@ describe("QrlSendTransactionForContent", () => {
         { transactionType: SEND_TRANSACTION_TYPES.CONTRACT_DEPLOYMENT },
       );
 
-      await act(async () => {
-        await capturedPermissionCallback!(true);
-      });
+      await answerRequest(true);
 
       expect(mockSignAndSerialize).toHaveBeenCalled();
       expect(mockSendSignedTransaction).toHaveBeenCalledWith("0xledgerdeploy");
@@ -1025,9 +1014,7 @@ describe("QrlSendTransactionForContent", () => {
         { transactionType: SEND_TRANSACTION_TYPES.CONTRACT_INTERACTION },
       );
 
-      await act(async () => {
-        await capturedPermissionCallback!(true);
-      });
+      await answerRequest(true);
 
       // Verify txData includes 'to' for contract interaction
       const txDataArg = mockSignAndSerialize.mock.calls[0][1] as Record<string, any>;
@@ -1064,9 +1051,7 @@ describe("QrlSendTransactionForContent", () => {
           { transactionType: SEND_TRANSACTION_TYPES.CONTRACT_DEPLOYMENT },
         );
 
-        await act(async () => {
-          await capturedPermissionCallback!(true);
-        });
+        await answerRequest(true);
 
         const txDataArg = mockSignAndSerialize.mock.calls[0][1] as Record<string, any>;
         expect(txDataArg).toMatchObject({
@@ -1106,9 +1091,7 @@ describe("QrlSendTransactionForContent", () => {
           { transactionType: SEND_TRANSACTION_TYPES.CONTRACT_INTERACTION },
         );
 
-        await act(async () => {
-          await capturedPermissionCallback!(true);
-        });
+        await answerRequest(true);
 
         const signedTx = mockSignTransaction.mock.calls[0][0] as Record<string, unknown>;
         expect(signedTx).toMatchObject({
@@ -1143,9 +1126,7 @@ describe("QrlSendTransactionForContent", () => {
         { transactionType: SEND_TRANSACTION_TYPES.CONTRACT_DEPLOYMENT },
       );
 
-      await act(async () => {
-        await capturedPermissionCallback!(true);
-      });
+      await answerRequest(true);
 
       expect(mockAddToResponseData).toHaveBeenCalledWith({
         error: expect.objectContaining({
@@ -1185,9 +1166,7 @@ describe("QrlSendTransactionForContent", () => {
           { transactionType },
         );
 
-        await act(async () => {
-          await capturedPermissionCallback!(true);
-        });
+        await answerRequest(true);
 
         expect(mockAddToResponseData).toHaveBeenCalledWith({
           error: expect.objectContaining({
@@ -1236,9 +1215,7 @@ describe("QrlSendTransactionForContent", () => {
           { transactionType },
         );
 
-        await act(async () => {
-          await capturedPermissionCallback!(true);
-        });
+        await answerRequest(true);
 
         expect(mockAddToResponseData).toHaveBeenCalledWith({
           error: expect.objectContaining({
@@ -1345,9 +1322,7 @@ describe("QrlSendTransactionForContent", () => {
         { transactionType: SEND_TRANSACTION_TYPES.CONTRACT_INTERACTION },
       );
 
-      await act(async () => {
-        await capturedPermissionCallback!(true);
-      });
+      await answerRequest(true);
 
       expect(mockAddToResponseData).toHaveBeenCalledWith({
         transactionHash: "0xtxhash",
@@ -1413,9 +1388,7 @@ describe("QrlSendTransactionForContent", () => {
           { transactionType: SEND_TRANSACTION_TYPES.QRL_TRANSFER },
         );
 
-        await act(async () => {
-          await capturedPermissionCallback!(true);
-        });
+        await answerRequest(true);
 
         expect(mockAddToResponseData).toHaveBeenCalledWith({
           transactionHash: "0xtxhash",
@@ -1480,9 +1453,7 @@ describe("QrlSendTransactionForContent", () => {
         }),
       );
 
-      await act(async () => {
-        await capturedPermissionCallback!(true);
-      });
+      await answerRequest(true);
 
       expect(mockSendSignedTransaction).not.toHaveBeenCalled();
       const { error } = mockAddToResponseData.mock.calls[0][0] as {
@@ -1512,9 +1483,7 @@ describe("QrlSendTransactionForContent", () => {
         }),
       );
 
-      await act(async () => {
-        await capturedPermissionCallback!(true);
-      });
+      await answerRequest(true);
 
       expect(mockSignTransaction.mock.calls[0][0]).toMatchObject({
         chainId: "0x539",
@@ -1544,9 +1513,7 @@ describe("QrlSendTransactionForContent", () => {
         }),
       );
 
-      await act(async () => {
-        await capturedPermissionCallback!(true);
-      });
+      await answerRequest(true);
 
       const common = mockSignAndSerialize.mock.calls[0][2] as {
         chainId: () => bigint;
@@ -1567,9 +1534,7 @@ describe("QrlSendTransactionForContent", () => {
         }),
       );
 
-      await act(async () => {
-        await capturedPermissionCallback!(true);
-      });
+      await answerRequest(true);
 
       await waitFor(() => {
         expect(mockRecordPending).toHaveBeenCalledWith(
@@ -1600,9 +1565,7 @@ describe("QrlSendTransactionForContent", () => {
         }),
       );
 
-      await act(async () => {
-        await capturedPermissionCallback!(true);
-      });
+      await answerRequest(true);
 
       expect(mockSignTransaction).not.toHaveBeenCalled();
       expect(mockAddToResponseData).toHaveBeenCalledWith({
@@ -1685,9 +1648,7 @@ describe("QrlSendTransactionForContent", () => {
       renderComponent(store);
       await screen.findByText("0.000042 QRL");
 
-      await act(async () => {
-        await capturedPermissionCallback!(true);
-      });
+      await answerRequest(true);
 
       expect(mockSignTransaction.mock.calls[0][0]).toMatchObject({
         gas: "0x5208",
@@ -1714,9 +1675,7 @@ describe("QrlSendTransactionForContent", () => {
         ),
       ).toBeInTheDocument();
 
-      await act(async () => {
-        await capturedPermissionCallback!(true);
-      });
+      await answerRequest(true);
       expect(mockSignTransaction.mock.calls[0][0]).toMatchObject({
         gas: "0xa410",
       });
@@ -1732,9 +1691,7 @@ describe("QrlSendTransactionForContent", () => {
       expect(await screen.findByText("0.00006 QRL")).toBeInTheDocument();
       expect(screen.queryByText(/The wallet lowered it/)).not.toBeInTheDocument();
 
-      await act(async () => {
-        await capturedPermissionCallback!(true);
-      });
+      await answerRequest(true);
       expect(mockSignTransaction.mock.calls[0][0]).toMatchObject({
         gas: "0x7530",
       });
@@ -1751,11 +1708,184 @@ describe("QrlSendTransactionForContent", () => {
 
       expect(await screen.findByText("30000000")).toBeInTheDocument();
 
-      await act(async () => {
-        await capturedPermissionCallback!(true);
-      });
+      await answerRequest(true);
       expect(mockSignTransaction.mock.calls[0][0]).toMatchObject({
         gas: "0x1c9c380",
+      });
+    });
+
+    describe("while the fee is refreshed", () => {
+      const feeData = (maxFeePerGas: bigint) => ({
+        baseFeePerGas: 1_000_000_000n,
+        maxFeePerGas,
+        maxPriorityFeePerGas: 1_000_000_000n,
+      });
+      const advance = (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+
+      afterEach(() => {
+        vi.useRealTimers();
+        vi.mocked(revalidateAuthorizedDAppRequest).mockClear();
+      });
+
+      it("should sign the quote that was on screen when the user confirmed, not one that arrives afterwards", async () => {
+        vi.useFakeTimers();
+        let releaseSecondQuote: (fees: ReturnType<typeof feeData>) => void =
+          () => {};
+        const { store, mockSignTransaction, getGasFeeData } = storeWithGas({
+          gas: undefined,
+          estimateGas: async () => 21000n,
+        });
+        getGasFeeData.mockImplementationOnce(async () => feeData(2_000_000_000n));
+        getGasFeeData.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              releaseSecondQuote = resolve;
+            }),
+        );
+        let releaseRevalidation: () => void = () => {};
+        vi.mocked(revalidateAuthorizedDAppRequest).mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              releaseRevalidation = () => {
+                resolve({
+                  canProceed: true,
+                  proceedError: undefined,
+                  authorizedChainId: "0x1",
+                  authorizedAccount: undefined,
+                });
+              };
+            }),
+        );
+        renderComponent(store);
+        await advance(0);
+        // 21000 gas at 2 gwei is on screen.
+        expect(screen.getByText("0.000042 QRL")).toBeInTheDocument();
+
+        // The refresh is on its way, with nothing new on screen yet.
+        await advance(FEE_QUOTE_REFRESH_MS);
+        expect(getGasFeeData).toHaveBeenCalledTimes(2);
+        expect(screen.getByText("0.000042 QRL")).toBeInTheDocument();
+
+        let approval: Promise<void> = Promise.resolve();
+        await act(async () => {
+          approval = capturedPermissionCallback!(true);
+        });
+        // The dearer quote arrives, and is shown, while the approval is
+        // still being checked.
+        await act(async () => {
+          releaseSecondQuote(feeData(9_000_000_000n));
+        });
+        await advance(0);
+        expect(screen.getByText("0.000189 QRL")).toBeInTheDocument();
+        await act(async () => {
+          releaseRevalidation();
+          await approval;
+        });
+
+        expect(mockSignTransaction).toHaveBeenCalledTimes(1);
+        expect(mockSignTransaction.mock.calls[0][0]).toMatchObject({
+          gas: "0x5208",
+          maxFeePerGas: "0x77359400",
+          maxPriorityFeePerGas: 1_000_000_000n,
+        });
+      });
+
+      it("should sign the newer quote once it is the one on screen", async () => {
+        vi.useFakeTimers();
+        const { store, mockSignTransaction, getGasFeeData } = storeWithGas({
+          gas: undefined,
+          estimateGas: async () => 21000n,
+        });
+        getGasFeeData.mockImplementationOnce(async () => feeData(2_000_000_000n));
+        getGasFeeData.mockImplementationOnce(async () => feeData(9_000_000_000n));
+        renderComponent(store);
+        await advance(0);
+        await advance(FEE_QUOTE_REFRESH_MS);
+        expect(screen.getByText("0.000189 QRL")).toBeInTheDocument();
+
+        await act(async () => {
+          await capturedPermissionCallback!(true);
+        });
+
+        expect(mockSignTransaction.mock.calls[0][0]).toMatchObject({
+          gas: "0x5208",
+          maxFeePerGas: "0x218711a00",
+        });
+      });
+
+      it("should sign nothing when the refresh failed and no fee is on screen", async () => {
+        vi.useFakeTimers();
+        const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+        const { store, mockSignTransaction, getGasFeeData, setCanProceed } =
+          storeWithGas({ gas: undefined, estimateGas: async () => 21000n });
+        getGasFeeData.mockImplementationOnce(async () => feeData(2_000_000_000n));
+        getGasFeeData.mockImplementationOnce(async () => {
+          throw new Error("the node did not answer");
+        });
+        renderComponent(store);
+        await advance(0);
+        await advance(FEE_QUOTE_REFRESH_MS);
+        expect(screen.getByText("the node did not answer")).toBeInTheDocument();
+        expect(setCanProceed).toHaveBeenLastCalledWith(false);
+
+        await act(async () => {
+          await capturedPermissionCallback!(true);
+        });
+
+        expect(mockSignTransaction).not.toHaveBeenCalled();
+        logged.mockRestore();
+      });
+
+      it("should show a quote that takes longer than the refresh interval, and ask for one at a time", async () => {
+        vi.useFakeTimers();
+        let releaseQuote: (fees: ReturnType<typeof feeData>) => void = () => {};
+        const { store, getGasFeeData, setCanProceed } = storeWithGas({
+          gas: undefined,
+          estimateGas: async () => 21000n,
+        });
+        getGasFeeData.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              releaseQuote = resolve;
+            }),
+        );
+        renderComponent(store);
+
+        // Longer than the interval: no second request replaces the first.
+        await advance(FEE_QUOTE_REFRESH_MS + 5000);
+        expect(getGasFeeData).toHaveBeenCalledTimes(1);
+        expect(setCanProceed).not.toHaveBeenCalledWith(true);
+
+        await act(async () => {
+          releaseQuote(feeData(2_000_000_000n));
+        });
+        await advance(0);
+        expect(screen.getByText("0.000042 QRL")).toBeInTheDocument();
+        expect(setCanProceed).toHaveBeenLastCalledWith(true);
+
+        // The next quote is asked for a full interval after this one came.
+        await advance(FEE_QUOTE_REFRESH_MS - 1);
+        expect(getGasFeeData).toHaveBeenCalledTimes(1);
+        await advance(1);
+        expect(getGasFeeData).toHaveBeenCalledTimes(2);
+      });
+
+      it("should ask for no further quote once the screen is gone", async () => {
+        vi.useFakeTimers();
+        const { store, getGasFeeData } = storeWithGas({
+          gas: undefined,
+          estimateGas: async () => 21000n,
+        });
+        const { unmount } = renderComponent(store);
+        await advance(0);
+
+        unmount();
+        await advance(3 * FEE_QUOTE_REFRESH_MS);
+
+        expect(getGasFeeData).toHaveBeenCalledTimes(1);
       });
     });
 
@@ -1807,9 +1937,7 @@ describe("QrlSendTransactionForContent", () => {
       expect(setCanProceed).not.toHaveBeenCalledWith(true);
 
       // Even if the callback ran, nothing would be signed.
-      await act(async () => {
-        await capturedPermissionCallback!(true);
-      });
+      await answerRequest(true);
       expect(mockSignTransaction).not.toHaveBeenCalled();
       expect(mockAddToResponseData).toHaveBeenCalledWith({
         error: expect.anything(),
@@ -1865,6 +1993,77 @@ describe("QrlSendTransactionForContent", () => {
           "Confirm only if you trust this site and the address named here.",
         ),
       ).toBeInTheDocument();
+    });
+
+    it("should name both readings of an approve call when the contract's standard is not known", async () => {
+      renderCall(call("approve", ["address", "uint256"], [SPENDER, "0"]));
+
+      const box = await notice();
+      expect(box).toHaveTextContent("Amount, or NFT ID: 0.");
+      expect(box).not.toHaveTextContent("to spend up to");
+    });
+
+    const renderNftApprove = (tokenId: string) =>
+      renderComponent(
+        createStoreWithCallback({
+          requestParams: {
+            ...contractInteractionRequest,
+            data: call("approve", ["address", "uint256"], [SPENDER, tokenId]),
+          },
+          qrlStore: {
+            getQrc20TokenDetails: async () => ({
+              token: undefined,
+              error: "no token",
+            }),
+            getNftCollectionDetails: async () => ({
+              collection: { name: "Collection", symbol: "NFT", balance: 1 },
+              error: "",
+            }),
+          },
+        }),
+      );
+
+    it("should say that an approve call on an NFT collection hands over one NFT, not an allowance", async () => {
+      renderNftApprove("0");
+
+      await waitFor(async () => {
+        expect(await notice()).toHaveTextContent(
+          "to move the NFT with ID 0 of this collection out of your account",
+        );
+      });
+      expect(await notice()).toHaveTextContent(new RegExp(SPENDER, "i"));
+      expect(await notice()).not.toHaveTextContent("to spend up to");
+    });
+
+    it("should not call a large NFT ID an unlimited allowance", async () => {
+      const tokenId = ((1n << 256n) - 1n).toString();
+      renderNftApprove(tokenId);
+
+      await waitFor(async () => {
+        expect(await notice()).toHaveTextContent(`NFT with ID ${tokenId}`);
+      });
+      const box = await notice();
+      expect(box).not.toHaveTextContent("UNLIMITED");
+      expect(box).not.toHaveClass("border-destructive");
+    });
+
+    it("should not ask a contract for its standard for a call that is no approve", async () => {
+      const getNftCollectionDetails = vi.fn(async () => ({
+        collection: undefined,
+        error: "",
+      }));
+      renderComponent(
+        createStoreWithCallback({
+          requestParams: {
+            ...contractInteractionRequest,
+            data: call("transfer", ["address", "uint256"], [SPENDER, "250"]),
+          },
+          qrlStore: { getNftCollectionDetails },
+        }),
+      );
+
+      await notice();
+      expect(getNftCollectionDetails).not.toHaveBeenCalled();
     });
 
     it("should call out an unlimited approval", async () => {
@@ -1973,9 +2172,7 @@ describe("QrlSendTransactionForContent", () => {
       expect(screen.queryByRole("tab", { name: "Details" })).not.toBeInTheDocument();
       expect(setCanProceed).toHaveBeenLastCalledWith(false);
 
-      await act(async () => {
-        await capturedPermissionCallback!(true);
-      });
+      await answerRequest(true);
       expect(mockSignTransaction).not.toHaveBeenCalled();
       expect(mockAddToResponseData).toHaveBeenCalledWith({
         error: expect.anything(),
@@ -2001,9 +2198,7 @@ describe("QrlSendTransactionForContent", () => {
         { transactionType: SEND_TRANSACTION_TYPES.QRL_TRANSFER },
       );
 
-      await act(async () => {
-        await capturedPermissionCallback!(false);
-      });
+      await answerRequest(false);
 
       expect(mockSendSignedTransaction).not.toHaveBeenCalled();
     });

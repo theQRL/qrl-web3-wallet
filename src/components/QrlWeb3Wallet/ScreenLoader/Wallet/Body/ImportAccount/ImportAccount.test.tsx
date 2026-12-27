@@ -272,8 +272,20 @@ describe("ImportAccount", () => {
       );
       return { encryptAccount, setActiveAccount };
     };
+    // The element that shows the derived address. The address is rendered
+    // in groups, so it is matched by its text with the spacing removed.
+    const ungrouped = (text: string | null) =>
+      (text ?? "").replace(/\s+/g, "").toLowerCase();
     const shownAddress = () =>
-      document.body.textContent.replace(/\s+/g, "").toLowerCase();
+      screen.getByText(
+        (_content, element) =>
+          element !== null &&
+          ungrouped(element.textContent) === derived.address.toLowerCase() &&
+          Array.from(element.children).every(
+            (child) =>
+              ungrouped(child.textContent) !== derived.address.toLowerCase(),
+          ),
+      );
 
     it("keeps the mnemonic phrases away from spell checking, autocorrection and autofill", () => {
       renderComponent();
@@ -296,7 +308,7 @@ describe("ImportAccount", () => {
       expect(
         await screen.findByText("Check the account address"),
       ).toBeInTheDocument();
-      expect(shownAddress()).toContain(derived.address.slice(1).toLowerCase());
+      expect(shownAddress()).toBeVisible();
       expect(encryptAccount).not.toHaveBeenCalled();
       expect(setActiveAccount).not.toHaveBeenCalled();
       expect(

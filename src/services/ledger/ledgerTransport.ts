@@ -91,10 +91,29 @@ export class LedgerTransportService implements ILedgerTransport {
   private connectionId = 0;
 
   /**
+   * Fails the exchanges that are waiting for an answer on the current
+   * connection. The WebHID transport leaves an exchange pending for good
+   * when the device is unplugged before it answers.
+   */
+  private pendingExchanges = new Set<(error: Error) => void>();
+
+  /**
    * See ILedgerTransport.getConnectionId().
    */
   getConnectionId(): number {
     return this.connectionId;
+  }
+
+  /**
+   * Rejects every exchange that is still waiting on a connection that has
+   * just been lost or dropped. Nothing is going to answer them.
+   */
+  private failPendingExchanges(): void {
+    const pending = [...this.pendingExchanges];
+    this.pendingExchanges.clear();
+    for (const fail of pending) {
+      fail(new Error(LEDGER_ERROR_MESSAGES.DEVICE_DISCONNECTED));
+    }
   }
 
   /**
@@ -155,6 +174,7 @@ export class LedgerTransportService implements ILedgerTransport {
         if (this.transport !== transport) return;
         this.transport = null;
         this.connectionId += 1;
+        this.failPendingExchanges();
 
         // Call callback if registered
         if (this.onDisconnectCallback) {
@@ -194,6 +214,7 @@ export class LedgerTransportService implements ILedgerTransport {
       // sent over this connection in the meantime.
       this.transport = null;
       this.connectionId += 1;
+      this.failPendingExchanges();
       try {
         await transport.close();
       } catch (error) {
@@ -262,13 +283,26 @@ export class LedgerTransportService implements ILedgerTransport {
     // Ensure we are connected
     const transport = await this.connect();
 
+    // Settles as soon as this connection is lost, whatever the exchange
+    // below does.
+    let failExchange: (error: Error) => void = () => undefined;
+    const connectionLost = new Promise<never>((_resolve, reject) => {
+      failExchange = reject;
+    });
+    this.pendingExchanges.add(failExchange);
+
     try {
       // Send APDU command
       // Ledger library automatically handles:
       // - Packet formatting
-      // - Timeout
       // - Retry on some errors
-      const response = await transport.send(cla, ins, p1, p2, data);
+      // It does not end an exchange whose device is unplugged before it
+      // answers, hence the race.
+      const exchange = transport.send(cla, ins, p1, p2, data);
+      // An exchange that lost the race settles, if ever, with nobody
+      // waiting for it.
+      exchange.catch(() => undefined);
+      const response = await Promise.race([exchange, connectionLost]);
       return response;
     } catch (error: unknown) {
       // Check if device was disconnected
@@ -276,12 +310,15 @@ export class LedgerTransportService implements ILedgerTransport {
         if (this.transport === transport) {
           this.transport = null;
           this.connectionId += 1;
+          this.failPendingExchanges();
         }
         throw new Error(LEDGER_ERROR_MESSAGES.DEVICE_DISCONNECTED);
       }
 
       // Pass error through (will be handled by higher layer)
       throw error;
+    } finally {
+      this.pendingExchanges.delete(failExchange);
     }
   }
 

@@ -120,6 +120,10 @@ describe("fetchMetadata", () => {
         `data:application/json;charset=utf-8,${encodeURIComponent(json)}`,
       ),
     ).toEqual({ name: "On-chain" });
+    // Percent-encoded base64 padding: `e30%3D` is `e30=`, which is `{}`.
+    expect(await fetchMetadata("data:application/json;base64,e30%3D")).toEqual(
+      {},
+    );
     expect(await fetchMetadata("data:text/html,<b>x</b>")).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
   });

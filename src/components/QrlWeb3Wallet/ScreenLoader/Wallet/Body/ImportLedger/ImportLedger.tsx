@@ -100,14 +100,23 @@ const ImportLedger = observer(() => {
   };
 
   // Load previously imported Ledger account addresses from storage. Only an
-  // address with a valid Ledger record counts: one that is merely in the
-  // wallet's account list (its record was lost or failed validation) can be
-  // imported again, which restores it.
+  // address with a valid Ledger record that is also in the wallet's account
+  // list counts. One that is merely in the account list (its record was
+  // lost or failed validation) can be imported again, which restores it;
+  // so can one that only has a record, whose import did not finish.
   useEffect(() => {
     if (step === "select") {
-      StorageUtil.getLedgerAccounts().then((ledgerAccounts) => {
+      Promise.all([
+        StorageUtil.getLedgerAccounts(),
+        StorageUtil.getAllAccounts(),
+      ]).then(([ledgerAccounts, allAccounts]) => {
+        const walletAddresses = new Set(
+          allAccounts.map((address) => address.toLowerCase())
+        );
         const addressSet = new Set(
-          ledgerAccounts.map((a) => a.address.toLowerCase())
+          ledgerAccounts
+            .map((a) => a.address.toLowerCase())
+            .filter((address) => walletAddresses.has(address))
         );
         setAlreadyImportedAddresses(addressSet);
       });

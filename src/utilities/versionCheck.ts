@@ -1,5 +1,6 @@
 import browser from "webextension-polyfill";
 import { fetchBytesWithLimits, isRecord } from "./remoteUrlUtil";
+import { withStorageLock } from "./storageLock";
 
 /**
  * Latest-version check. CIPH-QRLWEXT-10.
@@ -152,17 +153,29 @@ export const checkForUpdate = async (
   const currentVersion = options.currentVersion ?? getInstalledVersion();
   const now = options.now ?? Date.now();
 
-  const stored = await readStoredCheck();
-  const isFresh =
-    stored !== null &&
-    stored.checkedAt <= now &&
-    now - stored.checkedAt < VERSION_CHECK_INTERVAL_MS;
-  if (isFresh) return toStatus(currentVersion, stored.latestVersion);
+  // The read, the request and the write are one locked operation. Two wallet
+  // windows opened together would otherwise both read an empty record and
+  // both ask, and a failed second request would overwrite the version the
+  // first one stored. The window that waits finds a fresh record and does not
+  // ask at all. The request is bounded by VERSION_CHECK_TIMEOUT_MS, so the
+  // lock is too.
+  const latestVersion = await withStorageLock(
+    VERSION_CHECK_STORAGE_KEY,
+    async () => {
+      const stored = await readStoredCheck();
+      const isFresh =
+        stored !== null &&
+        stored.checkedAt <= now &&
+        now - stored.checkedAt < VERSION_CHECK_INTERVAL_MS;
+      if (isFresh) return stored.latestVersion;
 
-  const fetched = await fetchLatestVersion();
-  // A failed request keeps the last known answer, and still counts as today's
-  // request.
-  const latestVersion = fetched ?? stored?.latestVersion ?? null;
-  await writeStoredCheck({ checkedAt: now, latestVersion });
+      const fetched = await fetchLatestVersion();
+      // A failed request keeps the last known answer, and still counts as
+      // today's request.
+      const latest = fetched ?? stored?.latestVersion ?? null;
+      await writeStoredCheck({ checkedAt: now, latestVersion: latest });
+      return latest;
+    },
+  );
   return toStatus(currentVersion, latestVersion);
 };

@@ -52,7 +52,7 @@ const TransactionHistory = observer(() => {
   const { qrlStore, transactionHistoryStore } = useStore();
   const { activeAccount } = qrlStore;
   const { accountAddress } = activeAccount;
-  const { filteredTransactions, isLoading, filter } =
+  const { filteredTransactions, isLoading, loadedAccount, filter } =
     transactionHistoryStore;
 
   const groupedTransactions = useMemo(
@@ -75,7 +75,12 @@ const TransactionHistory = observer(() => {
   const isReconciling = useRef(false);
   const settledRecheckedFor = useRef("");
   useEffect(() => {
-    if (!accountAddress || isLoading) return;
+    // Not before the store holds this account's own history: on opening,
+    // and after an account change, it is empty or the previous account's
+    // until the load completes.
+    if (!accountAddress || isLoading || loadedAccount !== accountAddress) {
+      return;
+    }
     const reconcile = async (recheckSettled: boolean) => {
       // One run at a time; the next tick picks up what this one left.
       if (isReconciling.current) return;
@@ -111,7 +116,7 @@ const TransactionHistory = observer(() => {
     }
     // After this first run the store's pending-transaction poller repeats
     // the reconciliation, on this screen and on every other one.
-  }, [accountAddress, hasReplacementPending, isLoading]);
+  }, [accountAddress, hasReplacementPending, isLoading, loadedAccount]);
 
   return (
     <div className="w-full">

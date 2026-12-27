@@ -36,7 +36,9 @@ describe("ConnectedSites (CIPH-QRLWEXT-26)", () => {
 
   afterEach(cleanup);
 
-  const renderComponent = (revokeOrigin = vi.fn(async () => {})) => {
+  const renderComponent = (
+    revokeOrigin = vi.fn<(origin: string) => Promise<void>>(async () => {}),
+  ) => {
     render(
       <StoreProvider
         value={mockedStore({
@@ -102,10 +104,72 @@ describe("ConnectedSites (CIPH-QRLWEXT-26)", () => {
     expect(screen.queryByTestId("connected-site")).not.toBeInTheDocument();
   });
 
-  it("shows no site when the grants cannot be read", async () => {
-    vi.mocked(GrantUtil.getAllGrants).mockRejectedValue(new Error("storage"));
+  it("reports grants that cannot be read, instead of saying that no site is connected", async () => {
+    vi.mocked(GrantUtil.getAllGrants).mockRejectedValueOnce(
+      new Error("storage"),
+    );
     renderComponent();
 
-    expect(await screen.findByText("No site is connected.")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The connected sites could not be read.",
+    );
+    expect(screen.queryByText("No site is connected.")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("connected-site")).not.toBeInTheDocument();
+
+    // The next read succeeds.
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findAllByTestId("connected-site")).toHaveLength(2);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("reports a revocation that failed, and keeps the site listed", async () => {
+    const revokeOrigin = renderComponent(
+      vi.fn(async () => {
+        throw new Error("storage");
+      }),
+    );
+    await screen.findAllByTestId("connected-site");
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Revoke https://a.example" }),
+    );
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "https://a.example could not be disconnected and is still connected. Try again.",
+    );
+    expect(screen.getAllByTestId("connected-site")).toHaveLength(2);
+    // The buttons work again, and a revocation that succeeds clears the
+    // message.
+    revokeOrigin.mockImplementation(async (...args: unknown[]) => {
+      grants = grants.filter((g) => g.urlOrigin !== args[0]);
+    });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Revoke https://a.example" }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getAllByTestId("connected-site")).toHaveLength(1);
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("does not report a revocation that removed the grant and failed afterwards", async () => {
+    renderComponent(
+      vi.fn(async (origin: string) => {
+        grants = grants.filter((g) => g.urlOrigin !== origin);
+        throw new Error("active tab");
+      }),
+    );
+    await screen.findAllByTestId("connected-site");
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Revoke https://a.example" }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getAllByTestId("connected-site")).toHaveLength(1);
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

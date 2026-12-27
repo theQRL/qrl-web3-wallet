@@ -1054,3 +1054,63 @@ describe("QrlStore on a node that is not trusted", () => {
     expect(quote.gasLimit).toBe(NFT_UNITS_OF_GAS);
   });
 });
+
+describe("QrlStore active account", () => {
+  const first = `Q${"ab".repeat(64)}`;
+  const second = `Q${"cd".repeat(64)}`;
+
+  beforeEach(() => {
+    vi.spyOn(QrlStore.prototype, "initializeBlockchain").mockResolvedValue();
+    vi.spyOn(QrlStore.prototype, "fetchAccounts").mockResolvedValue();
+    vi.spyOn(StorageUtil, "setActiveAccount").mockResolvedValue();
+  });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("adds the account to the list in one locked update", async () => {
+    // What another window stored after this one last read the list.
+    const stored = [first];
+    const update = vi
+      .spyOn(StorageUtil, "updateAllAccounts")
+      .mockImplementation((change) => {
+        stored.splice(0, stored.length, ...change([...stored]));
+        return Promise.resolve();
+      });
+    const write = vi.spyOn(StorageUtil, "setAllAccounts").mockResolvedValue();
+    const store = new QrlStore();
+
+    await store.setActiveAccount(second);
+    await store.setActiveAccount(second);
+
+    expect(stored).toEqual([first, second]);
+    expect(update).toHaveBeenCalledTimes(2);
+    // The list is never written from a copy read outside the lock.
+    expect(write).not.toHaveBeenCalled();
+    expect(store.activeAccount.accountAddress).toBe(second);
+  });
+
+  it("leaves the list alone when it cannot be read or no account is given", async () => {
+    const update = vi
+      .spyOn(StorageUtil, "updateAllAccounts")
+      .mockRejectedValue(new Error("storage failed"));
+    const write = vi.spyOn(StorageUtil, "setAllAccounts").mockResolvedValue();
+    const store = new QrlStore();
+
+    // The store wraps its methods, so the calls are read from the spy on the
+    // prototype.
+    const refresh = vi.mocked(QrlStore.prototype.fetchAccounts);
+    const refreshesBefore = refresh.mock.calls.length;
+
+    await expect(store.setActiveAccount(first)).rejects.toThrow(
+      "storage failed",
+    );
+    // The accounts shown are still refreshed, and nothing was written empty.
+    expect(refresh).toHaveBeenCalledTimes(refreshesBefore + 1);
+    expect(write).not.toHaveBeenCalled();
+
+    update.mockClear();
+    await store.setActiveAccount(undefined);
+    expect(update).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+  });
+});

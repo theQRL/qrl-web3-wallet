@@ -145,6 +145,37 @@ describe("checkForUpdate", () => {
     });
   });
 
+  it("asks once when two windows check together, and a failure keeps the fetched version", async () => {
+    // Storage that remembers what was written, as the real one does.
+    const store: Record<string, unknown> = {};
+    storageGet.mockImplementation(() => Promise.resolve({ ...store }));
+    storageSet.mockImplementation((items) => {
+      Object.assign(store, items);
+      return Promise.resolve();
+    });
+    // The first request succeeds; a second one, if made, would fail.
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(() =>
+        Promise.resolve(new Response(JSON.stringify({ tag_name: "v1.2.0" }))),
+      )
+      .mockImplementation(() => Promise.reject(new Error("offline")));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const [first, second] = await Promise.all([
+      checkForUpdate({ currentVersion: "1.1.1", now: NOW }),
+      checkForUpdate({ currentVersion: "1.1.1", now: NOW }),
+    ]);
+
+    expect(first.latestVersion).toBe("1.2.0");
+    expect(second.latestVersion).toBe("1.2.0");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(store[VERSION_CHECK_STORAGE_KEY]).toEqual({
+      checkedAt: NOW,
+      latestVersion: "1.2.0",
+    });
+  });
+
   it.each([
     ["a rate-limit response", "rate limited", { status: 403 }],
     ["a tag that is not a version", { tag_name: "latest" }, undefined],

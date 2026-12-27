@@ -38,9 +38,13 @@ const decodeJsonDataUri = (uri: string): Record<string, unknown> | null => {
   if (!match) return null;
   const payload = uri.slice(match[0].length);
   const isBase64 = /;base64$/i.test(match[1]);
+  // A data: URL body is percent-decoded before it is base64-decoded (Fetch
+  // standard, "data: URL processor"), so `e30%3D` is the base64 `e30=`.
   const text = isBase64
     ? new TextDecoder().decode(
-        Uint8Array.from(atob(payload), (char) => char.charCodeAt(0)),
+        Uint8Array.from(atob(decodeURIComponent(payload)), (char) =>
+          char.charCodeAt(0),
+        ),
       )
     : decodeURIComponent(payload);
   return parseJsonObject(text);

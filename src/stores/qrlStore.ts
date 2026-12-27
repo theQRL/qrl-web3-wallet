@@ -211,16 +211,16 @@ class QrlStore {
       accountAddress: activeAccount ?? "",
     };
 
-    let storedAccountList: string[] = [];
     try {
-      const accountListFromStorage = await StorageUtil.getAllAccounts();
-      storedAccountList = [...accountListFromStorage];
       if (activeAccount) {
-        storedAccountList.push(activeAccount);
+        // The read and the write of the list are one locked operation, so an
+        // account another window adds in between is kept. A list that cannot
+        // be read is left as it is, not written back empty.
+        await StorageUtil.updateAllAccounts((accountList) => [
+          ...new Set([...accountList, activeAccount]),
+        ]);
       }
-      storedAccountList = [...new Set(storedAccountList)];
     } finally {
-      await StorageUtil.setAllAccounts(storedAccountList);
       await this.fetchAccounts();
     }
   }
