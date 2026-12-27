@@ -1,3 +1,4 @@
+import { toSafeImageUrl } from "@/utilities/remoteUrlUtil";
 import { getRandomTailwindTextColor } from "@/utilities/stylingUtil";
 import { cva } from "class-variance-authority";
 import { Link } from "lucide-react";
@@ -49,9 +50,19 @@ const ChainIcon = ({ src, alt, chainIconSize }: ChainIconType) => {
     setHasSrcError(false);
   }, [src, alt]);
 
+  // A chain's icon URL comes from whoever added the chain, which can be a
+  // dApp, and the icon is shown on every open of the wallet. Only a packaged
+  // icon, an https: URL to a public host, an ipfs: reference or a data:image
+  // URL is requested; anything else shows the fallback and requests nothing.
+  // See CIPH-QRLWEXT-18.
+  const safeSrc = useMemo(
+    () => toSafeImageUrl(src, { allowBundledAsset: true }),
+    [src],
+  );
+
   const shouldDisplayFallback = useMemo(
-    () => isLoading || hasSrcError,
-    [isLoading, hasSrcError],
+    () => isLoading || hasSrcError || safeSrc === "",
+    [isLoading, hasSrcError, safeSrc],
   );
 
   return (
@@ -67,8 +78,9 @@ const ChainIcon = ({ src, alt, chainIconSize }: ChainIconType) => {
       )}
       <img
         className={chainIconClasses({ shouldDisplayFallback, chainIconSize })}
-        src={src}
+        src={safeSrc || undefined}
         alt={alt}
+        referrerPolicy="no-referrer"
         onLoad={() => setIsLoading(false)}
         onError={() => {
           setIsLoading(false);

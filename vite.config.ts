@@ -12,7 +12,6 @@ export default defineConfig({
     react(),
     webExtension({
       manifest: "src/manifest.json",
-      additionalInputs: ["src/scripts/inPageScript.ts"],
       disableAutoLaunch: true,
       watchFilePaths: ["src"],
       transformManifest: (manifest) => {

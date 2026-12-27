@@ -53,6 +53,12 @@ if (USE_SPECULOS) {
 export interface ILedgerTransport {
   isSupported(): boolean;
   isConnected(): boolean;
+  /**
+   * Identifies the current connection. The number changes every time a
+   * connection is opened or lost, so a multi-APDU sequence can tell that
+   * the device it started on is no longer the one it would be talking to.
+   */
+  getConnectionId(): number;
   connect(): Promise<unknown>;
   disconnect(): Promise<void>;
   send(
@@ -80,6 +86,16 @@ export class LedgerTransportService implements ILedgerTransport {
 
   /** Event callbacks */
   private onDisconnectCallback?: () => void;
+
+  /** Incremented whenever a connection is opened or lost. */
+  private connectionId = 0;
+
+  /**
+   * See ILedgerTransport.getConnectionId().
+   */
+  getConnectionId(): number {
+    return this.connectionId;
+  }
 
   /**
    * Checks if the browser supports WebHID.
@@ -124,15 +140,21 @@ export class LedgerTransportService implements ILedgerTransport {
     try {
       // TransportWebHID.create() will open device selection dialog
       // Dialog is controlled by browser (we cannot customize it)
-      this.transport = await TransportWebHID.create(
+      const transport = await TransportWebHID.create(
         LEDGER_CONFIG.CONNECTION_TIMEOUT
       );
+      this.transport = transport;
+      this.connectionId += 1;
 
       // Listen for device disconnection
       // (e.g., user unplugged USB cable)
-      this.transport.on("disconnect", () => {
+      transport.on("disconnect", () => {
         console.log("[LedgerTransport] Device disconnected");
+        // A connection that was closed here already, or replaced by a newer
+        // one, has nothing left to report.
+        if (this.transport !== transport) return;
         this.transport = null;
+        this.connectionId += 1;
 
         // Call callback if registered
         if (this.onDisconnectCallback) {
@@ -165,14 +187,18 @@ export class LedgerTransportService implements ILedgerTransport {
    * Disconnects the device.
    */
   async disconnect(): Promise<void> {
-    if (this.transport) {
+    const transport = this.transport;
+    if (transport) {
+      // Dropped first: close() waits for an exchange that is still under
+      // way (a prompt the user has not answered, say), and nothing may be
+      // sent over this connection in the meantime.
+      this.transport = null;
+      this.connectionId += 1;
       try {
-        await this.transport.close();
+        await transport.close();
       } catch (error) {
         // Ignore close errors - device might already be disconnected
         console.warn("[LedgerTransport] Error closing transport:", error);
-      } finally {
-        this.transport = null;
       }
     }
   }
@@ -247,7 +273,10 @@ export class LedgerTransportService implements ILedgerTransport {
     } catch (error: unknown) {
       // Check if device was disconnected
       if (error instanceof Error && error.message?.includes("disconnected")) {
-        this.transport = null;
+        if (this.transport === transport) {
+          this.transport = null;
+          this.connectionId += 1;
+        }
         throw new Error(LEDGER_ERROR_MESSAGES.DEVICE_DISCONNECTED);
       }
 
@@ -272,6 +301,9 @@ export class LedgerTransportService implements ILedgerTransport {
 class SpeculosTransportWrapper implements ILedgerTransport {
   private speculos: SpeculosTransportService;
 
+  /** Incremented whenever the emulator connection is opened or closed. */
+  private connectionId = 0;
+
   constructor(speculos: SpeculosTransportService) {
     this.speculos = speculos;
   }
@@ -284,12 +316,20 @@ class SpeculosTransportWrapper implements ILedgerTransport {
     return this.speculos.isConnected();
   }
 
+  getConnectionId(): number {
+    return this.connectionId;
+  }
+
   async connect(): Promise<void> {
-    return this.speculos.connect();
+    const wasConnected = this.speculos.isConnected();
+    await this.speculos.connect();
+    if (!wasConnected) this.connectionId += 1;
   }
 
   async disconnect(): Promise<void> {
-    return this.speculos.disconnect();
+    const wasConnected = this.speculos.isConnected();
+    await this.speculos.disconnect();
+    if (wasConnected) this.connectionId += 1;
   }
 
   async send(

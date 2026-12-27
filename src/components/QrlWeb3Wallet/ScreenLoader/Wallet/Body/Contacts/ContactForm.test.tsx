@@ -174,4 +174,22 @@ describe("ContactForm", () => {
       });
     });
   });
+
+  it("should refuse the zero address as a contact (CIPH-QRLWEXT-29)", async () => {
+    const onSave = vi.fn<any>();
+    const user = userEvent.setup();
+    render(<ContactForm onSave={onSave} onCancel={vi.fn()} />);
+
+    await user.type(screen.getByPlaceholderText("Contact name"), "Nobody");
+    await user.click(screen.getByPlaceholderText("Q address"));
+    await user.paste(`Q${"0".repeat(128)}`);
+
+    expect(
+      await screen.findByText("The zero address cannot be saved as a contact"),
+    ).toBeInTheDocument();
+    const saveButton = screen.getByRole("button", { name: /Save/i });
+    expect(saveButton).toBeDisabled();
+    await user.click(saveButton);
+    expect(onSave).not.toHaveBeenCalled();
+  });
 });

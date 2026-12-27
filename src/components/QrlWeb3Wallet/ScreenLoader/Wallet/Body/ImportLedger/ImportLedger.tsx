@@ -8,6 +8,13 @@
  *
  * The component uses ledgerStore for state management and automatically
  * handles device connection/disconnection events.
+ *
+ * The page of device addresses shown here is ledgerStore.pageAccounts, which
+ * is kept apart from the imported accounts. Importing goes through
+ * ledgerStore.importAccounts, which reads each account's public key from the
+ * device, checks it against the address, and merges into the stored list.
+ * Each address can be shown on the device for comparison before it is
+ * imported. See CIPH-QRLWEXT-21 and CIPH-QRLWEXT-23.
  */
 
 import { Button } from "@/components/UI/Button";
@@ -32,6 +39,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Loader,
+  ShieldCheck,
   Usb,
 } from "lucide-react";
 import { observer } from "mobx-react-lite";
@@ -40,6 +48,9 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 
 type ImportStep = "connect" | "select" | "success";
+
+/** The outcome of showing one address on the device. */
+type Verification = "pending" | "match" | "mismatch" | "failed";
 
 const ACCOUNTS_PER_PAGE = 5;
 
@@ -51,7 +62,7 @@ const ImportLedger = observer(() => {
     connectionError,
     isConnected,
     isConnecting,
-    accounts,
+    pageAccounts: accounts,
     isLoadingAccounts,
     deviceInfo,
   } = ledgerStore;
@@ -65,6 +76,13 @@ const ImportLedger = observer(() => {
     Set<string>
   >(new Set());
   const [importError, setImportError] = useState<string>("");
+  const [importing, setImporting] = useState(false);
+  const [importedCount, setImportedCount] = useState(0);
+  const [verifications, setVerifications] = useState<
+    Record<string, Verification>
+  >({});
+  const verifying = Object.values(verifications).includes("pending");
+  const deviceBusy = isLoadingAccounts || importing || verifying;
 
   const newlySelectedCount = selectedAccountsMap.size;
 
@@ -81,12 +99,15 @@ const ImportLedger = observer(() => {
     }
   };
 
-  // Load previously imported account addresses from storage
+  // Load previously imported Ledger account addresses from storage. Only an
+  // address with a valid Ledger record counts: one that is merely in the
+  // wallet's account list (its record was lost or failed validation) can be
+  // imported again, which restores it.
   useEffect(() => {
     if (step === "select") {
-      StorageUtil.getAllAccounts().then((allAddresses) => {
+      StorageUtil.getLedgerAccounts().then((ledgerAccounts) => {
         const addressSet = new Set(
-          allAddresses.map((a) => a.toLowerCase())
+          ledgerAccounts.map((a) => a.address.toLowerCase())
         );
         setAlreadyImportedAddresses(addressSet);
       });
@@ -118,7 +139,7 @@ const ImportLedger = observer(() => {
 
   // Handle account selection toggle
   const toggleAccountSelection = (account: LedgerAccount) => {
-    if (isAlreadyImported(account.address)) return;
+    if (importing || isAlreadyImported(account.address)) return;
 
     setSelectedAccountsMap((prev) => {
       const next = new Map(prev);
@@ -130,6 +151,27 @@ const ImportLedger = observer(() => {
       }
       return next;
     });
+  };
+
+  // Show one address on the device, and compare what the device reports
+  // with the address listed here.
+  const verifyOnDevice = async (account: LedgerAccount) => {
+    if (deviceBusy) return;
+    const key = account.address.toLowerCase();
+    setImportError("");
+    setVerifications((prev) => ({ ...prev, [key]: "pending" }));
+    let outcome: Verification;
+    try {
+      outcome = (await ledgerStore.verifyAddress(account.address))
+        ? "match"
+        : "mismatch";
+    } catch (error) {
+      outcome = "failed";
+      setImportError(
+        error instanceof Error ? error.message : t('ledger.verifyFailed')
+      );
+    }
+    setVerifications((prev) => ({ ...prev, [key]: outcome }));
   };
 
   // Navigate to a specific page
@@ -160,36 +202,29 @@ const ImportLedger = observer(() => {
     }
 
     setImportError("");
+    setImporting(true);
 
     try {
       const newAccounts = Array.from(selectedAccountsMap.values());
 
-      // Add selected accounts to the main wallet account list
-      for (const account of newAccounts) {
-        await StorageUtil.addLedgerAccountToAllAccounts(account.address);
-      }
-
-      // Merge with existing stored Ledger accounts (not overwrite)
-      const existingLedgerAccounts = await StorageUtil.getLedgerAccounts();
-      const existingAddressSet = new Set(
-        existingLedgerAccounts.map((a) => a.address.toLowerCase())
-      );
-      const accountsToAdd = newAccounts.filter(
-        (a) => !existingAddressSet.has(a.address.toLowerCase())
-      );
-      const mergedAccounts = [...existingLedgerAccounts, ...accountsToAdd];
-      await StorageUtil.setLedgerAccounts(mergedAccounts);
+      // The store reads each public key from the device, checks that it
+      // derives the address, merges the accounts into the stored list and
+      // reloads itself from storage.
+      const imported = await ledgerStore.importAccounts(newAccounts);
 
       // Refresh the main account list in qrlStore
       await qrlStore.fetchAccounts();
 
-      console.log("[ImportLedger] Imported accounts:", newAccounts.length);
+      console.log("[ImportLedger] Imported accounts:", imported.length);
+      setImportedCount(imported.length);
       setStep("success");
     } catch (error) {
       console.error("[ImportLedger] Failed to import accounts:", error);
       setImportError(
         error instanceof Error ? error.message : t('ledger.failedToImport')
       );
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -201,6 +236,7 @@ const ImportLedger = observer(() => {
   // Disconnect Ledger when leaving the page
   useEffect(() => {
     return () => {
+      ledgerStore.clearPageAccounts();
       ledgerStore.disconnect();
     };
   }, []);
@@ -288,6 +324,8 @@ const ImportLedger = observer(() => {
                 {accounts.map((account) => {
                   const imported = isAlreadyImported(account.address);
                   const selected = isSelected(account.address);
+                  const verification =
+                    verifications[account.address.toLowerCase()];
 
                   return (
                     <div
@@ -321,6 +359,41 @@ const ImportLedger = observer(() => {
                             </span>
                           )}
                         </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-7 px-2 text-xs"
+                            disabled={deviceBusy}
+                            onClick={(event) => {
+                              // The row itself toggles the selection.
+                              event.stopPropagation();
+                              void verifyOnDevice(account);
+                            }}
+                          >
+                            <ShieldCheck className="mr-1 h-3.5 w-3.5" />
+                            {t('ledger.verifyOnDevice')}
+                          </Button>
+                          {verification === "pending" && (
+                            <span className="text-xs text-muted-foreground">
+                              {t('ledger.verifyPrompt')}
+                            </span>
+                          )}
+                          {verification === "match" && (
+                            <span className="text-xs font-medium text-green-600">
+                              {t('ledger.verifyMatch')}
+                            </span>
+                          )}
+                          {verification === "mismatch" && (
+                            <span
+                              role="alert"
+                              className="text-xs font-medium text-destructive"
+                            >
+                              {t('ledger.verifyMismatch')}
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <div
                         className={`flex h-5 w-5 items-center justify-center rounded-full border ${
@@ -354,7 +427,7 @@ const ImportLedger = observer(() => {
                 variant="outline"
                 size="sm"
                 onClick={handlePrevPage}
-                disabled={currentPage === 0 || isLoadingAccounts}
+                disabled={currentPage === 0 || deviceBusy}
                 className="flex-1"
               >
                 <ChevronLeft className="mr-1 h-4 w-4" />
@@ -364,7 +437,7 @@ const ImportLedger = observer(() => {
                 variant="outline"
                 size="sm"
                 onClick={handleNextPage}
-                disabled={isLoadingAccounts}
+                disabled={deviceBusy}
                 className="flex-1"
               >
                 {t('ledger.next')}
@@ -373,12 +446,19 @@ const ImportLedger = observer(() => {
             </div>
             <Button
               onClick={handleImportSelected}
-              disabled={newlySelectedCount === 0}
+              disabled={newlySelectedCount === 0 || deviceBusy}
               className="w-full"
             >
-              {newlySelectedCount !== 1
-                ? t('ledger.importButtonPlural', { count: newlySelectedCount })
-                : t('ledger.importButton', { count: newlySelectedCount })}
+              {importing ? (
+                <>
+                  <Loader className="mr-2 h-4 w-4 animate-spin" />
+                  {t('ledger.importingKeys')}
+                </>
+              ) : newlySelectedCount !== 1 ? (
+                t('ledger.importButtonPlural', { count: newlySelectedCount })
+              ) : (
+                t('ledger.importButton', { count: newlySelectedCount })
+              )}
             </Button>
           </CardFooter>
         </Card>
@@ -399,9 +479,9 @@ const ImportLedger = observer(() => {
           <CardContent>
             <div className="rounded-lg bg-muted p-4">
               <p className="text-sm font-medium">
-                {selectedAccountsMap.size !== 1
-                  ? t('ledger.accountsImportedPlural', { count: selectedAccountsMap.size })
-                  : t('ledger.accountsImported', { count: selectedAccountsMap.size })}
+                {importedCount !== 1
+                  ? t('ledger.accountsImportedPlural', { count: importedCount })
+                  : t('ledger.accountsImported', { count: importedCount })}
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
                 {t('ledger.successInfo')}

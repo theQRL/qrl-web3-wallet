@@ -152,10 +152,9 @@ const popupChangePassword = async (
 };
 
 const addAccount = () =>
-  LockManager.encryptAccount({
-    password: LockManager.getWalletPassword(),
-    seed: SEED_B,
-  });
+  // As a window sends it: without a password. The worker stores a further
+  // account under its own copy (CIPH-QRLWEXT-24).
+  LockManager.encryptAccount({ seed: SEED_B });
 
 const seedsAfterUnlock = async (typed: string) => {
   const ok = await popupUnlock(typed);

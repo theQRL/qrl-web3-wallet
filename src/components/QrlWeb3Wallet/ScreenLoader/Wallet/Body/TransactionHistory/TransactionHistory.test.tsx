@@ -2,7 +2,7 @@ import { mockedStore } from "@/__mocks__/mockedStore";
 import { StoreProvider } from "@/stores/store";
 import type { TransactionHistoryEntry } from "@/types/transactionHistory";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import TransactionHistory from "./TransactionHistory";
@@ -142,5 +142,98 @@ describe("TransactionHistory", () => {
     renderComponent();
 
     expect(screen.getByTestId("backButtonTestId")).toBeInTheDocument();
+  });
+
+  describe("replacement outcomes (CIPH-QRLWEXT-7)", () => {
+    const replacementPending = makeSampleEntry({
+      status: false,
+      pendingStatus: "pending",
+      blockNumber: "",
+      nonce: 3,
+      replacementTransactionHash: "0xcancel",
+      replacedByAction: "cancel",
+    });
+
+    const storeWith = (
+      transactions: TransactionHistoryEntry[],
+      receipts: Record<string, unknown>,
+    ) => {
+      const updateTransaction = vi.fn<any>().mockResolvedValue(undefined);
+      const getTransactionReceipt = vi.fn(
+        async (hash: string) => receipts[hash] ?? null,
+      );
+      const store = mockedStore({
+        qrlStore: { getTransactionReceipt: getTransactionReceipt as any },
+        transactionHistoryStore: {
+          transactions,
+          filteredTransactions: transactions,
+          updateTransaction,
+        } as any,
+      });
+      return { store, updateTransaction, getTransactionReceipt };
+    };
+
+    it("marks the original confirmed when it was mined despite the cancel", async () => {
+      const { store, updateTransaction } = storeWith([replacementPending], {
+        "0xtxhash1": { status: 1n, blockNumber: 9n, gasUsed: 21000n },
+      });
+
+      renderComponent(store);
+
+      await waitFor(() => {
+        expect(updateTransaction).toHaveBeenCalledWith(
+          expect.any(String),
+          "0xtxhash1",
+          expect.objectContaining({ pendingStatus: "confirmed", status: true }),
+        );
+      });
+      expect(updateTransaction).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        expect.objectContaining({ pendingStatus: "cancelled" }),
+      );
+    });
+
+    it("marks the original cancelled once the cancel has a receipt", async () => {
+      const { store, updateTransaction } = storeWith([replacementPending], {
+        "0xcancel": { status: 1n, blockNumber: 9n },
+      });
+
+      renderComponent(store);
+
+      await waitFor(() => {
+        expect(updateTransaction).toHaveBeenCalledWith(
+          expect.any(String),
+          "0xtxhash1",
+          { pendingStatus: "cancelled", errorMessage: undefined },
+        );
+      });
+    });
+
+    it("writes no status while neither transaction has a receipt", async () => {
+      const { store, updateTransaction, getTransactionReceipt } = storeWith(
+        [replacementPending],
+        {},
+      );
+
+      renderComponent(store);
+
+      await waitFor(() => { expect(getTransactionReceipt).toHaveBeenCalledWith("0xcancel"); },
+      );
+      expect(updateTransaction).not.toHaveBeenCalled();
+      expect(screen.getByText("Replacement pending")).toBeInTheDocument();
+    });
+
+    it("asks for no receipts when there is nothing to reconcile", async () => {
+      const { store, getTransactionReceipt } = storeWith(
+        [makeSampleEntry()],
+        {},
+      );
+
+      renderComponent(store);
+      await screen.findByText("Confirmed");
+
+      expect(getTransactionReceipt).not.toHaveBeenCalled();
+    });
   });
 });

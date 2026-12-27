@@ -5,6 +5,9 @@ name: CI
 # Release artifacts (the Chrome extension .zip) are produced separately by
 # `release-artifact.yml`, which `release.yml` dispatches on each new release
 # tag; it uploads the zip to the GitHub Release.
+#
+# `release.yml` also calls this workflow (`workflow_call`) and releases only
+# when it passes. CIPH-QRLWEXT-38.
 
 on:
   push:
@@ -12,13 +15,16 @@ on:
   pull_request:
     branches: [main, master, dev]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
+# Superseded pull-request runs are cancelled. Runs for a branch push are not:
+# when release.yml calls this workflow, a cancelled run would skip a release.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:

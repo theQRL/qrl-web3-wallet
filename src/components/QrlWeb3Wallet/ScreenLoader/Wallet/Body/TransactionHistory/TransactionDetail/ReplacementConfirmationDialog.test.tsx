@@ -222,4 +222,36 @@ describe("ReplacementConfirmationDialog", () => {
       screen.queryByText("Speed Up Transaction"),
     ).not.toBeInTheDocument();
   });
+
+  it("should not let the replacement be confirmed before its fee is displayed", async () => {
+    const onConfirm = vi.fn();
+    render(
+      <ReplacementConfirmationDialog
+        {...defaultProps}
+        estimatedNewGasFee=""
+        onConfirm={onConfirm}
+      />,
+    );
+
+    const confirm = screen.getByRole("button", { name: "Speed Up" });
+    expect(confirm).toBeDisabled();
+    await userEvent.click(confirm);
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("should warn about a fee above the wallet's bound", () => {
+    render(<ReplacementConfirmationDialog {...defaultProps} isHighFee />);
+
+    expect(
+      screen.getByText(
+        "This gas fee is unusually high. Confirm only if you intend to pay it.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("should not warn about an ordinary fee", () => {
+    render(<ReplacementConfirmationDialog {...defaultProps} />);
+
+    expect(screen.queryByText(/unusually high/)).not.toBeInTheDocument();
+  });
 });

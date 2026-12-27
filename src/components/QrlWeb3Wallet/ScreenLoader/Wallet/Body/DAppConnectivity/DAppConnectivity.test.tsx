@@ -34,4 +34,12 @@ describe("DAppConnectivity", () => {
       screen.getByText("Mocked Connectivity With Wallet"),
     ).toBeInTheDocument();
   });
+
+  it("should link to the list of all connected sites (CIPH-QRLWEXT-26)", () => {
+    renderComponent();
+
+    expect(
+      screen.getByRole("link", { name: "Connected sites" }),
+    ).toHaveAttribute("href", "/connected-sites");
+  });
 });

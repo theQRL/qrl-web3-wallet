@@ -1,4 +1,7 @@
-import { mockedStore } from "@/__mocks__/mockedStore";
+import {
+  MOCKED_FEE_QUOTE,
+  mockedStoreWithFees as mockedStore,
+} from "@/components/QrlWeb3Wallet/ScreenLoader/Wallet/Body/TokenTransfer/__mocks__/mockedStoreWithFees";
 import { StoreProvider } from "@/stores/store";
 import { QRL_EXAMPLE_ADDRESS } from "@/constants/address";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -66,6 +69,11 @@ describe("NFTTransfer", () => {
       defaultState.tokenId,
       QRL_EXAMPLE_ADDRESS,
       defaultState.contractAddress,
+      undefined,
+      {
+        feeQuote: { ...MOCKED_FEE_QUOTE, gasLimit: 150000 },
+        confirmedMaxFee: undefined,
+      },
     );
     expect(addTransaction).toHaveBeenCalledWith(
       QRL_EXAMPLE_ADDRESS,
@@ -103,6 +111,11 @@ describe("NFTTransfer", () => {
       defaultState.tokenId,
       QRL_EXAMPLE_ADDRESS,
       defaultState.contractAddress,
+      undefined,
+      {
+        feeQuote: { ...MOCKED_FEE_QUOTE, gasLimit: 150000 },
+        confirmedMaxFee: undefined,
+      },
     );
     expect(addTransaction).toHaveBeenCalledWith(
       QRL_EXAMPLE_ADDRESS,
@@ -263,5 +276,198 @@ describe("NFTTransfer", () => {
     );
 
     expect(await screen.findByText("Home screen")).toBeInTheDocument();
+  });
+
+  describe("audit regressions", () => {
+    const pasteReceiver = async (address: string) => {
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("textbox", { name: "receiverAddress" }));
+      await user.paste(address);
+    };
+
+    const submit = async () => {
+      const sendButton = screen.getByRole("button", { name: "Send NFT" });
+      await waitFor(() => expect(sendButton).toBeEnabled());
+      await act(async () => {
+        await userEvent.click(sendButton);
+      });
+    };
+
+    it("refuses the zero address as the receiver (CIPH-QRLWEXT-29)", async () => {
+      const signNftTransfer = vi.fn<any>();
+      renderComponent(defaultState, mockedStore({ qrlStore: { signNftTransfer } }));
+
+      await pasteReceiver(`Q${"0".repeat(128)}`);
+
+      expect(
+        await screen.findByText(
+          "The zero address cannot be used: anything sent to it is lost",
+        ),
+      ).toBeInTheDocument();
+      const sendButton = screen.getByRole("button", { name: "Send NFT" });
+      expect(sendButton).toBeDisabled();
+      await userEvent.click(sendButton);
+      expect(signNftTransfer).not.toHaveBeenCalled();
+    });
+
+    it("warns when the receiver is the collection's own contract (CIPH-QRLWEXT-29)", async () => {
+      renderComponent(defaultState, mockedStore());
+
+      await pasteReceiver(defaultState.contractAddress);
+
+      expect(
+        await screen.findByText(
+          "This is the NFT collection's own contract address. An NFT sent to it is usually lost.",
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it("displays the fee of the transfer and asks for it with the receiver (CIPH-QRLWEXT-3)", async () => {
+      const getNftTransferFeeQuote = vi.fn(async () => ({
+        quote: { ...MOCKED_FEE_QUOTE, gasLimit: 120000 },
+        fee: "0.00144",
+      }));
+      renderComponent(
+        defaultState,
+        mockedStore({ qrlStore: { getNftTransferFeeQuote } }),
+      );
+
+      await pasteReceiver(QRL_EXAMPLE_ADDRESS);
+
+      expect(
+        await screen.findByText("Estimated gas fee is 0.00144 QRL"),
+      ).toBeInTheDocument();
+      expect(getNftTransferFeeQuote).toHaveBeenCalledWith(
+        QRL_EXAMPLE_ADDRESS,
+        QRL_EXAMPLE_ADDRESS,
+        defaultState.tokenId,
+        defaultState.contractAddress,
+      );
+    });
+
+    it("signs nothing when the fee cannot be displayed (CIPH-QRLWEXT-3)", async () => {
+      const signNftTransfer = vi.fn<any>();
+      renderComponent(
+        defaultState,
+        mockedStore({
+          qrlStore: {
+            signNftTransfer,
+            getNftTransferFeeQuote: async () => {
+              throw new Error(
+                "The gas estimate for this NFT transfer (36000000) is above the wallet's maximum of 1500000. Nothing was signed.",
+              );
+            },
+          },
+        }),
+      );
+
+      await pasteReceiver(QRL_EXAMPLE_ADDRESS);
+      expect(
+        await screen.findByText(/above the wallet's maximum of 1500000/),
+      ).toBeInTheDocument();
+      await submit();
+
+      expect(
+        await screen.findByText(
+          "The network fee is not displayed yet. Wait for the gas fee to appear, then send again.",
+        ),
+      ).toBeInTheDocument();
+      expect(signNftTransfer).not.toHaveBeenCalled();
+    });
+
+    it("asks for a second confirmation of a fee above the bound (CIPH-QRLWEXT-3)", async () => {
+      const refusedMaxFee = 9n * 10n ** 18n;
+      const signNftTransfer = vi
+        .fn<any>()
+        .mockResolvedValueOnce({
+          error: "Transaction could not be signed.",
+          errorCode: "FEE_ABOVE_BOUND",
+          refusedMaxFee: refusedMaxFee.toString(),
+        })
+        .mockResolvedValueOnce({
+          transactionHash: "0xtxhash",
+          rawTransaction: "0xraw",
+          error: "",
+          chainId: "0x7e7e",
+        });
+      const addTransaction = vi.fn<any>().mockResolvedValue(undefined);
+      renderComponent(
+        defaultState,
+        mockedStore({
+          qrlStore: { signNftTransfer },
+          transactionHistoryStore: { addTransaction },
+        }),
+      );
+
+      await pasteReceiver(QRL_EXAMPLE_ADDRESS);
+      await submit();
+
+      expect(
+        await screen.findByText(
+          "The maximum network fee for this transaction is 9 QRL, which is unusually high. Nothing was signed. Press send again to confirm this fee.",
+        ),
+      ).toBeInTheDocument();
+      expect(addTransaction).not.toHaveBeenCalled();
+
+      await submit();
+
+      await waitFor(() => { expect(signNftTransfer).toHaveBeenCalledTimes(2); });
+      expect(signNftTransfer.mock.calls[1][6]).toEqual({
+        feeQuote: { ...MOCKED_FEE_QUOTE, gasLimit: 150000 },
+        confirmedMaxFee: refusedMaxFee,
+      });
+      // Recorded under the chain it was signed for (CIPH-QRLWEXT-20).
+      await waitFor(() => { expect(addTransaction).toHaveBeenCalledWith(
+          QRL_EXAMPLE_ADDRESS,
+          expect.objectContaining({ chainId: "0x7e7e" }),
+        ); },
+      );
+    });
+
+    it("signs a Ledger transfer for the wallet's chain with the displayed gas limit (CIPH-QRLWEXT-1, -3)", async () => {
+      const signAndSerializeTransaction = vi
+        .fn<any>()
+        .mockResolvedValue("0x02f8a00180843b9aca00843b9aca0082520894");
+      const getChainId = vi.fn(async () => 1);
+      renderComponent(
+        defaultState,
+        mockedStore({
+          ledgerStore: {
+            isLedgerAccount: () => true,
+            signAndSerializeTransaction,
+          } as any,
+          qrlStore: {
+            qrlInstance: {
+              Contract: vi.fn<any>().mockImplementation(() => ({
+                methods: {
+                  safeTransferFrom: () => ({ encodeABI: () => "0x42842e0e" }),
+                },
+              })),
+              getTransactionCount: async () => 2,
+              // The node says mainnet.
+              getChainId,
+            } as any,
+            // The wallet's stored active chain is the testnet.
+            getSigningChainId: async () => "0x7e7e",
+            getNftTransferFeeQuote: async () => ({
+              quote: { ...MOCKED_FEE_QUOTE, gasLimit: 120000 },
+              fee: "0.00144",
+            }),
+            sendRawTransaction: vi.fn<any>().mockResolvedValue(undefined),
+          },
+        }),
+      );
+
+      await pasteReceiver(QRL_EXAMPLE_ADDRESS);
+      await screen.findByText("Estimated gas fee is 0.00144 QRL");
+      await submit();
+
+      await waitFor(() => { expect(signAndSerializeTransaction).toHaveBeenCalled(); });
+      const [, txData, common] = signAndSerializeTransaction.mock
+        .calls[0] as [unknown, { gasLimit: string }, { chainId: () => bigint }];
+      expect(common.chainId()).toBe(0x7e7en);
+      expect(getChainId).not.toHaveBeenCalled();
+      expect(txData.gasLimit).toBe("0x1d4c0");
+    });
   });
 });

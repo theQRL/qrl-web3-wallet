@@ -12,7 +12,7 @@ describe("ActiveBrowserTabIcon", () => {
   const renderComponent = (
     mockedStoreValues = mockedStore(),
     mockedProps: ComponentProps<typeof ActiveBrowserTabIcon> = {
-      favIconUrl: "http://testIconUrl",
+      favIconUrl: "https://icons.example/icon.png",
       altText: "Browser tab icon",
     },
   ) =>
@@ -28,7 +28,7 @@ describe("ActiveBrowserTabIcon", () => {
     renderComponent(mockedStore({}));
 
     const img = screen.getByRole("img", { name: "Browser tab icon" });
-    expect(img).toHaveAttribute("src", "http://testIconUrl");
+    expect(img).toHaveAttribute("src", "https://icons.example/icon.png");
   });
 
   it("should render the active browser tab icon component when icon url is not provided", () => {

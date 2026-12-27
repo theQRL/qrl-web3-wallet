@@ -1,4 +1,5 @@
 import { BlockchainBaseDataType } from "@/configuration/qrlBlockchainConfig";
+import { firstAcceptableUrl } from "@/scripts/utils/restrictedMethodsMiddlewareUtils";
 import { useStore } from "@/stores/store";
 import { observer } from "mobx-react-lite";
 import { useTranslation } from "react-i18next";
@@ -16,7 +17,11 @@ const AddQrlChainDetails = observer(() => {
   const currencyDecimal = blockchain?.nativeCurrency?.decimals;
   const chainName = blockchain?.chainName;
   const chainId = blockchain?.chainId;
-  const rpcUrls = blockchain?.rpcUrls ?? [];
+  // Only the RPC URL the wallet will use is shown: a list in request order
+  // would put a URL the wallet skips in first place. CIPH-QRLWEXT-19.
+  const rpcUrlInUse = firstAcceptableUrl(
+    Array.isArray(blockchain?.rpcUrls) ? blockchain.rpcUrls : [],
+  );
   const blockExplorerUrls = blockchain?.blockExplorerUrls ?? [];
   const iconUrls = blockchain?.iconUrls ?? [];
 
@@ -51,7 +56,12 @@ const AddQrlChainDetails = observer(() => {
         </div>
         <CurrencyImagePreload iconUrls={iconUrls} />
       </div>
-      <AddQrlChainUrlList title={t('chain.rpcUrls')} urlList={rpcUrls} />
+      <div className="flex flex-col gap-1">
+        <div>{t('dapp.addChain.rpcUrlInUse')}</div>
+        <div className="break-all font-bold text-secondary">
+          {rpcUrlInUse ?? t('dapp.addChain.noUsableRpcUrl')}
+        </div>
+      </div>
       <AddQrlChainUrlList
         title={t('chain.blockExplorerUrls')}
         urlList={blockExplorerUrls}

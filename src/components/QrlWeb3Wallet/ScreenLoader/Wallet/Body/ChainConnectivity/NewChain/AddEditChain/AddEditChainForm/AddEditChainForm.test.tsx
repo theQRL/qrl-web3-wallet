@@ -196,7 +196,7 @@ describe("AddEditChainForm", () => {
         chainName: "Test chain name",
         rpcUrls: ["https://testDefaultRpcUrl"],
         blockExplorerUrls: ["https://testDefaultExplorerUrl"],
-        iconUrls: ["https://testDefaultIconUrl"],
+        iconUrls: ["https://icons.example/default.png"],
         nativeCurrency: {
           name: "Test native currency",
           symbol: "TST",
@@ -204,7 +204,7 @@ describe("AddEditChainForm", () => {
         },
         defaultRpcUrl: "https://testDefaultRpcUrl",
         defaultBlockExplorerUrl: "https://testDefaultExplorerUrl",
-        defaultIconUrl: "https://testDefaultIconUrl",
+        defaultIconUrl: "https://icons.example/default.png",
         isTestnet: false,
         isCustomChain: true,
       },
@@ -252,7 +252,7 @@ describe("AddEditChainForm", () => {
     expect(addButton).toBeEnabled();
     await userEvent.click(addButton);
     await waitFor(() => {
-      expect(screen.getByText("https://testRpcUrl")).toBeInTheDocument();
+      expect(screen.getByText("https://testrpcurl/")).toBeInTheDocument();
     });
 
     const currencyName = screen.getByRole("textbox", { name: "currencyName" });
@@ -277,7 +277,7 @@ describe("AddEditChainForm", () => {
         chainName: "Test chain name",
         rpcUrls: ["https://testDefaultRpcUrl"],
         blockExplorerUrls: ["https://testDefaultExplorerUrl"],
-        iconUrls: ["https://testDefaultIconUrl"],
+        iconUrls: ["https://icons.example/default.png"],
         nativeCurrency: {
           name: "Test native currency",
           symbol: "TST",
@@ -285,14 +285,14 @@ describe("AddEditChainForm", () => {
         },
         defaultRpcUrl: "https://testDefaultRpcUrl",
         defaultBlockExplorerUrl: "https://testDefaultExplorerUrl",
-        defaultIconUrl: "https://testDefaultIconUrl",
+        defaultIconUrl: "https://icons.example/default.png",
         isTestnet: false,
         isCustomChain: true,
       },
       {
         chainId: "0xf3",
         chainName: "Typed chain name",
-        rpcUrls: ["https://testRpcUrl"],
+        rpcUrls: ["https://testrpcurl/"],
         blockExplorerUrls: [],
         iconUrls: [],
         nativeCurrency: {
@@ -300,7 +300,7 @@ describe("AddEditChainForm", () => {
           symbol: "TPD",
           decimals: 18,
         },
-        defaultRpcUrl: "https://testRpcUrl",
+        defaultRpcUrl: "https://testrpcurl/",
         defaultBlockExplorerUrl: "",
         defaultIconUrl: "",
         isTestnet: false,
@@ -320,7 +320,7 @@ describe("AddEditChainForm", () => {
         chainName: "Test chain name",
         rpcUrls: ["https://testDefaultRpcUrl"],
         blockExplorerUrls: ["https://testDefaultExplorerUrl"],
-        iconUrls: ["https://testDefaultIconUrl"],
+        iconUrls: ["https://icons.example/default.png"],
         nativeCurrency: {
           name: "Test native currency",
           symbol: "TSTA",
@@ -328,7 +328,7 @@ describe("AddEditChainForm", () => {
         },
         defaultRpcUrl: "https://testDefaultRpcUrl",
         defaultBlockExplorerUrl: "http://testDefaultExplorerUrl",
-        defaultIconUrl: "https://testDefaultIconUrl",
+        defaultIconUrl: "https://icons.example/default.png",
         isTestnet: false,
         defaultWsRpcUrl: "https://testDefaultRpcUrl",
         isCustomChain: true,
@@ -357,7 +357,7 @@ describe("AddEditChainForm", () => {
           chainName: "Test chain name",
           rpcUrls: ["https://testDefaultRpcUrl"],
           blockExplorerUrls: ["https://testDefaultExplorerUrl"],
-          iconUrls: ["https://testDefaultIconUrl"],
+          iconUrls: ["https://icons.example/default.png"],
           nativeCurrency: {
             name: "Test native currency",
             symbol: "TSTA",
@@ -365,7 +365,7 @@ describe("AddEditChainForm", () => {
           },
           defaultRpcUrl: "https://testDefaultRpcUrl",
           defaultBlockExplorerUrl: "https://testDefaultExplorerUrl",
-          defaultIconUrl: "https://testDefaultIconUrl",
+          defaultIconUrl: "https://icons.example/default.png",
           isTestnet: false,
           defaultWsRpcUrl: "http://testDefaultRpcUrl",
           isCustomChain: true,
@@ -396,7 +396,7 @@ describe("AddEditChainForm", () => {
         chainName: "Test chain name edited",
         rpcUrls: ["https://testDefaultRpcUrl"],
         blockExplorerUrls: ["https://testDefaultExplorerUrl"],
-        iconUrls: ["https://testDefaultIconUrl"],
+        iconUrls: ["https://icons.example/default.png"],
         nativeCurrency: {
           name: "Test native currency edited",
           symbol: "TSTA",
@@ -404,7 +404,7 @@ describe("AddEditChainForm", () => {
         },
         defaultRpcUrl: "https://testDefaultRpcUrl",
         defaultBlockExplorerUrl: "https://testDefaultExplorerUrl",
-        defaultIconUrl: "https://testDefaultIconUrl",
+        defaultIconUrl: "https://icons.example/default.png",
         defaultWsRpcUrl: "http://testDefaultRpcUrl",
         isTestnet: false,
         isCustomChain: true,
@@ -414,5 +414,63 @@ describe("AddEditChainForm", () => {
     expect(StorageUtil.setAllBlockChains).toHaveBeenCalledWith(
       expectedChainArray,
     );
+  });
+
+  it("should keep a built-in chain built-in when it is edited", async () => {
+    const builtInChain: BlockchainDataType = {
+      chainId: "0x5",
+      chainName: "Built-in chain",
+      rpcUrls: ["https://testDefaultRpcUrl"],
+      blockExplorerUrls: ["https://testDefaultExplorerUrl"],
+      iconUrls: ["https://icons.example/default.png"],
+      nativeCurrency: { name: "Quanta", symbol: "QRL", decimals: 18 },
+      defaultRpcUrl: "https://testDefaultRpcUrl",
+      defaultBlockExplorerUrl: "https://testDefaultExplorerUrl",
+      defaultIconUrl: "https://icons.example/default.png",
+      isTestnet: true,
+      defaultWsRpcUrl: "http://testDefaultRpcUrl",
+      isCustomChain: false,
+    };
+    (
+      StorageUtil.getAllBlockChains as MockedFunction<
+        typeof StorageUtil.getAllBlockChains
+      >
+    ).mockResolvedValue([builtInChain]);
+    (
+      StorageUtil.setAllBlockChains as MockedFunction<
+        typeof StorageUtil.setAllBlockChains
+      >
+    ).mockClear();
+    (
+      StorageUtil.setAllBlockChains as MockedFunction<
+        typeof StorageUtil.setAllBlockChains
+      >
+    ).mockResolvedValue();
+    renderComponent(
+      mockedStore({
+        qrlStore: {
+          editChain: QrlStore.prototype.editChain,
+          refreshBlockchainData: vi.fn(async () => {}),
+        },
+      }),
+      { chainToEdit: builtInChain },
+    );
+
+    const chainNameField = screen.getByRole("textbox", { name: "chainName" });
+    await userEvent.type(chainNameField, " edited");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Add/edit chain" }),
+    );
+
+    await waitFor(() => {
+      expect(StorageUtil.setAllBlockChains).toHaveBeenCalledTimes(1);
+    });
+    expect(StorageUtil.setAllBlockChains).toHaveBeenCalledWith([
+      expect.objectContaining({
+        chainName: "Built-in chain edited",
+        isCustomChain: false,
+        isTestnet: true,
+      }),
+    ]);
   });
 });

@@ -48,6 +48,7 @@ import {
   hexToBuffer,
   bufferToHex,
 } from "./ledgerApdu";
+import { publicKeyMatchesAddress } from "./ledgerPublicKey";
 import { LEDGER_CONFIG, LEDGER_ERROR_MESSAGES } from "@/constants/ledger";
 import type {
   LedgerAccount,
@@ -56,6 +57,18 @@ import type {
   LedgerServiceConfig,
   LedgerEventCallbacks,
 } from "./ledgerTypes";
+
+/**
+ * Sends one APDU of a multi-APDU sequence. Same arguments as
+ * ledgerTransport.send().
+ */
+type SequenceSend = (
+  cla: number,
+  ins: number,
+  p1: number,
+  p2: number,
+  data?: Buffer
+) => Promise<Buffer>;
 
 /**
  * Main Ledger Service.
@@ -72,6 +85,14 @@ import type {
  * - Operations must be sequential (one transaction at a time)
  * - Connection state must be shared
  * - Prevents conflicts during concurrent operations
+ *
+ * SEQUENCING:
+ * Fetching a public key and signing are sequences of APDUs with state on
+ * the device. Every public operation of this service runs in one queue, one
+ * after the other, so the APDUs of two operations never interleave. A
+ * sequence also belongs to the connection it started on: when that
+ * connection is lost the sequence fails, and is never continued on a
+ * device that was connected in its place. See CIPH-QRLWEXT-35.
  *
  * USAGE:
  * ```typescript
@@ -98,6 +119,9 @@ class LedgerService {
   /** Event callbacks */
   private callbacks: LedgerEventCallbacks;
 
+  /** The queue of logical operations; see runExclusive(). */
+  private operations: Promise<unknown> = Promise.resolve();
+
   constructor(config?: LedgerServiceConfig) {
     this._config = {
       connectionTimeout:
@@ -113,6 +137,80 @@ class LedgerService {
         this.callbacks.onDisconnect();
       }
     });
+  }
+
+  /**
+   * Runs a logical operation after every one asked for before it. An
+   * operation that fails does not hold up the ones behind it.
+   */
+  private runExclusive<Result>(
+    operation: () => Promise<Result>
+  ): Promise<Result> {
+    const result = this.operations.then(operation);
+    this.operations = result.catch(() => undefined);
+    return result;
+  }
+
+  /**
+   * Runs a multi-APDU sequence on one connection. The device may be
+   * connected before the first APDU. After that every APDU must go to that
+   * same connection: a disconnect is fatal for the sequence, also when
+   * another device (or the same one) has been connected since.
+   */
+  private async runSequence<Result>(
+    steps: (send: SequenceSend) => Promise<Result>
+  ): Promise<Result> {
+    await ledgerTransport.connect();
+    const connectionId = ledgerTransport.getConnectionId();
+    const send: SequenceSend = (cla, ins, p1, p2, data) => {
+      if (
+        !ledgerTransport.isConnected() ||
+        ledgerTransport.getConnectionId() !== connectionId
+      ) {
+        return Promise.reject(
+          new Error(LEDGER_ERROR_MESSAGES.DEVICE_DISCONNECTED)
+        );
+      }
+      return ledgerTransport.send(cla, ins, p1, p2, data);
+    };
+    return steps(send);
+  }
+
+  /**
+   * Waits for an APDU the user has to answer on the device, for at most the
+   * signing timeout. A prompt that is left unanswered would otherwise hold
+   * the operation queue for good. On a timeout the connection is dropped:
+   * the answer to the abandoned prompt must not be read as the answer to a
+   * later command.
+   */
+  private async awaitUserConfirmation(
+    exchange: Promise<Buffer>
+  ): Promise<Buffer> {
+    const timeoutMs =
+      this._config.signingTimeout ?? LEDGER_CONFIG.SIGNING_TIMEOUT;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error(LEDGER_ERROR_MESSAGES.TIMEOUT));
+      }, timeoutMs);
+    });
+    try {
+      return await Promise.race([exchange, timeout]);
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        error.message === LEDGER_ERROR_MESSAGES.TIMEOUT
+      ) {
+        // The abandoned exchange settles whenever the device answers or is
+        // unplugged; nobody is waiting for it any more.
+        exchange.catch(() => undefined);
+        // Not awaited: closing waits for that same exchange.
+        void ledgerTransport.disconnect().catch(() => undefined);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /**
@@ -155,16 +253,18 @@ class LedgerService {
    */
   async connect(): Promise<LedgerDeviceInfo> {
     try {
-      // Establish WebHID connection
-      await ledgerTransport.connect();
+      const response = await this.runExclusive(async () => {
+        // Establish WebHID connection
+        await ledgerTransport.connect();
 
-      // Send GET_VERSION to verify app
-      const response = await ledgerTransport.send(
-        LEDGER_CONFIG.CLA,
-        LEDGER_CONFIG.INS.GET_VERSION,
-        LEDGER_CONFIG.P1.START,
-        LEDGER_CONFIG.P2.LAST
-      );
+        // Send GET_VERSION to verify app
+        return ledgerTransport.send(
+          LEDGER_CONFIG.CLA,
+          LEDGER_CONFIG.INS.GET_VERSION,
+          LEDGER_CONFIG.P1.START,
+          LEDGER_CONFIG.P2.LAST
+        );
+      });
 
       // Parse response
       const version = parseAppVersion(response);
@@ -211,11 +311,13 @@ class LedgerService {
    * @returns App name (e.g., "QRL v2.0")
    */
   async getAppName(): Promise<string> {
-    const response = await ledgerTransport.send(
-      LEDGER_CONFIG.CLA,
-      LEDGER_CONFIG.INS.GET_APP_NAME,
-      LEDGER_CONFIG.P1.START,
-      LEDGER_CONFIG.P2.LAST
+    const response = await this.runExclusive(() =>
+      ledgerTransport.send(
+        LEDGER_CONFIG.CLA,
+        LEDGER_CONFIG.INS.GET_APP_NAME,
+        LEDGER_CONFIG.P1.START,
+        LEDGER_CONFIG.P2.LAST
+      )
     );
 
     return parseAppName(response);
@@ -255,19 +357,23 @@ class LedgerService {
     startIndex: number = 0,
     count: number = 5
   ): Promise<LedgerAccount[]> {
-    const accounts: LedgerAccount[] = [];
+    // One operation for the whole page, so that no other operation runs
+    // between two of its addresses.
+    return this.runExclusive(async () => {
+      const accounts: LedgerAccount[] = [];
 
-    for (let i = startIndex; i < startIndex + count; i++) {
-      const path = getDerivationPath(i);
-      const account = await this.getAddress(path, false);
+      for (let i = startIndex; i < startIndex + count; i++) {
+        const path = getDerivationPath(i);
+        const account = await this.fetchAddress(path, false);
 
-      accounts.push({
-        ...account,
-        index: i,
-      });
-    }
+        accounts.push({
+          ...account,
+          index: i,
+        });
+      }
 
-    return accounts;
+      return accounts;
+    });
   }
 
   /**
@@ -302,17 +408,31 @@ class LedgerService {
     derivationPath: string,
     confirm: boolean = false
   ): Promise<Omit<LedgerAccount, "index">> {
+    return this.runExclusive(() => this.fetchAddress(derivationPath, confirm));
+  }
+
+  /**
+   * getAddress() without the queue, for operations that already hold it.
+   */
+  private async fetchAddress(
+    derivationPath: string,
+    confirm: boolean
+  ): Promise<Omit<LedgerAccount, "index">> {
     // Pack path to APDU format
     const pathBuffer = packDerivationPath(derivationPath);
 
-    // Send command
-    const response = await ledgerTransport.send(
+    // Send command. With `confirm` the device shows the address and waits
+    // for the user, so the wait is bounded.
+    const exchange = ledgerTransport.send(
       LEDGER_CONFIG.CLA,
       LEDGER_CONFIG.INS.GET_PUBLIC_KEY,
       confirm ? LEDGER_CONFIG.P1.CONFIRM : LEDGER_CONFIG.P1.START,
       LEDGER_CONFIG.P2.LAST,
       pathBuffer
     );
+    const response = confirm
+      ? await this.awaitUserConfirmation(exchange)
+      : await exchange;
 
     // Parse address from response
     const address = parseQrlAddress(response);
@@ -350,61 +470,74 @@ class LedgerService {
     // Pack path to APDU format
     const pathBuffer = packDerivationPath(derivationPath);
 
-    // Step 1: Send GET_PUBLIC_KEY with P2=0 to derive key and get address
-    const addressResponse = await ledgerTransport.send(
-      LEDGER_CONFIG.CLA,
-      LEDGER_CONFIG.INS.GET_PUBLIC_KEY,
-      confirm ? LEDGER_CONFIG.P1.CONFIRM : LEDGER_CONFIG.P1.START,
-      0x00, // P2=0: derive key and return address
-      pathBuffer
+    return this.runExclusive(() =>
+      this.runSequence(async (send) => {
+        // Step 1: Send GET_PUBLIC_KEY with P2=0 to derive key and get address
+        const addressExchange = send(
+          LEDGER_CONFIG.CLA,
+          LEDGER_CONFIG.INS.GET_PUBLIC_KEY,
+          confirm ? LEDGER_CONFIG.P1.CONFIRM : LEDGER_CONFIG.P1.START,
+          0x00, // P2=0: derive key and return address
+          pathBuffer
+        );
+        const addressResponse = confirm
+          ? await this.awaitUserConfirmation(addressExchange)
+          : await addressExchange;
+
+        // Parse address from response
+        const { address } = parsePublicKeyResponse(addressResponse);
+
+        // Step 2: Fetch public key in chunks (P2=1-11 for chunks 0-10)
+        // Total: 2592 bytes = 10 chunks of 258 bytes + 1 chunk of 12 bytes
+        const PK_CHUNKS = 11;
+        const publicKeyChunks: Buffer[] = [];
+
+        for (let chunkIndex = 0; chunkIndex < PK_CHUNKS; chunkIndex++) {
+          const chunkResponse = await send(
+            LEDGER_CONFIG.CLA,
+            LEDGER_CONFIG.INS.GET_PUBLIC_KEY,
+            0x00, // P1 doesn't matter for chunk fetching
+            chunkIndex + 1, // P2=1-11 for chunks 0-10
+            Buffer.alloc(0) // No data needed
+          );
+
+          checkStatusWord(chunkResponse);
+          const chunkData = extractResponseData(chunkResponse);
+          // Per-chunk size validation: chunks 0-9 carry 258 bytes, chunk 10
+          // carries 12 bytes. A device that returns a chunk of any other size
+          // is misbehaving and the reassembly cannot be trusted.
+          const expectedChunkBytes =
+            chunkIndex === PK_CHUNKS - 1
+              ? LEDGER_CONFIG.PUBLIC_KEY_LAST_CHUNK_BYTES
+              : LEDGER_CONFIG.PUBLIC_KEY_CHUNK_BYTES;
+          if (chunkData.length !== expectedChunkBytes) {
+            throw new Error(LEDGER_ERROR_MESSAGES.INCONSISTENT_DEVICE_RESPONSE);
+          }
+          publicKeyChunks.push(chunkData);
+        }
+
+        // Combine chunks into full public key and assert exact length.
+        // ML-DSA-87 public keys are exactly EXPECTED_PUBLIC_KEY_BYTES; reject
+        // any deviation (F-12).
+        const fullPublicKey = combineSignatureChunks(publicKeyChunks);
+        if (fullPublicKey.length !== LEDGER_CONFIG.EXPECTED_PUBLIC_KEY_BYTES) {
+          throw new Error(LEDGER_ERROR_MESSAGES.INCONSISTENT_DEVICE_RESPONSE);
+        }
+        const publicKey = bufferToHex(fullPublicKey);
+
+        // The chunks must be the key of the address the device returned in
+        // step 1. Anything else is not one consistent answer for this path.
+        if (!publicKeyMatchesAddress(publicKey, address)) {
+          throw new Error(LEDGER_ERROR_MESSAGES.INCONSISTENT_DEVICE_RESPONSE);
+        }
+
+        return {
+          address,
+          derivationPath,
+          publicKey,
+        };
+      })
     );
-
-    // Parse address from response
-    const { address } = parsePublicKeyResponse(addressResponse);
-
-    // Step 2: Fetch public key in chunks (P2=1-11 for chunks 0-10)
-    // Total: 2592 bytes = 10 chunks of 258 bytes + 1 chunk of 12 bytes
-    const PK_CHUNKS = 11;
-    const publicKeyChunks: Buffer[] = [];
-
-    for (let chunkIndex = 0; chunkIndex < PK_CHUNKS; chunkIndex++) {
-      const chunkResponse = await ledgerTransport.send(
-        LEDGER_CONFIG.CLA,
-        LEDGER_CONFIG.INS.GET_PUBLIC_KEY,
-        0x00, // P1 doesn't matter for chunk fetching
-        chunkIndex + 1, // P2=1-11 for chunks 0-10
-        Buffer.alloc(0) // No data needed
-      );
-
-      checkStatusWord(chunkResponse);
-      const chunkData = extractResponseData(chunkResponse);
-      // Per-chunk size validation: chunks 0-9 carry 258 bytes, chunk 10
-      // carries 12 bytes. A device that returns a chunk of any other size
-      // is misbehaving and the reassembly cannot be trusted.
-      const expectedChunkBytes =
-        chunkIndex === PK_CHUNKS - 1
-          ? LEDGER_CONFIG.PUBLIC_KEY_LAST_CHUNK_BYTES
-          : LEDGER_CONFIG.PUBLIC_KEY_CHUNK_BYTES;
-      if (chunkData.length !== expectedChunkBytes) {
-        throw new Error(LEDGER_ERROR_MESSAGES.INCONSISTENT_DEVICE_RESPONSE);
-      }
-      publicKeyChunks.push(chunkData);
-    }
-
-    // Combine chunks into full public key and assert exact length.
-    // ML-DSA-87 public keys are exactly EXPECTED_PUBLIC_KEY_BYTES; reject
-    // any deviation (F-12).
-    const fullPublicKey = combineSignatureChunks(publicKeyChunks);
-    if (fullPublicKey.length !== LEDGER_CONFIG.EXPECTED_PUBLIC_KEY_BYTES) {
-      throw new Error(LEDGER_ERROR_MESSAGES.INCONSISTENT_DEVICE_RESPONSE);
-    }
-    const publicKey = bufferToHex(fullPublicKey);
-
-    return {
-      address,
-      derivationPath,
-      publicKey,
-    };
   }
 
   /**
@@ -481,75 +614,88 @@ class LedgerService {
 
     try {
       const pathBuffer = packDerivationPath(derivationPath);
-      await ledgerTransport.send(
-        LEDGER_CONFIG.CLA,
-        LEDGER_CONFIG.INS.SIGN_TX,
-        0x00, // P1: first packet (BIP32 path)
-        0x00, // P2: last packet of this type
-        pathBuffer
-      );
-
       const txChunks = splitIntoChunks(txBytes, LEDGER_CONFIG.MAX_APDU_SIZE);
 
-      // Send all chunks except last
-      for (let i = 0; i < txChunks.length - 1; i++) {
-        await ledgerTransport.send(
-          LEDGER_CONFIG.CLA,
-          LEDGER_CONFIG.INS.SIGN_TX,
-          0x01, // P1: more transaction data
-          0x00,
-          txChunks[i]
-        );
-      }
+      const fullSignature = await this.runExclusive(() =>
+        this.runSequence(async (send) => {
+          await send(
+            LEDGER_CONFIG.CLA,
+            LEDGER_CONFIG.INS.SIGN_TX,
+            0x00, // P1: first packet (BIP32 path)
+            0x00, // P2: last packet of this type
+            pathBuffer
+          );
 
-      // Notify that we're waiting for user approval
-      if (this.callbacks.onSigningStatusChange) {
-        this.callbacks.onSigningStatusChange("awaiting_confirmation");
-      }
+          // Send all chunks except last
+          for (let i = 0; i < txChunks.length - 1; i++) {
+            await send(
+              LEDGER_CONFIG.CLA,
+              LEDGER_CONFIG.INS.SIGN_TX,
+              0x01, // P1: more transaction data
+              0x00,
+              txChunks[i]
+            );
+          }
 
-      // Send last chunk - this triggers TX display on Ledger
-      // and requires user approval
-      const signatureResponse = await ledgerTransport.send(
-        LEDGER_CONFIG.CLA,
-        LEDGER_CONFIG.INS.SIGN_TX,
-        0x02, // P1: last transaction data packet
-        0x00,
-        txChunks[txChunks.length - 1]
+          // Notify that we're waiting for user approval
+          if (this.callbacks.onSigningStatusChange) {
+            this.callbacks.onSigningStatusChange("awaiting_confirmation");
+          }
+
+          // Send last chunk - this triggers TX display on Ledger
+          // and requires user approval, for which the wait is bounded
+          const signatureResponse = await this.awaitUserConfirmation(
+            send(
+              LEDGER_CONFIG.CLA,
+              LEDGER_CONFIG.INS.SIGN_TX,
+              0x02, // P1: last transaction data packet
+              0x00,
+              txChunks[txChunks.length - 1]
+            )
+          );
+
+          // Check status of first signature chunk
+          checkStatusWord(signatureResponse);
+
+          // The ML-DSA-87 signature is returned in 18 chunks. Each chunk must
+          // be non-empty; an empty chunk indicates a transport fault or padded
+          // response that cannot be trusted (F-12).
+          const firstChunk = extractResponseData(signatureResponse);
+          if (firstChunk.length === 0) {
+            throw new Error(LEDGER_ERROR_MESSAGES.INCONSISTENT_DEVICE_RESPONSE);
+          }
+          const signatureChunks: Buffer[] = [firstChunk];
+
+          for (
+            let chunkIndex = 1;
+            chunkIndex < LEDGER_CONFIG.SIGNATURE_CHUNKS;
+            chunkIndex++
+          ) {
+            const chunkResponse = await send(
+              LEDGER_CONFIG.CLA,
+              LEDGER_CONFIG.INS.SIGN_TX,
+              0x02, // P1: continue fetching signature
+              chunkIndex, // P2: chunk number (1-17)
+              Buffer.alloc(0) // No input data
+            );
+
+            checkStatusWord(chunkResponse);
+            const chunkData = extractResponseData(chunkResponse);
+            if (chunkData.length === 0) {
+              throw new Error(
+                LEDGER_ERROR_MESSAGES.INCONSISTENT_DEVICE_RESPONSE
+              );
+            }
+            signatureChunks.push(chunkData);
+          }
+
+          const signature = combineSignatureChunks(signatureChunks);
+          if (signature.length !== LEDGER_CONFIG.EXPECTED_SIGNATURE_BYTES) {
+            throw new Error(LEDGER_ERROR_MESSAGES.INCONSISTENT_DEVICE_RESPONSE);
+          }
+          return signature;
+        })
       );
-
-      // Check status of first signature chunk
-      checkStatusWord(signatureResponse);
-
-      // The ML-DSA-87 signature is returned in 18 chunks. Each chunk must be
-      // non-empty; an empty chunk indicates a transport fault or padded
-      // response that cannot be trusted (F-12).
-      const firstChunk = extractResponseData(signatureResponse);
-      if (firstChunk.length === 0) {
-        throw new Error(LEDGER_ERROR_MESSAGES.INCONSISTENT_DEVICE_RESPONSE);
-      }
-      const signatureChunks: Buffer[] = [firstChunk];
-
-      for (let chunkIndex = 1; chunkIndex < LEDGER_CONFIG.SIGNATURE_CHUNKS; chunkIndex++) {
-        const chunkResponse = await ledgerTransport.send(
-          LEDGER_CONFIG.CLA,
-          LEDGER_CONFIG.INS.SIGN_TX,
-          0x02, // P1: continue fetching signature
-          chunkIndex, // P2: chunk number (1-17)
-          Buffer.alloc(0) // No input data
-        );
-
-        checkStatusWord(chunkResponse);
-        const chunkData = extractResponseData(chunkResponse);
-        if (chunkData.length === 0) {
-          throw new Error(LEDGER_ERROR_MESSAGES.INCONSISTENT_DEVICE_RESPONSE);
-        }
-        signatureChunks.push(chunkData);
-      }
-
-      const fullSignature = combineSignatureChunks(signatureChunks);
-      if (fullSignature.length !== LEDGER_CONFIG.EXPECTED_SIGNATURE_BYTES) {
-        throw new Error(LEDGER_ERROR_MESSAGES.INCONSISTENT_DEVICE_RESPONSE);
-      }
 
       // Notify about success
       if (this.callbacks.onSigningStatusChange) {

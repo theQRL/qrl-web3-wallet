@@ -10,6 +10,7 @@ import {
   Download,
   Globe,
   Info,
+  Link2,
   Palette,
   Shield,
 } from "lucide-react";
@@ -25,6 +26,8 @@ const Settings = () => {
     { label: t("settings.appearance"), icon: Palette, route: ROUTES.SETTINGS_APPEARANCE },
     { label: t("settings.security"), icon: Shield, route: ROUTES.SETTINGS_SECURITY },
     { label: t("settings.preferences"), icon: Globe, route: ROUTES.SETTINGS_PREFERENCES },
+    // Every site that holds a grant, with a way to revoke it. CIPH-QRLWEXT-26.
+    { label: t("dapp.connectedSites.link"), icon: Link2, route: ROUTES.CONNECTED_SITES },
     { label: t("settings.data"), icon: Download, route: ROUTES.SETTINGS_DATA },
     { label: t("settings.about"), icon: Info, route: ROUTES.SETTINGS_ABOUT },
   ];

@@ -19,7 +19,10 @@ type ReplacementConfirmationDialogProps = {
   onOpenChange: (open: boolean) => void;
   action: "speed-up" | "cancel";
   originalTransaction: TransactionHistoryEntry;
+  /** The most the replacement may spend on fees, in QRL: what is signed. */
   estimatedNewGasFee: string;
+  /** The fee is above the wallet's bound: confirming it is explicit. */
+  isHighFee?: boolean;
   isProcessing: boolean;
   error: string;
   onConfirm: () => void;
@@ -31,6 +34,7 @@ const ReplacementConfirmationDialog = ({
   action,
   originalTransaction,
   estimatedNewGasFee,
+  isHighFee,
   isProcessing,
   error,
   onConfirm,
@@ -78,6 +82,12 @@ const ReplacementConfirmationDialog = ({
           </div>
         </div>
 
+        {isHighFee && (
+          <p role="alert" className="px-1 text-xs font-medium text-red-500">
+            {t('txDetail.highFeeWarning')}
+          </p>
+        )}
+
         {error && (
           <p className="px-1 text-xs text-red-500">{error}</p>
         )}
@@ -86,7 +96,11 @@ const ReplacementConfirmationDialog = ({
           <AlertDialogCancel disabled={isProcessing}>
             {t('txDetail.goBack')}
           </AlertDialogCancel>
-          <Button onClick={onConfirm} disabled={isProcessing}>
+          {/* Nothing is signed before the fee to be signed is on screen. */}
+          <Button
+            onClick={onConfirm}
+            disabled={isProcessing || !estimatedNewGasFee}
+          >
             {isProcessing && (
               <Loader className="mr-2 h-4 w-4 animate-spin" />
             )}

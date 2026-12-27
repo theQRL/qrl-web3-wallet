@@ -8,10 +8,18 @@ const WatchAssetVerification = observer(() => {
   const { dAppRequestStore, qrlStore } = useStore();
   const { getQrc20TokenDetails } = qrlStore;
   const { dAppRequestData } = dAppRequestStore;
-  const paramsObject = dAppRequestData?.params[0];
-  const contractAddress = paramsObject?.options?.address ?? "";
-  const contractSymbol = paramsObject?.options?.symbol ?? "";
-  const contractDecimals = BigInt(paramsObject?.options?.decimals ?? 0);
+  const paramsObject = dAppRequestData?.params?.[0];
+  const rawAddress: unknown = paramsObject?.options?.address;
+  const rawSymbol: unknown = paramsObject?.options?.symbol;
+  const contractAddress = typeof rawAddress === "string" ? rawAddress : "";
+  const contractSymbol = typeof rawSymbol === "string" ? rawSymbol : "";
+  // The service worker stores whole-number decimals from 0 to 36. A stored
+  // value of another shape verifies against nothing instead of throwing.
+  const rawDecimals: unknown = paramsObject?.options?.decimals;
+  const contractDecimals =
+    typeof rawDecimals === "number" && Number.isInteger(rawDecimals)
+      ? BigInt(rawDecimals)
+      : undefined;
 
   const [hasVerified, setHasVerified] = useState(false);
   const [verificationResult, setVerificationResult] = useState("");

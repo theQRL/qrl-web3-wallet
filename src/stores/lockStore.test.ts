@@ -506,33 +506,98 @@ describe("LockStore – readLockState timestamp check", () => {
     });
   });
 
-  describe("getWalletPassword (empty-password guard)", () => {
-    it("should return the password on a normal call", async () => {
+  // CIPH-QRLWEXT-24
+  describe("the wallet password", () => {
+    it("cannot be asked for", async () => {
       const store = await createLockStore();
 
-      mockSendMessage.mockResolvedValueOnce("correct horse battery staple");
+      expect("getWalletPassword" in store).toBe(false);
+    });
+  });
 
-      await expect(store.getWalletPassword()).resolves.toBe(
-        "correct horse battery staple",
-      );
+  describe("getAccountSeedWithPassword", () => {
+    const ADDRESS = MOCK_KEYS[0].address;
+    const verifyCalls = () =>
+      mockSendMessage.mock.calls
+        .map((call: any) => call[0])
+        .filter(
+          (message: any) =>
+            message?.name === "LOCK_MANAGER_VERIFY_PASSWORD_AND_GET_SEED",
+        );
+
+    it("has the service worker check the typed password and returns the seed it releases", async () => {
+      const store = await createLockStore();
+      mockSendMessage.mockClear();
+      mockSendMessage.mockResolvedValueOnce({ verified: true, seed: "0xseed" });
+
+      await expect(
+        store.getAccountSeedWithPassword(ADDRESS, "typed password"),
+      ).resolves.toBe("0xseed");
+
+      expect(verifyCalls()).toEqual([
+        {
+          name: "LOCK_MANAGER_VERIFY_PASSWORD_AND_GET_SEED",
+          data: { address: ADDRESS, password: "typed password" },
+        },
+      ]);
     });
 
-    it("should reject when the service worker has lost the password, and offer it nothing", async () => {
+    it("returns no seed for a wrong password, also when this window holds the account's key", async () => {
       const store = await createLockStore();
       (store as any).cachedKeys = MOCK_KEYS;
       mockSendMessage.mockClear();
-      mockSendMessage.mockRejectedValueOnce(
-        new Error("QRL Web3 Wallet password is unavailable"),
-      );
+      mockSendMessage.mockResolvedValueOnce({ verified: false });
 
-      await expect(store.getWalletPassword()).rejects.toThrow(
-        "QRL Web3 Wallet password is unavailable",
-      );
-
-      // One request, for the password. No keys and no password go back.
+      await expect(
+        store.getAccountSeedWithPassword(ADDRESS, "wrong"),
+      ).resolves.toBe("");
+      // One request: the check. The keys are not asked for instead.
       expect(
         mockSendMessage.mock.calls.map((call: any) => call[0]?.name),
-      ).toEqual(["GET_WALLET_PASSWORD"]);
+      ).toEqual(["LOCK_MANAGER_VERIFY_PASSWORD_AND_GET_SEED"]);
+    });
+
+    it("returns no seed for an empty password without asking", async () => {
+      const store = await createLockStore();
+      mockSendMessage.mockClear();
+
+      await expect(store.getAccountSeedWithPassword(ADDRESS, "")).resolves.toBe(
+        "",
+      );
+      expect(verifyCalls()).toHaveLength(0);
+    });
+
+    it("returns no seed for an answer that claims success and carries none", async () => {
+      const store = await createLockStore();
+      mockSendMessage.mockResolvedValueOnce({ verified: true });
+
+      await expect(
+        store.getAccountSeedWithPassword(ADDRESS, "typed password"),
+      ).resolves.toBe("");
+    });
+
+    it.each([
+      ["nothing (a worker of an earlier build)", undefined],
+      ["an empty object", {}],
+      ["a bare seed", "0xseed"],
+    ])("throws when the answer is %s", async (_what, answer) => {
+      const store = await createLockStore();
+      mockSendMessage.mockResolvedValueOnce(answer as any);
+
+      await expect(
+        store.getAccountSeedWithPassword(ADDRESS, "typed password"),
+      ).rejects.toThrow("The wallet password could not be checked");
+    });
+
+    it("passes on the service worker's refusal of a locked wallet", async () => {
+      const store = await createLockStore();
+      mockSendMessage.mockRejectedValueOnce(
+        new Error("QRL Web3 Wallet is locked"),
+      );
+
+      await expect(
+        store.getAccountSeedWithPassword(ADDRESS, "typed password"),
+      ).rejects.toThrow("QRL Web3 Wallet is locked");
     });
   });
 
@@ -745,7 +810,12 @@ describe("LockStore – readLockState timestamp check", () => {
     }, 10000);
   });
 
-  describe("encryptAccount (empty-password guard)", () => {
+  describe("encryptAccount", () => {
+    const encryptCalls = () =>
+      mockSendMessage.mock.calls
+        .map((call: any) => call[0])
+        .filter((message: any) => message?.name === "ENCRYPT_ACCOUNT");
+
     it("should refuse an empty password without sending a message", async () => {
       const store = await createLockStore();
       mockSendMessage.mockClear();
@@ -757,10 +827,57 @@ describe("LockStore – readLockState timestamp check", () => {
         ),
       ).rejects.toThrow("Refusing to encrypt an account without a password");
 
-      const encryptCalls = mockSendMessage.mock.calls.filter(
-        (call: any) => call[0]?.name === "ENCRYPT_ACCOUNT",
+      expect(encryptCalls()).toHaveLength(0);
+    });
+
+    it("sends a further account without any password (CIPH-QRLWEXT-24)", async () => {
+      const store = await createLockStore();
+      mockSendMessage.mockClear();
+
+      await store.encryptAccount({ seed: "0xseed" } as any);
+
+      expect(encryptCalls()).toEqual([
+        { name: "ENCRYPT_ACCOUNT", data: { seed: "0xseed" } },
+      ]);
+      // And asks for nothing first.
+      expect(mockSendMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it("sends the onboarding's password with the first account", async () => {
+      const store = await createLockStore();
+      mockSendMessage.mockClear();
+
+      await store.encryptAccount({ seed: "0xseed" } as any, "new password");
+
+      expect(encryptCalls()).toEqual([
+        {
+          name: "ENCRYPT_ACCOUNT",
+          data: { seed: "0xseed", password: "new password" },
+        },
+      ]);
+    });
+
+    it.each([
+      "QRL Web3 Wallet is locked",
+      "QRL Web3 Wallet password is unavailable",
+    ])("reports '%s' as an expired session", async (message) => {
+      const store = await createLockStore();
+      mockSendMessage.mockRejectedValueOnce(new Error(message));
+
+      await expect(
+        store.encryptAccount({ seed: "0xseed" } as any),
+      ).rejects.toMatchObject({ name: "WalletSessionExpiredError" });
+    });
+
+    it("passes on any other refusal as it is", async () => {
+      const store = await createLockStore();
+      mockSendMessage.mockRejectedValueOnce(
+        new Error("Refusing to store an account under a password that is not the wallet's"),
       );
-      expect(encryptCalls).toHaveLength(0);
+
+      await expect(
+        store.encryptAccount({ seed: "0xseed" } as any, "another"),
+      ).rejects.toThrow("Refusing to store an account under a password");
     });
   });
 });

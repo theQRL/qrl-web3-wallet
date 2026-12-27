@@ -1,4 +1,5 @@
 import { formatFiatCompact } from "@/functions/formatFiat";
+import { getReplacementState } from "@/functions/reconcileReplacements";
 import { ROUTES } from "@/router/router";
 import { useStore } from "@/stores/store";
 import type {
@@ -57,6 +58,15 @@ const TransactionHistoryItem = observer(({
   const navigate = useNavigate();
   const displayStatus = getDisplayStatus(pendingStatus, status);
   const isPending = displayStatus === "pending";
+  // A cancel or speed-up was sent for it: "pending" until a receipt
+  // decides, "failed" when the replacement was not accepted.
+  const replacementState = getReplacementState(transaction);
+  const statusLabelKey =
+    replacementState === "pending"
+      ? "txDetail.statusReplacementPending"
+      : replacementState === "failed"
+        ? "txDetail.statusReplacementFailed"
+        : (STATUS_LABEL_KEYS[displayStatus] ?? "txDetail.statusUnknown");
 
   const { showBalanceAndPrice, currency } = settingsStore;
   const qrlPrice = priceStore.getPrice(currency);
@@ -86,7 +96,7 @@ const TransactionHistoryItem = observer(({
               {isPending && (
                 <Loader className="mr-1 inline h-3 w-3 animate-spin" />
               )}
-              {t(STATUS_LABEL_KEYS[displayStatus] ?? 'txDetail.statusUnknown')}
+              {t(statusLabelKey)}
             </span>
           </div>
           <div className="flex flex-col items-end">
@@ -98,7 +108,9 @@ const TransactionHistoryItem = observer(({
                 {fiatDisplay}
               </span>
             )}
-            {isPending && transaction.nonce !== undefined && (
+            {isPending &&
+              transaction.nonce !== undefined &&
+              replacementState !== "pending" && (
               <div className="mt-1 flex gap-1">
                 <button
                   onClick={(e) => handleAction(e, "speed-up")}

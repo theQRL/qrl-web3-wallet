@@ -12,18 +12,26 @@ import StringUtil from "@/utilities/stringUtil";
 import { Copy } from "lucide-react";
 import { observer } from "mobx-react-lite";
 import { useTranslation } from "react-i18next";
-import { useEffect } from "react";
-import { SEND_TRANSACTION_TYPES } from "../QrlSendTransaction";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { utils, qrl } from "@theqrl/web3";
-import { revalidateAuthorizedDAppRequest } from "@/scripts/utils/restrictedMethodsMiddlewareUtils";
+import {
+  normalizeChainId,
+  revalidateAuthorizedDAppRequest,
+} from "@/scripts/utils/restrictedMethodsMiddlewareUtils";
 import {
   hasInputField,
   UNREAD_INPUT_MESSAGE,
 } from "@/scripts/utils/dappTransactionCallData";
 import {
-  isSupportedTransactionType,
-  unsupportedTransactionTypeMessage,
-} from "@/scripts/utils/dappTransactionType";
+  callDataByteLength,
+  decodeKnownCall,
+} from "@/scripts/utils/dappCallDataDecoder";
+import { resolveDAppGasLimit } from "@/scripts/utils/dappTransactionGas";
+import {
+  DAPP_TRANSACTION_KINDS,
+  parseDAppTransaction,
+} from "@/scripts/utils/dappTransactionRequest";
+import DecodedCallNotice from "./DecodedCallNotice";
 
 type DAppTransactionReceipt = {
   transactionHash?: string;
@@ -40,19 +48,43 @@ type TransactionObject = {
   to?: string;
   data?: string;
   gas: string;
-  value?: string;
+  value: string;
   nonce: bigint | undefined;
   type: "0x2";
+  chainId: string;
   maxPriorityFeePerGas: bigint;
   maxFeePerGas: string;
 };
 
-type QrlSendTransactionForContentProps = {
-  transactionType: keyof typeof SEND_TRANSACTION_TYPES;
+/**
+ * The fee values the approval shows. The same values are signed: the gas
+ * limit and the fee per gas are not fetched again after the user confirms.
+ */
+type FeeQuote = {
+  gasLimit: bigint;
+  /** True when the site asked for a larger gas limit than the wallet signs. */
+  isGasCapped: boolean;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
 };
 
+const senderAsStored = (request: unknown, canonicalSender: string) => {
+  const stored: unknown =
+    typeof request === "object" && request !== null
+      ? Reflect.get(request, "from")
+      : undefined;
+  return typeof stored === "string" &&
+    stored.toLowerCase() === canonicalSender.toLowerCase()
+    ? stored
+    : canonicalSender;
+};
+
+// How often the displayed fee is refreshed while the approval is open, so
+// the values that are signed are not stale by the time the user confirms.
+const FEE_QUOTE_REFRESH_MS = 20 * 1000;
+
 const QrlSendTransactionForContent = observer(
-  ({ transactionType }: QrlSendTransactionForContentProps) => {
+  () => {
     const { t } = useTranslation();
     const {
       lockStore,
@@ -71,16 +103,116 @@ const QrlSendTransactionForContent = observer(
       addToResponseData,
     } = dAppRequestStore;
 
-    const params = dAppRequestData?.params[0];
-    const accountFromAddress = params?.from;
+    // The request is read through the same schema the service worker
+    // stored it with. Everything shown below and everything signed comes
+    // from this one canonical form, never from the raw request fields.
+    // CIPH-QRLWEXT-17.
+    const rawRequest: unknown = dAppRequestData?.params?.[0];
+    const parsedRequest = useMemo(
+      () =>
+        hasInputField(rawRequest)
+          ? { ok: false as const, problem: UNREAD_INPUT_MESSAGE }
+          : parseDAppTransaction(rawRequest),
+      [rawRequest],
+    );
+    const transaction = parsedRequest.ok ? parsedRequest.transaction : undefined;
+    const transactionKind = parsedRequest.ok ? parsedRequest.kind : undefined;
+    const isQrlTransfer = transactionKind === DAPP_TRANSACTION_KINDS.QRL_TRANSFER;
+    const isContractInteraction =
+      transactionKind === DAPP_TRANSACTION_KINDS.CONTRACT_INTERACTION;
+
     const { prefix: prefixFrom, addressSplit: addressSplitFrom } =
-      StringUtil.getSplitAddress(accountFromAddress);
-    const accountToAddress = params?.to;
+      StringUtil.getSplitAddress(transaction?.from ?? "");
     const { prefix: prefixTo, addressSplit: addressSplitTo } =
-      StringUtil.getSplitAddress(accountToAddress);
-    const value = BigInt(params?.value ?? 0);
-    const gasLimit = BigInt(params?.gas ?? 0);
-    const data = params?.data;
+      StringUtil.getSplitAddress(transaction?.to ?? "");
+    const value = BigInt(transaction?.value ?? 0);
+    const requestedGas =
+      transaction?.gas !== undefined ? BigInt(transaction.gas) : undefined;
+    const data = transaction?.data ?? "";
+    const decodedCall = useMemo(
+      () => (isContractInteraction ? decodeKnownCall(data) : undefined),
+      [isContractInteraction, data],
+    );
+
+    const [feeQuote, setFeeQuote] = useState<FeeQuote>();
+    const [feeQuoteError, setFeeQuoteError] = useState("");
+    // The quote the screen shows, as a promise: an approval waits for the
+    // same quote instead of fetching fee values of its own.
+    const feeQuoteRef = useRef<Promise<FeeQuote> | undefined>(undefined);
+
+    // The node is asked for an estimate before the user is asked, and a gas
+    // limit named by the site is capped against it. What the signature can
+    // spend on fees is gas limit times fee per gas. CIPH-QRLWEXT-3.
+    const loadFeeQuote = useCallback(async (): Promise<FeeQuote> => {
+      if (!transaction) {
+        throw new Error("The transaction request is not valid.");
+      }
+      const { maxFeePerGas, maxPriorityFeePerGas } = await getGasFeeData();
+      let estimatedGas: bigint | undefined;
+      try {
+        const estimate = await qrlInstance?.estimateGas({
+          from: transaction.from,
+          ...(transaction.to && { to: transaction.to }),
+          value: transaction.value,
+          ...(transaction.data && { data: transaction.data }),
+        });
+        estimatedGas = estimate;
+      } catch {
+        // No estimate: the node refused, or the call would revert. A gas
+        // limit named by the site is then held to the wallet's own ceiling.
+        estimatedGas = undefined;
+      }
+      const gas = resolveDAppGasLimit({
+        requestedGas:
+          transaction.gas !== undefined ? BigInt(transaction.gas) : undefined,
+        estimatedGas,
+      });
+      if (!gas) {
+        throw new Error(
+          "The network fee could not be estimated, and the request names no gas limit.",
+        );
+      }
+      return {
+        gasLimit: gas.gasLimit,
+        isGasCapped: gas.isCapped,
+        maxFeePerGas,
+        maxPriorityFeePerGas,
+      };
+    }, [transaction, getGasFeeData, qrlInstance]);
+
+    useEffect(() => {
+      if (!isConnected || !transaction) {
+        feeQuoteRef.current = undefined;
+        setFeeQuote(undefined);
+        return;
+      }
+      let isCurrent = true;
+      const refresh = () => {
+        const quote = loadFeeQuote();
+        // The approval reads the newest quote that was requested.
+        feeQuoteRef.current = quote;
+        quote.then(
+          (resolved) => {
+            if (!isCurrent || feeQuoteRef.current !== quote) return;
+            setFeeQuote(resolved);
+            setFeeQuoteError("");
+          },
+          (error: unknown) => {
+            if (!isCurrent || feeQuoteRef.current !== quote) return;
+            setFeeQuote(undefined);
+            setFeeQuoteError(
+              error instanceof Error ? error.message : String(error),
+            );
+          },
+        );
+      };
+      refresh();
+      const interval = setInterval(refresh, FEE_QUOTE_REFRESH_MS);
+      return () => {
+        isCurrent = false;
+        clearInterval(interval);
+      };
+    }, [isConnected, transaction, loadFeeQuote]);
 
     useEffect(() => {
       if (isConnected) {
@@ -93,11 +225,7 @@ const QrlSendTransactionForContent = observer(
               addToResponseData({ error: authorization.proceedError });
               return;
             }
-            if (transactionType === SEND_TRANSACTION_TYPES.QRL_TRANSFER) {
-              await sendZndTransfer();
-            } else {
-              await deployContractOrInteract();
-            }
+            await signAndBroadcast();
           }
         };
         setOnPermissionCallBack(
@@ -105,28 +233,10 @@ const QrlSendTransactionForContent = observer(
           dAppRequestData?.requestId,
         );
       }
-      }, [isConnected, transactionType, dAppRequestData]);
+      }, [isConnected, dAppRequestData]);
 
     const copyData = () => {
       navigator.clipboard.writeText(data);
-    };
-
-    // QRL 2.0 has a single transaction type, 0x2, and the library signs
-    // nothing else. A request names that type or leaves the type out;
-    // another type is refused before the approval is shown, and here once
-    // more. The fee values are the wallet's own, so a `gasPrice` in the
-    // request is not used. The library refuses a transaction that carries
-    // one.
-    const typeTwoFeeFields = async (requestedType: unknown) => {
-      if (!isSupportedTransactionType(requestedType)) {
-        throw new Error(unsupportedTransactionTypeMessage(requestedType));
-      }
-      const { maxFeePerGas, maxPriorityFeePerGas } = await getGasFeeData();
-      return {
-        type: "0x2" as const,
-        maxPriorityFeePerGas,
-        maxFeePerGas: `0x${maxFeePerGas.toString(16)}`,
-      };
     };
 
     const amountFor = (
@@ -158,6 +268,7 @@ const QrlSendTransactionForContent = observer(
       data,
       transactionHash,
       isQrlTransfer,
+      chainId,
     }: {
       from: string;
       to?: string;
@@ -165,6 +276,7 @@ const QrlSendTransactionForContent = observer(
       data?: string;
       transactionHash: string;
       isQrlTransfer: boolean;
+      chainId: string;
     }) => {
       try {
         const tokenSymbol = blockchain?.nativeCurrency?.symbol ?? "QRL";
@@ -185,7 +297,8 @@ const QrlSendTransactionForContent = observer(
           effectiveGasPrice: "",
           status: false,
           timestamp: Date.now(),
-          chainId: blockchain?.chainId ?? "",
+          // The chain the transaction was signed for. CIPH-QRLWEXT-1.
+          chainId,
           pendingStatus: "pending",
           data: data ?? undefined,
         };
@@ -259,6 +372,7 @@ const QrlSendTransactionForContent = observer(
       data,
       rawTransactionToSend,
       isQrlTransfer,
+      chainId,
     }: {
       from: string;
       to?: string;
@@ -266,6 +380,7 @@ const QrlSendTransactionForContent = observer(
       data?: string;
       rawTransactionToSend: string;
       isQrlTransfer: boolean;
+      chainId: string;
     }) => {
       const promiEvent = qrlInstance?.sendSignedTransaction(
         rawTransactionToSend,
@@ -299,6 +414,7 @@ const QrlSendTransactionForContent = observer(
         data,
         transactionHash,
         isQrlTransfer,
+        chainId,
       });
 
       promiEvent.then(
@@ -347,98 +463,34 @@ const QrlSendTransactionForContent = observer(
       }
     };
 
-    const deployContractOrInteract = async () => {
-      const request = dAppRequestData?.params?.[0];
+    // One signing path for a transfer, a contract call and a deployment. The
+    // fields are the canonical ones the screen shows; the gas limit and the
+    // fee per gas are the ones of the displayed quote; the chain ID is the
+    // one the service worker authorized the request for, not one the node
+    // reports.
+    const signAndBroadcast = async () => {
+      const request: unknown = dAppRequestData?.params?.[0];
       try {
         refuseUnreadInput(request);
-        const { from, to, data, gas, type, value } = request;
-
-        const isLedgerAccount = ledgerStore.isLedgerAccount(from ?? "");
-
-        const transactionObject: TransactionObject = {
-          from,
-          ...(to && { to }),
-          data,
-          gas,
-          value,
-          nonce: await qrlInstance?.getTransactionCount(from, "pending"),
-          ...(await typeTwoFeeFields(type)),
-        };
-
-        let rawTransactionToSend: string | undefined;
-
-        if (isLedgerAccount) {
-          const chainId = await qrlInstance?.getChainId();
-          const common = Common.custom({ chainId: Number(chainId) });
-
-          const txData: Record<string, unknown> = {
-            nonce: `0x${transactionObject.nonce?.toString(16)}`,
-            maxPriorityFeePerGas: transactionObject.maxPriorityFeePerGas,
-            maxFeePerGas: transactionObject.maxFeePerGas,
-            gasLimit: transactionObject.gas,
-            data: transactionObject.data || "0x",
-            value: transactionObject.value ? `0x${BigInt(transactionObject.value).toString(16)}` : "0x0",
-          };
-
-          if (transactionObject.to) {
-            txData.to = transactionObject.to;
-          }
-
-          rawTransactionToSend = await ledgerStore.signAndSerializeTransaction(from ?? "", txData, common);
-        } else {
-          const seed = await getAccountSeed(from ?? "");
-          const signedTransaction = await qrlInstance?.accounts.signTransaction(
-            transactionObject,
-            seed,
-          );
-          rawTransactionToSend = signedTransaction?.rawTransaction;
+        const parsed = parseDAppTransaction(request);
+        if (!parsed.ok) {
+          throw new Error(parsed.problem);
         }
-
-        if (rawTransactionToSend) {
-          await broadcastAndRespond({
-            from: from ?? "",
-            to,
-            value,
-            data,
-            rawTransactionToSend,
-            isQrlTransfer: false,
-          });
-        } else {
-          throw new Error("Transaction could not be signed");
+        const { to, value, data } = parsed.transaction;
+        // The sender as the request stores it, which is how the grant and
+        // the wallet's own records spell it.
+        const from = senderAsStored(request, parsed.transaction.from);
+        const isTransfer = parsed.kind === DAPP_TRANSACTION_KINDS.QRL_TRANSFER;
+        const quote = await feeQuoteRef.current;
+        if (!quote) {
+          throw new Error("The network fee of the transaction is not known.");
         }
-      } catch (error) {
-        addToResponseData({ error });
-        console.error(
-          transactionType === SEND_TRANSACTION_TYPES.CONTRACT_DEPLOYMENT
-            ? "Contract deployment failed:"
-            : "Contract interaction failed:",
-          error,
-        );
-      }
-    };
-
-    const sendZndTransfer = async () => {
-      const request = dAppRequestData?.params?.[0];
-      try {
-        refuseUnreadInput(request);
-        const { from, to, gas, type, value } = request;
-
-        if (!from) {
+        // Both signers get this chain ID. Without one the software signer
+        // would ask the node for it, so nothing is signed. CIPH-QRLWEXT-1.
+        const chainId = normalizeChainId(dAppRequestData?.authorizedChainId);
+        if (!chainId) {
           throw new Error(
-            "Sender address ('from') is missing for QRL transfer.",
-          );
-        }
-        if (!to) {
-          throw new Error(
-            "Recipient address ('to') is missing for QRL transfer.",
-          );
-        }
-        if (!gas) {
-          throw new Error("Gas limit ('gas') is missing for QRL transfer.");
-        }
-        if (value === undefined || value === null) {
-          throw new Error(
-            "Transfer amount ('value') is missing for QRL transfer.",
+            "The approval request is missing its authorized chain context.",
           );
         }
 
@@ -446,32 +498,42 @@ const QrlSendTransactionForContent = observer(
 
         const transactionObject: TransactionObject = {
           from,
-          to,
-          gas,
+          ...(to && { to }),
+          ...(data && { data }),
+          gas: `0x${quote.gasLimit.toString(16)}`,
           value,
           nonce: await qrlInstance?.getTransactionCount(from, "pending"),
-          ...(await typeTwoFeeFields(type)),
+          type: "0x2",
+          chainId,
+          maxPriorityFeePerGas: quote.maxPriorityFeePerGas,
+          maxFeePerGas: `0x${quote.maxFeePerGas.toString(16)}`,
         };
 
         let rawTransactionToSend: string | undefined;
 
         if (isLedgerAccount) {
-          const chainId = await qrlInstance?.getChainId();
-          const common = Common.custom({ chainId: Number(chainId) });
+          const common = Common.custom({ chainId: Number(BigInt(chainId)) });
 
-          const txData = {
+          const txData: Record<string, unknown> = {
             nonce: `0x${transactionObject.nonce?.toString(16)}`,
             maxPriorityFeePerGas: transactionObject.maxPriorityFeePerGas,
             maxFeePerGas: transactionObject.maxFeePerGas,
             gasLimit: transactionObject.gas,
-            to: transactionObject.to,
-            value: `0x${BigInt(transactionObject.value ?? 0).toString(16)}`,
-            data: "0x",
+            data: transactionObject.data || "0x",
+            value: transactionObject.value,
           };
 
-          rawTransactionToSend = await ledgerStore.signAndSerializeTransaction(from, txData, common);
+          if (transactionObject.to) {
+            txData.to = transactionObject.to;
+          }
+
+          rawTransactionToSend = await ledgerStore.signAndSerializeTransaction(
+            from,
+            txData,
+            common,
+          );
         } else {
-          const seed = await getAccountSeed(from ?? "");
+          const seed = await getAccountSeed(from);
           const signedTransaction = await qrlInstance?.accounts.signTransaction(
             transactionObject,
             seed,
@@ -484,20 +546,50 @@ const QrlSendTransactionForContent = observer(
             from,
             to,
             value,
+            data,
             rawTransactionToSend,
-            isQrlTransfer: true,
+            isQrlTransfer: isTransfer,
+            chainId,
           });
         } else {
-          throw new Error("QRL Transfer transaction could not be signed");
+          throw new Error(
+            isTransfer
+              ? "QRL Transfer transaction could not be signed"
+              : "Transaction could not be signed",
+          );
         }
       } catch (error) {
         addToResponseData({ error });
-        console.error("QRL Transfer failed:", error);
+        console.error("QrlWeb3Wallet: dApp transaction failed:", error);
       }
     };
+
+    // The request can be confirmed once it has been read without a problem
+    // and its maximum fee is on screen.
+    const canConfirm = parsedRequest.ok && feeQuote !== undefined;
     useEffect(() => {
-      setCanProceed(true);
-    }, []);
+      setCanProceed(canConfirm);
+    }, [canConfirm]);
+
+    if (!parsedRequest.ok) {
+      return (
+        <div
+          className="rounded-md border border-destructive p-2 text-sm text-destructive"
+          role="alert"
+        >
+          <div className="font-bold">
+            {t('dapp.sendTransaction.invalidRequest')}
+          </div>
+          <div className="break-words">{parsedRequest.problem}</div>
+        </div>
+      );
+    }
+
+    const maxFee =
+      feeQuote !== undefined
+        ? feeQuote.gasLimit * feeQuote.maxFeePerGas
+        : undefined;
+    const shownGasLimit = feeQuote?.gasLimit ?? requestedGas;
 
     return (
       <Tabs defaultValue="details" className="w-full">
@@ -508,7 +600,7 @@ const QrlSendTransactionForContent = observer(
           >
             {t('dapp.sendTransaction.tabDetails')}
           </TabsTrigger>
-          {transactionType !== SEND_TRANSACTION_TYPES.QRL_TRANSFER && (
+          {!isQrlTransfer && (
             <TabsTrigger
               value="data"
               className="w-full data-[state=active]:text-secondary"
@@ -523,41 +615,89 @@ const QrlSendTransactionForContent = observer(
               <div>{t('dapp.sendTransaction.fromAddress')}</div>
               <div className="w-64 font-bold text-secondary">{`${prefixFrom} ${addressSplitFrom.join(" ")}`}</div>
             </div>
-            {(transactionType === SEND_TRANSACTION_TYPES.CONTRACT_INTERACTION ||
-              transactionType === SEND_TRANSACTION_TYPES.QRL_TRANSFER) && (
+            {transaction?.to && (
               <div className="flex flex-col gap-1">
                 <div>
-                  {transactionType ===
-                  SEND_TRANSACTION_TYPES.CONTRACT_INTERACTION
+                  {isContractInteraction
                     ? t('dapp.sendTransaction.contractAddress')
                     : t('dapp.sendTransaction.toAddress')}
                 </div>
                 <div className="w-64 font-bold text-secondary">{`${prefixTo} ${addressSplitTo.join(" ")}`}</div>
               </div>
             )}
-            {(transactionType === SEND_TRANSACTION_TYPES.QRL_TRANSFER ||
-              value > 0n) && (
-              <div className="flex flex-col gap-1">
-                <div>{t('dapp.sendTransaction.value')}</div>
-                <div className="font-bold text-secondary">
-                  {utils.fromPlanck(value, "quanta")} QRL
-                </div>
+            {/* The value is always shown, zero included: a missing row
+                says nothing about whether QRL leaves the account. */}
+            <div className="flex flex-col gap-1">
+              <div>{t('dapp.sendTransaction.value')}</div>
+              <div className="font-bold text-secondary">
+                {utils.fromPlanck(value, "quanta")} QRL
               </div>
+            </div>
+            {decodedCall && (
+              <DecodedCallNotice
+                decodedCall={decodedCall}
+                contractAddress={transaction?.to ?? ""}
+              />
             )}
             <div className="flex flex-col gap-1">
               <div>{t('dapp.sendTransaction.gasLimit')}</div>
               <div className="font-bold text-secondary">
-                {gasLimit.toString()}
+                {shownGasLimit !== undefined
+                  ? shownGasLimit.toString()
+                  : t('gasFee.estimating')}
               </div>
+              {feeQuote?.isGasCapped && requestedGas !== undefined && (
+                <div className="text-xs text-yellow-600">
+                  {t('dapp.sendTransaction.gasCapped', {
+                    requested: requestedGas.toString(),
+                  })}
+                </div>
+              )}
             </div>
+            <div className="flex flex-col gap-1">
+              <div>{t('dapp.sendTransaction.maxFee')}</div>
+              <div className="font-bold text-secondary">
+                {maxFee !== undefined
+                  ? `${utils.fromPlanck(maxFee, "quanta")} QRL`
+                  : feeQuoteError
+                    ? t('common.unavailable')
+                    : t('gasFee.estimating')}
+              </div>
+              {feeQuoteError && (
+                <div className="break-words text-xs text-destructive" role="alert">
+                  {feeQuoteError}
+                </div>
+              )}
+            </div>
+            {maxFee !== undefined && (
+              <div className="flex flex-col gap-1">
+                <div>{t('dapp.sendTransaction.maxTotal')}</div>
+                <div className="font-bold text-secondary">
+                  {utils.fromPlanck(value + maxFee, "quanta")} QRL
+                </div>
+              </div>
+            )}
           </div>
         </TabsContent>
-        {transactionType !== SEND_TRANSACTION_TYPES.QRL_TRANSFER && (
+        {!isQrlTransfer && (
           <TabsContent value="data" className="rounded-md p-2">
             <div className="flex flex-col gap-1">
-              <div>{t('dapp.sendTransaction.data')}</div>
+              <div>
+                {t('dapp.sendTransaction.data')}{" "}
+                <span className="text-xs opacity-80">
+                  {t('dapp.sendTransaction.dataBytes', {
+                    count: callDataByteLength(data),
+                  })}
+                </span>
+              </div>
               <div className="flex gap-2">
-                <div className="max-h-[8rem] w-full overflow-hidden break-words font-bold text-secondary">
+                {/* All of the call data can be read: the box scrolls, it
+                    does not cut off. */}
+                <div
+                  className="max-h-[8rem] w-full overflow-y-auto break-all font-bold text-secondary"
+                  tabIndex={0}
+                  aria-label={t('dapp.sendTransaction.data')}
+                >
                   {data}
                 </div>
                 <Tooltip delayDuration={0}>

@@ -37,4 +37,13 @@ describe("ChainConnectivity", () => {
     expect(screen.getByText("Mocked Active Chain")).toBeInTheDocument();
     expect(screen.getByText("Mocked Other Chains")).toBeInTheDocument();
   });
+
+  it("should link to the list of every connected site (CIPH-QRLWEXT-26)", () => {
+    renderComponent();
+
+    expect(screen.getByRole("link", { name: "Connected sites" })).toHaveAttribute(
+      "href",
+      "/connected-sites",
+    );
+  });
 });

@@ -1,11 +1,9 @@
 import { JsonRpcMiddleware } from "@theqrl/qrl-wallet-provider/json-rpc-engine";
 import { providerErrors } from "@theqrl/qrl-wallet-provider/rpc-errors";
 import { Json, JsonRpcRequest } from "@theqrl/qrl-wallet-provider/utils";
-import browser from "webextension-polyfill";
 import { UNRESTRICTED_METHODS } from "../constants/requestConstants";
-import { EXTENSION_MESSAGES } from "../constants/streamConstants";
 import { checkUrlOriginHasBeenConnected } from "../utils/restrictedMethodsMiddlewareUtils";
-import type { ExtendedSenderData } from "./appendSenderDataMiddleware";
+import { getUnrestrictedMethodResult } from "../utils/unrestrictedMethodHandler";
 
 const QRL_WALLET_DAPP_CONNECTION_REQUIRED_METHODS: string[] = [
   UNRESTRICTED_METHODS.QRL_ACCOUNTS,
@@ -25,23 +23,6 @@ const checkRequestCanProceed = async (req: JsonRpcRequest<JsonRpcRequest>) => {
     canProceed: true,
     proceedError: providerErrors.unsupportedMethod(),
   };
-};
-
-const getUnrestrictedMethodResult = async (
-  req: JsonRpcRequest<JsonRpcRequest>,
-) => {
-  // typescript-eslint misreads this cast as a no-op; it adds frameId, which
-  // the upstream senderData type lacks.
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-  const sender = req.senderData as ExtendedSenderData | undefined;
-  if (sender?.tabId === undefined) {
-    throw new Error("The wallet could not identify the requesting tab.");
-  }
-  return await browser.tabs.sendMessage(
-    sender.tabId,
-    { name: EXTENSION_MESSAGES.UNRESTRICTED_METHOD_CALLS, data: req },
-    { frameId: sender.frameId ?? 0 },
-  );
 };
 
 type UnrestrictedMethodValue =
@@ -66,7 +47,11 @@ export const unrestrictedMethodsMiddleware: JsonRpcMiddleware<
     }
 
     try {
-      res.result = await getUnrestrictedMethodResult(req);
+      // Answered here, in the service worker: the node is called and the
+      // grant store is read from this context, and the result returns over
+      // the port of the request. The content script only relays messages and
+      // has no access to storage. CIPH-QRLWEXT-11.
+      res.result = (await getUnrestrictedMethodResult(req)) as Json;
     } catch (error: unknown) {
       res.error = providerErrors.unsupportedMethod({
         message: error instanceof Error ? error.message : String(error),

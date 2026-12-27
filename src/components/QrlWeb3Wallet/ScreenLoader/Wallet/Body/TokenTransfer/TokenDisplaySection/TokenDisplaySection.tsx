@@ -1,3 +1,4 @@
+import { toSafeImageUrl } from "@/utilities/remoteUrlUtil";
 import { getRandomTailwindTextColor } from "@/utilities/stylingUtil";
 import { FileBox } from "lucide-react";
 
@@ -12,10 +13,18 @@ const TokenDisplaySection = ({
   tokenSymbol,
   tokenName,
 }: TokenDisplaySectionProps) => {
+  // The image URL of a watched token can come from a dApp. CIPH-QRLWEXT-18.
+  const safeTokenImage = toSafeImageUrl(tokenImage, {
+    allowBundledAsset: true,
+  });
   return (
     <div className="flex gap-6">
-      {tokenImage ? (
-        <img className="h-16 w-16" src={tokenImage} />
+      {safeTokenImage ? (
+        <img
+          className="h-16 w-16"
+          src={safeTokenImage}
+          referrerPolicy="no-referrer"
+        />
       ) : (
         <FileBox
           className={`shrink-0 ${getRandomTailwindTextColor(tokenSymbol)}`}

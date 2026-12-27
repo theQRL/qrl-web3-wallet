@@ -32,7 +32,7 @@ const createFormSchema = (t: TFunction) =>
   });
 
 const LockPasswordCheck = observer(() => {
-  const { lockStore } = useStore();
+  const { lockStore, qrlStore } = useStore();
   const { unlock } = lockStore;
   const { t } = useTranslation();
   const FormSchema = createFormSchema(t);
@@ -65,6 +65,21 @@ const LockPasswordCheck = observer(() => {
         setError("password", {
           message: t("lock.unlock.errorIncorrect"),
         });
+      } else if (qrlStore.qrlAccounts.accounts.length === 0) {
+        // This window read the account list before the unlock and found
+        // none. The service worker writes a missing list again when it
+        // takes the keys (a first run that was interrupted), so the list
+        // is read again. Best effort: the wallet is unlocked either way.
+        // CIPH-QRLWEXT-32.
+        try {
+          await qrlStore.fetchAccounts();
+          await qrlStore.validateActiveAccount();
+        } catch (error) {
+          console.warn(
+            "QrlWeb3Wallet: the account list could not be read after unlocking",
+            error,
+          );
+        }
       }
     } catch (error) {
       const message =

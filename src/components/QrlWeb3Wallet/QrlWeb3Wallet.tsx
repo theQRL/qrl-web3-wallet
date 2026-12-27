@@ -1,5 +1,6 @@
 import RouteMonitor from "@/components/QrlWeb3Wallet/RouteMonitor/RouteMonitor";
 import ScreenLoader from "@/components/QrlWeb3Wallet/ScreenLoader/ScreenLoader";
+import UpdateNotice from "@/components/QrlWeb3Wallet/UpdateNotice/UpdateNotice";
 import { TooltipProvider } from "../UI/Tooltip";
 import { observer } from "mobx-react-lite";
 import { useStore } from "@/stores/store";
@@ -31,6 +32,7 @@ const QrlWeb3Wallet = observer(() => {
     <div className={qrlWalletBodyClasses({ mode })}>
       <RouteMonitor />
       <TooltipProvider>
+        <UpdateNotice />
         <ScreenLoader />
       </TooltipProvider>
     </div>

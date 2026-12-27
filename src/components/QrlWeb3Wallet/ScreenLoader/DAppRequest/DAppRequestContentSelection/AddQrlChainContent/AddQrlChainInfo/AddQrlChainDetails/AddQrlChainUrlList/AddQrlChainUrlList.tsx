@@ -9,7 +9,7 @@ const AddQrlChainUrlList = ({ title, urlList }: AddQrlChainUrlListProps) => {
       <div className="flex flex-col gap-1">
         <div>{title}</div>
         {urlList.map((url, index) => (
-          <div key={url} className="font-bold text-secondary">
+          <div key={url} className="break-all font-bold text-secondary">
             {index + 1}. {url}
           </div>
         ))}

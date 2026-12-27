@@ -33,6 +33,12 @@ const createContactFormSchema = (existingAddresses: string[]) =>
       message: "Address is invalid",
       path: ["address"],
     })
+    // Nobody holds the key of the zero address: a contact for it would only
+    // be a way to lose funds.
+    .refine((fields) => !AddressUtil.isZeroAddress(fields.address), {
+      message: "The zero address cannot be saved as a contact",
+      path: ["address"],
+    })
     .refine(
       (fields) =>
         !existingAddresses.some(

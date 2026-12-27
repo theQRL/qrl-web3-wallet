@@ -1,11 +1,18 @@
-import { mockedStore } from "@/__mocks__/mockedStore";
+import { mockedStoreWithFees as mockedStore } from "@/components/QrlWeb3Wallet/ScreenLoader/Wallet/Body/TokenTransfer/__mocks__/mockedStoreWithFees";
+import { QRL_BLOCK_EXPLORER_URL } from "@/configuration/qrlBlockchainConfig";
 import { StoreProvider } from "@/stores/store";
 import type { TransactionHistoryEntry } from "@/types/transactionHistory";
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import TransactionDetail from "./TransactionDetail";
+import TransactionDetail, { getExplorerTxUrl } from "./TransactionDetail";
 
 vi.mock("webextension-polyfill", () => ({
   __esModule: true,
@@ -40,7 +47,8 @@ const sampleTransaction: TransactionHistoryEntry = {
   effectiveGasPrice: "1000000000",
   status: true,
   timestamp: 1700000000000,
-  chainId: "0x1",
+  // The chain the mocked store is connected to.
+  chainId: "0x7e7e",
 };
 
 const pendingTransaction: TransactionHistoryEntry = {
@@ -56,7 +64,10 @@ const pendingTransaction: TransactionHistoryEntry = {
 };
 
 describe("TransactionDetail", () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
 
   const renderComponent = (
     transaction?: TransactionHistoryEntry,
@@ -402,9 +413,22 @@ describe("TransactionDetail", () => {
     expect(mockSendRaw).not.toHaveBeenCalled();
   });
 
+  const confirmInDialog = async (name: "Speed Up" | "Cancel Transaction") => {
+    const dialog = await screen.findByRole("alertdialog");
+    const confirm = within(dialog).getByRole("button", { name });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    await userEvent.click(confirm);
+  };
+
+  const statusUpdates = (updateTransaction: Mock<any>, hash: string) =>
+    updateTransaction.mock.calls
+      .filter(([, transactionHash]) => transactionHash === hash)
+      .map(([, , updates]) => updates as Record<string, unknown>);
+
   it("should handle successful replacement flow", async () => {
     const mockUpdateTransaction = vi.fn<any>().mockResolvedValue(undefined);
     const mockAddTransaction = vi.fn<any>().mockResolvedValue(undefined);
+    let mined: (receipt: unknown) => void = () => {};
 
     const store = mockedStore({
       qrlStore: {
@@ -413,12 +437,10 @@ describe("TransactionDetail", () => {
           rawTransaction: "0xraw123",
           error: "",
         }),
-        sendRawTransaction: async () => ({
-          status: BigInt(1),
-          blockNumber: BigInt(200),
-          gasUsed: BigInt(21000),
-          effectiveGasPrice: BigInt(2000000000),
-        } as any),
+        sendRawTransaction: () =>
+          new Promise((resolve) => {
+            mined = resolve;
+          }) as any,
       },
       transactionHistoryStore: {
         updateTransaction: mockUpdateTransaction,
@@ -429,26 +451,416 @@ describe("TransactionDetail", () => {
     renderComponent(pendingTransaction, store);
 
     await userEvent.click(screen.getByText("Speed Up"));
-    await waitFor(() => {
-      expect(screen.getByText("Speed Up Transaction")).toBeInTheDocument();
-    });
+    await confirmInDialog("Speed Up");
 
-    const dialogButtons = screen.getAllByText("Speed Up");
-    await userEvent.click(dialogButtons[dialogButtons.length - 1]);
+    // Broadcast, not mined: the original names its replacement and keeps
+    // its status. No final status is written yet (CIPH-QRLWEXT-7).
+    await waitFor(() => { expect(mockAddTransaction).toHaveBeenCalled(); });
+    expect(
+      statusUpdates(mockUpdateTransaction, pendingTransaction.transactionHash),
+    ).toEqual([
+      {
+        replacementTransactionHash: "0xnewtx123",
+        replacedByAction: "speed-up",
+        errorMessage: undefined,
+      },
+    ]);
+
+    // The replacement's receipt decides.
+    mined({
+      status: BigInt(1),
+      blockNumber: BigInt(200),
+      gasUsed: BigInt(21000),
+      effectiveGasPrice: BigInt(2000000000),
+    });
 
     await waitFor(() => {
       expect(mockUpdateTransaction).toHaveBeenCalledWith(
         pendingTransaction.from,
         pendingTransaction.transactionHash,
-        expect.objectContaining({
-          pendingStatus: "replaced",
-          replacementTransactionHash: "0xnewtx123",
-          replacedByAction: "speed-up",
-        }),
+        { pendingStatus: "replaced", errorMessage: undefined },
       );
     });
+    await waitFor(() => {
+      expect(mockUpdateTransaction).toHaveBeenCalledWith(
+        pendingTransaction.from,
+        "0xnewtx123",
+        expect.objectContaining({ pendingStatus: "confirmed", status: true }),
+      );
+    });
+  });
 
-    expect(mockAddTransaction).toHaveBeenCalled();
+  it("never marks a transaction cancelled when the cancel is not accepted (CIPH-QRLWEXT-7)", async () => {
+    const mockUpdateTransaction = vi.fn<any>().mockResolvedValue(undefined);
+    const mockAddTransaction = vi.fn<any>().mockResolvedValue(undefined);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const store = mockedStore({
+      qrlStore: {
+        signAndSendReplacementTransaction: async () => ({
+          transactionHash: "0xcanceltx",
+          rawTransaction: "0xrawcancel",
+          error: "",
+        }),
+        // The original was mined in the meantime.
+        sendRawTransaction: async () => {
+          throw new Error("nonce too low");
+        },
+      },
+      transactionHistoryStore: {
+        updateTransaction: mockUpdateTransaction,
+        addTransaction: mockAddTransaction,
+      },
+    });
+
+    renderComponent(pendingTransaction, store);
+
+    await userEvent.click(screen.getByText("Cancel"));
+    await confirmInDialog("Cancel Transaction");
+
+    await waitFor(() => {
+      expect(mockUpdateTransaction).toHaveBeenCalledWith(
+        pendingTransaction.from,
+        pendingTransaction.transactionHash,
+        { errorMessage: "nonce too low" },
+      );
+    });
+    const updates = statusUpdates(
+      mockUpdateTransaction,
+      pendingTransaction.transactionHash,
+    );
+    expect(updates).toEqual([
+      {
+        replacementTransactionHash: "0xcanceltx",
+        replacedByAction: "cancel",
+        errorMessage: undefined,
+      },
+      { errorMessage: "nonce too low" },
+    ]);
+    expect(updates.some((update) => "pendingStatus" in update)).toBe(false);
+    // The self-send of a cancel is not a history entry.
+    expect(mockAddTransaction).not.toHaveBeenCalled();
+  });
+
+  it("marks a transaction cancelled only from the cancel's receipt (CIPH-QRLWEXT-7)", async () => {
+    const mockUpdateTransaction = vi.fn<any>().mockResolvedValue(undefined);
+    let mined: (receipt: unknown) => void = () => {};
+    const store = mockedStore({
+      qrlStore: {
+        signAndSendReplacementTransaction: async () => ({
+          transactionHash: "0xcanceltx",
+          rawTransaction: "0xrawcancel",
+          error: "",
+        }),
+        sendRawTransaction: () =>
+          new Promise((resolve) => {
+            mined = resolve;
+          }) as any,
+      },
+      transactionHistoryStore: { updateTransaction: mockUpdateTransaction },
+    });
+
+    renderComponent(pendingTransaction, store);
+
+    await userEvent.click(screen.getByText("Cancel"));
+    await confirmInDialog("Cancel Transaction");
+
+    await waitFor(() => { expect(mockUpdateTransaction).toHaveBeenCalledTimes(1); });
+    expect(mockUpdateTransaction.mock.calls[0][2]).not.toHaveProperty(
+      "pendingStatus",
+    );
+
+    mined({ status: BigInt(1), blockNumber: BigInt(201) });
+
+    await waitFor(() => {
+      expect(mockUpdateTransaction).toHaveBeenCalledWith(
+        pendingTransaction.from,
+        pendingTransaction.transactionHash,
+        { pendingStatus: "cancelled", errorMessage: undefined },
+      );
+    });
+  });
+
+  it("records a speed-up that was not accepted on both entries (CIPH-QRLWEXT-7)", async () => {
+    const mockUpdateTransaction = vi.fn<any>().mockResolvedValue(undefined);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const store = mockedStore({
+      qrlStore: {
+        signAndSendReplacementTransaction: async () => ({
+          transactionHash: "0xnewtx123",
+          rawTransaction: "0xraw123",
+          error: "",
+        }),
+        sendRawTransaction: async () => {
+          throw new Error("replacement transaction underpriced");
+        },
+      },
+      transactionHistoryStore: { updateTransaction: mockUpdateTransaction },
+    });
+
+    renderComponent(pendingTransaction, store);
+
+    await userEvent.click(screen.getByText("Speed Up"));
+    await confirmInDialog("Speed Up");
+
+    await waitFor(() => {
+      expect(mockUpdateTransaction).toHaveBeenCalledWith(
+        pendingTransaction.from,
+        "0xnewtx123",
+        {
+          pendingStatus: "failed",
+          status: false,
+          errorMessage: "replacement transaction underpriced",
+        },
+      );
+    });
+    expect(
+      statusUpdates(
+        mockUpdateTransaction,
+        pendingTransaction.transactionHash,
+      ).some((update) => "pendingStatus" in update),
+    ).toBe(false);
+  });
+
+  it("shows the fee of the replacement quote and signs exactly that quote (CIPH-QRLWEXT-30)", async () => {
+    const quote = {
+      gasLimit: 21000,
+      maxFeePerGas: 220_000_000_000n,
+      maxPriorityFeePerGas: 110_000_000_000n,
+    };
+    const getReplacementFeeQuote = vi.fn(async () => quote);
+    const mockSign = vi.fn<any>().mockResolvedValue({
+      transactionHash: "0xnewtx123",
+      rawTransaction: "0xraw123",
+      error: "",
+    });
+    const store = mockedStore({
+      qrlStore: {
+        getReplacementFeeQuote,
+        signAndSendReplacementTransaction: mockSign,
+        sendRawTransaction: () => new Promise(() => {}) as any,
+      },
+    });
+
+    renderComponent(pendingTransaction, store);
+
+    await userEvent.click(screen.getByText("Speed Up"));
+    // 21000 * 220 shor: the most the signature lets the replacement spend.
+    expect(await screen.findByText("0.00462 QRL")).toBeInTheDocument();
+    expect(getReplacementFeeQuote).toHaveBeenCalledWith(
+      pendingTransaction,
+      "speed-up",
+      { tier: "aggressive" },
+    );
+    await confirmInDialog("Speed Up");
+
+    await waitFor(() => { expect(mockSign).toHaveBeenCalled(); });
+    expect(mockSign).toHaveBeenCalledWith(
+      pendingTransaction,
+      "speed-up",
+      expect.any(String),
+      { tier: "aggressive" },
+      { feeQuote: quote, confirmedMaxFee: 21000n * 220_000_000_000n },
+    );
+  });
+
+  it("signs nothing while the replacement fee could not be estimated (CIPH-QRLWEXT-30)", async () => {
+    const mockSign = vi.fn<any>();
+    const store = mockedStore({
+      qrlStore: {
+        getReplacementFeeQuote: async () => {
+          throw new Error("RPC request failed");
+        },
+        signAndSendReplacementTransaction: mockSign,
+      },
+    });
+
+    renderComponent(pendingTransaction, store);
+
+    await userEvent.click(screen.getByText("Speed Up"));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("Estimating...")).toBeInTheDocument();
+    const confirm = within(dialog).getByRole("button", { name: "Speed Up" });
+    expect(confirm).toBeDisabled();
+    await userEvent.click(confirm);
+    expect(mockSign).not.toHaveBeenCalled();
+  });
+
+  it("warns in the dialog when the replacement fee is above the bound (CIPH-QRLWEXT-3)", async () => {
+    const store = mockedStore({
+      qrlStore: {
+        getReplacementFeeQuote: async () => ({
+          gasLimit: 21000,
+          maxFeePerGas: 6n * 10n ** 16n,
+          maxPriorityFeePerGas: 6n * 10n ** 16n,
+        }),
+      },
+    });
+
+    renderComponent(pendingTransaction, store);
+
+    await userEvent.click(screen.getByText("Cancel"));
+    expect(await screen.findByText("1260.0 QRL")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "This gas fee is unusually high. Confirm only if you intend to pay it.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("shows a replacement that is still undecided as such, without the buttons (CIPH-QRLWEXT-7)", () => {
+    renderComponent({
+      ...pendingTransaction,
+      replacementTransactionHash: "0xcanceltx",
+      replacedByAction: "cancel",
+    });
+
+    expect(screen.getByText("Replacement pending")).toBeInTheDocument();
+    expect(screen.queryByText("Cancelled")).not.toBeInTheDocument();
+    expect(
+      screen.getByText("Cancellation sent as (awaiting confirmation)"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("0xcanceltx")).toBeInTheDocument();
+    expect(screen.queryByText("Speed Up")).not.toBeInTheDocument();
+    expect(screen.queryByText("Cancel")).not.toBeInTheDocument();
+  });
+
+  it("shows a cancel that was not accepted, and offers the buttons again (CIPH-QRLWEXT-7)", () => {
+    renderComponent({
+      ...pendingTransaction,
+      replacementTransactionHash: "0xcanceltx",
+      replacedByAction: "cancel",
+      errorMessage: "nonce too low",
+    });
+
+    expect(
+      screen.getByText("Pending (replacement not accepted)"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "The cancellation was not accepted by the network. The original transaction is still pending and may still be confirmed.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("nonce too low")).toBeInTheDocument();
+    expect(screen.getByText("Speed Up")).toBeInTheDocument();
+    expect(screen.getByText("Cancel")).toBeInTheDocument();
+  });
+
+  it("offers no replacement for an entry of another chain than the active one (CIPH-QRLWEXT-20)", () => {
+    renderComponent({ ...pendingTransaction, chainId: "0x1" });
+
+    expect(screen.getByText("Pending")).toBeInTheDocument();
+    expect(screen.queryByText("Speed Up")).not.toBeInTheDocument();
+    expect(screen.queryByText("Cancel")).not.toBeInTheDocument();
+  });
+
+  describe("block explorer link (CIPH-QRLWEXT-39)", () => {
+    const transaction = { transactionHash: "0xabc123", chainId: "0x7e7e" };
+
+    it("uses the built-in explorer for a built-in chain", () => {
+      expect(
+        getExplorerTxUrl({ chainId: "0x7e7e", isCustomChain: false }, transaction),
+      ).toBe("https://explorer.theqrl.org/tx/abc123");
+    });
+
+    it("uses the explorer the built-in chain's record names", () => {
+      expect(
+        getExplorerTxUrl(
+          {
+            chainId: "0x7e7e",
+            isCustomChain: false,
+            defaultBlockExplorerUrl: "https://testnet-explorer.example.org/",
+          },
+          transaction,
+        ),
+      ).toBe("https://testnet-explorer.example.org/tx/abc123");
+    });
+
+    it.each([[""], ["not a url"], ["http://explorer.example.org"]])(
+      "falls back to the configured explorer for a built-in chain whose explorer is %j",
+      (defaultBlockExplorerUrl) => {
+        expect(
+          getExplorerTxUrl(
+            { chainId: "0x7e7e", isCustomChain: false, defaultBlockExplorerUrl },
+            transaction,
+          ),
+        ).toBe(`${QRL_BLOCK_EXPLORER_URL}/tx/abc123`);
+      },
+    );
+
+    it("uses the explorer a custom chain names", () => {
+      expect(
+        getExplorerTxUrl(
+          {
+            chainId: "0x7e7e",
+            isCustomChain: true,
+            defaultBlockExplorerUrl: "https://scan.example.org/base/",
+          },
+          transaction,
+        ),
+      ).toBe("https://scan.example.org/base/tx/0xabc123");
+    });
+
+    it.each([[""], ["not a url"], ["http://scan.example.org"], ["javascript:alert(1)"], ["https://user:pw@scan.example.org"]])(
+      "has no link for a custom chain whose explorer is %j",
+      (defaultBlockExplorerUrl) => {
+        expect(
+          getExplorerTxUrl(
+            { chainId: "0x7e7e", isCustomChain: true, defaultBlockExplorerUrl },
+            transaction,
+          ),
+        ).toBe("");
+      },
+    );
+
+    it("has no link for an entry of another chain than the active one", () => {
+      expect(
+        getExplorerTxUrl({ chainId: "0x1", isCustomChain: false }, transaction),
+      ).toBe("");
+    });
+
+    it("hides the button for a custom chain without an explorer", () => {
+      renderComponent(
+        sampleTransaction,
+        mockedStore({
+          qrlStore: {
+            qrlConnection: {
+              blockchain: {
+                isCustomChain: true,
+                defaultBlockExplorerUrl: "",
+              },
+            },
+          },
+        }),
+      );
+
+      expect(
+        screen.queryByText("View on Block Explorer"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("opens a custom chain's transaction on that chain's explorer", async () => {
+      const browser = (await import("webextension-polyfill")).default;
+      (browser.tabs.create as Mock<any>).mockClear();
+      renderComponent(
+        sampleTransaction,
+        mockedStore({
+          qrlStore: {
+            qrlConnection: {
+              blockchain: {
+                isCustomChain: true,
+                defaultBlockExplorerUrl: "https://scan.example.org",
+              },
+            },
+          },
+        }),
+      );
+
+      await userEvent.click(screen.getByText("View on Block Explorer"));
+
+      expect(browser.tabs.create).toHaveBeenCalledWith({
+        url: "https://scan.example.org/tx/0xabc123def456",
+      });
+    });
   });
 
   it("should keep the call data, value, gas limit and new fees in the replacement entry", async () => {

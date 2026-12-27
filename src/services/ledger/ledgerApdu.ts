@@ -71,20 +71,21 @@ const QRL_ADDRESS_RESPONSE_LENGTH = 1 + QRL_ADDRESS_BYTES;
  * [00 00 00 00] - 0 (not hardened)
  * [00 00 00 00] - 0 (not hardened)
  *
+ * ACCEPTED PATHS:
+ * Only the canonical QRL path this wallet generates is accepted:
+ * m/44'/238'/0'/0/{index}, where index is a decimal number without leading
+ * zeros in the unhardened range 0..2^31-1. Another coin type, an unhardened
+ * purpose, a missing "m/" prefix, trailing text ("1junk"), exponent or hex
+ * notation ("1e9", "0x10") are all refused. The only source of a path other
+ * than getDerivationPath() is a stored record, which is not trusted.
+ * See CIPH-QRLWEXT-35.
+ *
  * @param path - BIP-44 path, e.g., "m/44'/238'/0'/0/0"
- * @throws Error if path has invalid format
+ * @throws Error if path is not a canonical QRL path
  * @returns Buffer of 21 bytes
  */
 export function packDerivationPath(path: string): Buffer {
-  // Remove "m/" prefix and split into components
-  const parts = path.replace("m/", "").split("/");
-
-  if (parts.length !== 5) {
-    throw new Error(
-      `Invalid derivation path: expected 5 components, got ${parts.length}. ` +
-        `Valid format: m/44'/238'/0'/0/0`
-    );
-  }
+  const addressIndex = getDerivationPathIndex(path);
 
   // Allocate buffer: 1 byte (count) + 5 * 4 bytes (components) = 21 bytes
   const buffer = Buffer.alloc(21);
@@ -92,35 +93,75 @@ export function packDerivationPath(path: string): Buffer {
   // First byte: number of components (always 5 for BIP-44)
   buffer.writeUInt8(5, 0);
 
-  // Write each component as big-endian uint32
-  parts.forEach((part, index) => {
-    // Remove apostrophe and parse number
-    const isHardened = part.endsWith("'");
-    let value = parseInt(part.replace("'", ""), 10);
-
-    if (isNaN(value)) {
-      throw new Error(`Invalid path component: ${part}`);
-    }
-
-    // Add hardened offset if path ends with apostrophe
-    if (isHardened) {
-      value += LEDGER_CONFIG.HARDENED_OFFSET; // 0x80000000
-    }
-
-    // Write as big-endian (most significant byte first)
+  // Components as big-endian uint32 (most significant byte first). The first
+  // three are hardened: they have 0x80000000 added.
+  const components = [
+    LEDGER_CONFIG.HARDENED_OFFSET + 44,
+    LEDGER_CONFIG.HARDENED_OFFSET + LEDGER_CONFIG.COIN_TYPE,
+    LEDGER_CONFIG.HARDENED_OFFSET,
+    0,
+    addressIndex,
+  ];
+  components.forEach((value, index) => {
     buffer.writeUInt32BE(value, 1 + index * 4);
   });
 
   return buffer;
 }
 
+/** Highest address index of an unhardened path component (2^31 - 1). */
+export const MAX_DERIVATION_INDEX = LEDGER_CONFIG.HARDENED_OFFSET - 1;
+
+/**
+ * The one path shape the wallet generates and accepts. The index is captured;
+ * its range is checked separately, because ten digits can exceed 2^31-1.
+ */
+const CANONICAL_DERIVATION_PATH = new RegExp(
+  `^m/44'/${LEDGER_CONFIG.COIN_TYPE}'/0'/0/(0|[1-9]\\d{0,9})$`
+);
+
+/**
+ * Returns the address index of a canonical QRL derivation path.
+ *
+ * @param path - BIP-44 path, e.g., "m/44'/238'/0'/0/7"
+ * @throws Error if the path is not canonical (see packDerivationPath)
+ * @returns The address index (7 for the example above)
+ */
+export function getDerivationPathIndex(path: unknown): number {
+  const match =
+    typeof path === "string" ? CANONICAL_DERIVATION_PATH.exec(path) : null;
+  const index = match ? Number(match[1]) : NaN;
+  if (!Number.isSafeInteger(index) || index > MAX_DERIVATION_INDEX) {
+    throw new Error(
+      `Invalid derivation path. Valid format: m/44'/${LEDGER_CONFIG.COIN_TYPE}'/0'/0/{index}`
+    );
+  }
+  return index;
+}
+
+/**
+ * Whether a value is a canonical QRL derivation path.
+ */
+export function isCanonicalDerivationPath(path: unknown): path is string {
+  try {
+    getDerivationPathIndex(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Generates derivation path for given index.
  *
  * @param index - Address index (0, 1, 2, ...)
+ * @throws Error if the index is not an integer in 0..2^31-1
  * @returns Full BIP-44 path
  */
 export function getDerivationPath(index: number): string {
+  if (!Number.isInteger(index) || index < 0 || index > MAX_DERIVATION_INDEX) {
+    throw new Error(`Invalid derivation index: ${String(index)}`);
+  }
   return `m/44'/${LEDGER_CONFIG.COIN_TYPE}'/0'/0/${index}`;
 }
 

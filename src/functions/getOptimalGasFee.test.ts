@@ -57,4 +57,40 @@ describe("getOptimalGasFee", () => {
 
     expect(getOptimalGasFee(gas, "PQR")).toBe(zndGas);
   });
+
+  it("should keep the whole part of a fee and four digits of its fraction", () => {
+    expect(getOptimalGasFee("123.456789")).toBe("123.4567 QRL");
+    expect(getOptimalGasFee("5")).toBe("5.0 QRL");
+    expect(getOptimalGasFee("1260.00021")).toBe("1260.00021 QRL");
+  });
+
+  it("should print a fee of 1e21 and more in full, without an exponent", () => {
+    expect(getOptimalGasFee("1e21")).toBe("1000000000000000000000.0 QRL");
+    expect(getOptimalGasFee("1e+30")).toBe(
+      "1000000000000000000000000000000.0 QRL",
+    );
+    expect(getOptimalGasFee("1000000000000000000000.5")).toBe(
+      "1000000000000000000000.5 QRL",
+    );
+  });
+
+  it("should not round a fee with more digits than a double holds", () => {
+    expect(getOptimalGasFee("123456789012345678.123456789")).toBe(
+      "123456789012345678.1234 QRL",
+    );
+  });
+
+  it("should print a fee below the 16th decimal place", () => {
+    expect(getOptimalGasFee("0.000000000000000001")).toBe(
+      "0.000000000000000001 QRL",
+    );
+    expect(getOptimalGasFee("1e-18")).toBe("0.000000000000000001 QRL");
+  });
+
+  it.each(["Infinity", "-Infinity", "NaN", "abc"])(
+    "should print a placeholder, not part of the word, for %s",
+    (gas) => {
+      expect(getOptimalGasFee(gas)).toBe("— QRL");
+    },
+  );
 });

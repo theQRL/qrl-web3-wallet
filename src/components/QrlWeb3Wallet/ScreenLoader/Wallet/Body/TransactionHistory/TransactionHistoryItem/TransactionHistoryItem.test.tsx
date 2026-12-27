@@ -243,4 +243,41 @@ describe("TransactionHistoryItem", () => {
 
     expect(screen.queryByText(/≈/)).not.toBeInTheDocument();
   });
+
+  it("should show a transaction whose cancel is undecided as replacement pending, not cancelled", () => {
+    renderComponent(
+      makeSampleEntry({
+        status: false,
+        pendingStatus: "pending",
+        nonce: 3,
+        replacementTransactionHash: "0xcancel",
+        replacedByAction: "cancel",
+      }),
+    );
+
+    expect(screen.getByText("Replacement pending")).toBeInTheDocument();
+    expect(screen.queryByText("Cancelled")).not.toBeInTheDocument();
+    // Nothing more to replace until a receipt decides.
+    expect(screen.queryByText("Speed Up")).not.toBeInTheDocument();
+    expect(screen.queryByText("Cancel")).not.toBeInTheDocument();
+  });
+
+  it("should show that a replacement was not accepted and offer the actions again", () => {
+    renderComponent(
+      makeSampleEntry({
+        status: false,
+        pendingStatus: "pending",
+        nonce: 3,
+        replacementTransactionHash: "0xcancel",
+        replacedByAction: "cancel",
+        errorMessage: "nonce too low",
+      }),
+    );
+
+    expect(
+      screen.getByText("Pending (replacement not accepted)"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Speed Up")).toBeInTheDocument();
+    expect(screen.getByText("Cancel")).toBeInTheDocument();
+  });
 });

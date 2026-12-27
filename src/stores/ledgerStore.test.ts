@@ -17,11 +17,22 @@ describe("LedgerStore", () => {
   const mockVerifyAddress = vi.fn<any>();
   const mockSignTransaction = vi.fn<any>();
 
-  // Storage mocks
+  const mockServiceIsConnected = vi.fn<any>();
+  // The key-to-address check. The fixtures are not real ML-DSA-87 keys: a
+  // key belongs to an address here when it is `pk:<address in lower case>`.
+  const pk = (address: string) => `pk:${address.toLowerCase()}`;
+  const mockPublicKeyMatchesAddress = vi.fn<any>();
+  const mockCommonCustom = vi.fn<any>();
+  const mockGetActiveBlockChain = vi.fn<any>();
+
+  // Storage mocks. The Ledger account list is held here as storage holds
+  // it: what the store writes is what the next read returns.
+  let storedLedgerAccounts: LedgerAccount[] = [];
   const mockGetLedgerAccounts = vi.fn<any>();
   const mockSetLedgerAccounts = vi.fn<any>();
   const mockAddLedgerAccountToAllAccounts = vi.fn<any>();
   const mockRemoveLedgerAccountFromAllAccounts = vi.fn<any>();
+  const mockRemoveAccountFromAllGrants = vi.fn<any>();
 
   // FeeMarketEIP1559Transaction mocks
   const mockSerialize = vi.fn<any>();
@@ -46,14 +57,14 @@ describe("LedgerStore", () => {
   const mockAccounts: LedgerAccount[] = [
     {
       address: "Q00000000000000000000000000000000000000000000000000000000123456789012345678901234567890123456789000000000000000000000000000000000",
-      derivationPath: "m/44'/238'/0'/0'/0'",
-      publicKey: "0xpublickey1",
+      derivationPath: "m/44'/238'/0'/0/0",
+      publicKey: "pk:q00000000000000000000000000000000000000000000000000000000123456789012345678901234567890123456789000000000000000000000000000000000",
       index: 0,
     },
     {
       address: "Q00000000000000000000000000000000000000000000000000000000098765432109876543210987654321098765432100000000000000000000000000000000",
-      derivationPath: "m/44'/238'/0'/0'/1'",
-      publicKey: "0xpublickey2",
+      derivationPath: "m/44'/238'/0'/0/1",
+      publicKey: "pk:q00000000000000000000000000000000000000000000000000000000098765432109876543210987654321098765432100000000000000000000000000000000",
       index: 1,
     },
   ];
@@ -64,8 +75,26 @@ describe("LedgerStore", () => {
     vi.resetModules();
 
     // Default mock implementations
-    mockGetLedgerAccounts.mockResolvedValue([]);
-    mockSetLedgerAccounts.mockResolvedValue(undefined);
+    storedLedgerAccounts = [];
+    mockGetLedgerAccounts.mockImplementation(async () =>
+      storedLedgerAccounts.map((account) => ({ ...account })),
+    );
+    mockSetLedgerAccounts.mockImplementation(
+      async (...args: any[]) => {
+        const accounts: LedgerAccount[] = args[0];
+        storedLedgerAccounts = accounts.map((account) => ({ ...account }));
+      },
+    );
+    mockGetActiveBlockChain.mockResolvedValue({ chainId: "0x7e7e" });
+    mockServiceIsConnected.mockReturnValue(true);
+    mockPublicKeyMatchesAddress.mockImplementation(
+      (publicKey: unknown, address: unknown) =>
+        typeof address === "string" && publicKey === pk(address),
+    );
+    mockCommonCustom.mockImplementation((...args: any[]) => ({
+      custom: true,
+      chainId: (): bigint => args[0].chainId,
+    }));
     mockAddLedgerAccountToAllAccounts.mockResolvedValue(undefined);
     mockRemoveLedgerAccountFromAllAccounts.mockResolvedValue(undefined);
     mockIsConnected.mockReturnValue(false);
@@ -83,6 +112,7 @@ describe("LedgerStore", () => {
     vi.doMock("@/services/ledger/ledgerService", () => ({
       ledgerService: {
         connect: mockConnect,  // ledgerService.connect() returns LedgerDeviceInfo
+        isConnected: mockServiceIsConnected,
         getAccounts: mockGetAccounts,
         getAddress: mockGetAddress,
         getPublicKey: mockGetPublicKey,
@@ -118,7 +148,12 @@ describe("LedgerStore", () => {
       serialize: mockSerialize,
     });
 
+    vi.doMock("@/services/ledger/ledgerPublicKey", () => ({
+      publicKeyMatchesAddress: mockPublicKeyMatchesAddress,
+    }));
+
     vi.doMock("@theqrl/web3-qrl-accounts", () => ({
+      Common: { custom: mockCommonCustom },
       FeeMarketEIP1559Transaction: {
         fromTxData: mockFromTxData,
         fromValuesArray: mockFromValuesArray,
@@ -130,9 +165,17 @@ describe("LedgerStore", () => {
       recoverTransaction: mockRecoverTransaction,
     }));
 
+    vi.doMock("@/utilities/grantUtil", () => ({
+      __esModule: true,
+      default: {
+        removeAccountFromAllGrants: mockRemoveAccountFromAllGrants,
+      },
+    }));
+
     vi.doMock("@/utilities/storageUtil", () => ({
       __esModule: true,
       default: {
+        getActiveBlockChain: mockGetActiveBlockChain,
         getLedgerAccounts: mockGetLedgerAccounts,
         setLedgerAccounts: mockSetLedgerAccounts,
         addLedgerAccountToAllAccounts: mockAddLedgerAccountToAllAccounts,
@@ -370,91 +413,121 @@ describe("LedgerStore", () => {
     });
   });
 
-  describe("loadAccounts", () => {
-    beforeEach(() => {
+
+  // The imported accounts and the import wizard's page are two lists.
+  // CIPH-QRLWEXT-21.
+  const UNKNOWN_ADDRESS = `Q${"0".repeat(128)}`;
+  const addressOf = (index: number) =>
+    `Q${"0".repeat(56)}${index.toString(16).padStart(40, "a")}${"0".repeat(32)}`;
+  const pageOf = (start: number): LedgerAccount[] =>
+    Array.from({ length: 5 }, (_, offset) => ({
+      address: addressOf(start + offset),
+      derivationPath: `m/44'/238'/0'/0/${String(start + offset)}`,
+      publicKey: "",
+      index: start + offset,
+    }));
+  // The device as the service presents it: every path answers with the
+  // address and key of `deviceAccounts`.
+  const answerFromDevice = (deviceAccounts: LedgerAccount[]) => {
+    mockGetPublicKey.mockImplementation(async (...args: any[]) => {
+      const derivationPath: string = args[0];
+      const account = deviceAccounts.find(
+        (a) => a.derivationPath === derivationPath,
+      );
+      if (!account) throw new Error("no such path on the device");
+      return {
+        address: account.address,
+        derivationPath,
+        publicKey: pk(account.address),
+      };
+    });
+  };
+  const reloaded = async () => {
+    await store.reloadAccounts();
+  };
+
+  describe("reloadAccounts", () => {
+    it("should load accounts from storage on initialization", async () => {
+      storedLedgerAccounts = [...mockAccounts];
+      store = new LedgerStore();
+      await vi.waitFor(() => {
+        expect(store.accounts).toEqual(mockAccounts);
+      });
+    });
+
+    it("should restore nextAccountIndex from stored accounts", async () => {
+      storedLedgerAccounts = [{ ...mockAccounts[0], index: 6 }];
+      await reloaded();
       store.connectionState = "connected";
+      mockVerifyAddress.mockResolvedValue(addressOf(7));
+      answerFromDevice([{ ...pageOf(7)[0] }]);
+
+      const added = await store.addAccount();
+
+      expect(added.index).toBe(7);
+      expect(added.derivationPath).toBe("m/44'/238'/0'/0/7");
     });
 
-    it("should load accounts from device", async () => {
-      mockGetAccounts.mockResolvedValue(mockAccounts);
-
-      await store.loadAccounts(2, 0);
-
-      expect(mockGetAccounts).toHaveBeenCalledWith(0, 2);
-      expect(store.accounts).toEqual(mockAccounts);
-      expect(mockSetLedgerAccounts).toHaveBeenCalledWith(mockAccounts);
+    it("should handle storage error gracefully", async () => {
+      mockGetLedgerAccounts.mockRejectedValue(new Error("storage failed"));
+      const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      try {
+        await expect(store.reloadAccounts()).resolves.toBeUndefined();
+        expect(store.accounts).toEqual([]);
+      } finally {
+        error.mockRestore();
+      }
     });
 
-    it("should set loading state during fetch", async () => {
-      let resolveGetAccounts: (accounts: LedgerAccount[]) => void;
-      mockGetAccounts.mockReturnValue(
-        new Promise((resolve) => {
-          resolveGetAccounts = resolve;
-        })
-      );
-
-      const loadPromise = store.loadAccounts();
-      expect(store.isLoadingAccounts).toBe(true);
-
-      resolveGetAccounts!(mockAccounts);
-      await loadPromise;
-
-      expect(store.isLoadingAccounts).toBe(false);
-    });
-
-    it("should throw if not connected", async () => {
-      store.connectionState = "disconnected";
-
-      await expect(store.loadAccounts()).rejects.toThrow(
-        LEDGER_ERROR_MESSAGES.NOT_CONNECTED
-      );
-    });
-
-    it("should clear loading state on error", async () => {
-      mockGetAccounts.mockRejectedValue(new Error("Device error"));
-
-      await expect(store.loadAccounts()).rejects.toThrow();
-
-      expect(store.isLoadingAccounts).toBe(false);
+    it("has no loadAccounts that would store a page of device addresses", () => {
+      expect("loadAccounts" in store).toBe(false);
     });
   });
 
   describe("fetchPageAccounts", () => {
-    beforeEach(() => {
+    beforeEach(async () => {
+      storedLedgerAccounts = [...mockAccounts];
+      await reloaded();
       store.connectionState = "connected";
     });
 
-    it("should fetch accounts without writing to storage", async () => {
-      mockGetAccounts.mockResolvedValue(mockAccounts);
+    it("should put the page into pageAccounts and leave the imported accounts alone", async () => {
+      mockGetAccounts.mockResolvedValue(pageOf(10));
 
-      await store.fetchPageAccounts(2, 0);
+      await store.fetchPageAccounts(5, 10);
 
-      expect(mockGetAccounts).toHaveBeenCalledWith(0, 2);
+      expect(mockGetAccounts).toHaveBeenCalledWith(10, 5);
+      expect(store.pageAccounts).toEqual(pageOf(10));
       expect(store.accounts).toEqual(mockAccounts);
       expect(mockSetLedgerAccounts).not.toHaveBeenCalled();
+      // An address on the page is not a Ledger account of this wallet, and
+      // an imported one that is not on the page still is.
+      expect(store.isLedgerAccount(addressOf(10))).toBe(false);
+      expect(store.isLedgerAccount(mockAccounts[0].address)).toBe(true);
     });
 
     it("should throw if not connected", async () => {
       store.connectionState = "disconnected";
 
-      await expect(store.fetchPageAccounts()).rejects.toThrow(
+      await expect(store.fetchPageAccounts(5, 0)).rejects.toThrow(
         LEDGER_ERROR_MESSAGES.NOT_CONNECTED
       );
     });
 
     it("should set and clear loading state", async () => {
-      let resolveGetAccounts: (accounts: LedgerAccount[]) => void;
+      let resolveGetAccounts: (accounts: LedgerAccount[]) => void = () =>
+        undefined;
       mockGetAccounts.mockReturnValue(
         new Promise((resolve) => {
           resolveGetAccounts = resolve;
         })
       );
 
-      const fetchPromise = store.fetchPageAccounts();
+      const fetching = store.fetchPageAccounts(5, 0);
       expect(store.isLoadingAccounts).toBe(true);
 
-      resolveGetAccounts!(mockAccounts);
-      await fetchPromise;
+      resolveGetAccounts(pageOf(0));
+      await fetching;
 
       expect(store.isLoadingAccounts).toBe(false);
     });
@@ -462,9 +535,150 @@ describe("LedgerStore", () => {
     it("should clear loading state on error", async () => {
       mockGetAccounts.mockRejectedValue(new Error("Device error"));
 
-      await expect(store.fetchPageAccounts()).rejects.toThrow();
-
+      await expect(store.fetchPageAccounts(5, 0)).rejects.toThrow("Device error");
       expect(store.isLoadingAccounts).toBe(false);
+    });
+
+    it("clearPageAccounts empties the page only", async () => {
+      mockGetAccounts.mockResolvedValue(pageOf(0));
+      await store.fetchPageAccounts(5, 0);
+
+      store.clearPageAccounts();
+
+      expect(store.pageAccounts).toEqual([]);
+      expect(store.accounts).toEqual(mockAccounts);
+    });
+  });
+
+  describe("importAccounts", () => {
+    beforeEach(() => {
+      store.connectionState = "connected";
+    });
+
+    it("stores the selected accounts with a verified public key and reloads the store", async () => {
+      const [first, , third] = pageOf(0);
+      answerFromDevice(pageOf(0));
+
+      const imported = await store.importAccounts([first, third]);
+
+      const expected = [first, third].map((account) => ({
+        ...account,
+        publicKey: pk(account.address),
+      }));
+      expect(imported).toEqual(expected);
+      expect(storedLedgerAccounts).toEqual(expected);
+      expect(store.accounts).toEqual(expected);
+      expect(mockAddLedgerAccountToAllAccounts.mock.calls).toEqual([
+        [first.address],
+        [third.address],
+      ]);
+      expect(store.isLoadingAccounts).toBe(false);
+    });
+
+    it("keeps the accounts that are stored already (the page is not the list)", async () => {
+      // The audit's L-1: index 7 is imported; the wizard shows page 0 and
+      // index 0 is imported from it.
+      const seven = { ...pageOf(7)[0], publicKey: pk(addressOf(7)) };
+      storedLedgerAccounts = [seven];
+      await reloaded();
+      mockGetAccounts.mockResolvedValue(pageOf(0));
+      await store.fetchPageAccounts(5, 0);
+      answerFromDevice(pageOf(0));
+
+      await store.importAccounts([pageOf(0)[0]]);
+
+      expect(storedLedgerAccounts.map((a) => a.index)).toEqual([7, 0]);
+      expect(store.isLedgerAccount(addressOf(7))).toBe(true);
+      expect(store.isLedgerAccount(addressOf(0))).toBe(true);
+      // Never-selected rows of the page did not become accounts.
+      expect(store.isLedgerAccount(addressOf(3))).toBe(false);
+    });
+
+    it("merges into what storage holds now, not into this store's older copy", async () => {
+      // Another window imported index 9 after this store loaded.
+      storedLedgerAccounts = [{ ...pageOf(9)[0], publicKey: pk(addressOf(9)) }];
+      answerFromDevice(pageOf(0));
+
+      await store.importAccounts([pageOf(0)[1]]);
+
+      expect(storedLedgerAccounts.map((a) => a.index)).toEqual([9, 1]);
+    });
+
+    it("replaces the record of an address that is imported again", async () => {
+      storedLedgerAccounts = [{ ...pageOf(0)[0], publicKey: "stale" }];
+      answerFromDevice(pageOf(0));
+
+      await store.importAccounts([pageOf(0)[0]]);
+
+      expect(storedLedgerAccounts).toEqual([
+        { ...pageOf(0)[0], publicKey: pk(addressOf(0)) },
+      ]);
+    });
+
+    it("stores the canonical path of the index, whatever path the caller passes", async () => {
+      answerFromDevice(pageOf(0));
+
+      await store.importAccounts([
+        { ...pageOf(0)[2], derivationPath: "m/44'/60'/0'/0/2" },
+      ]);
+
+      expect(mockGetPublicKey).toHaveBeenCalledWith("m/44'/238'/0'/0/2");
+      expect(storedLedgerAccounts[0].derivationPath).toBe("m/44'/238'/0'/0/2");
+    });
+
+    it("imports nothing when the device reports another address for a path", async () => {
+      // CIPH-QRLWEXT-23: the address listed is not the device's.
+      answerFromDevice(pageOf(0));
+      const forged = { ...pageOf(0)[1], address: addressOf(99) };
+
+      await expect(
+        store.importAccounts([pageOf(0)[0], forged])
+      ).rejects.toThrow(LEDGER_ERROR_MESSAGES.WRONG_DEVICE);
+
+      expect(mockSetLedgerAccounts).not.toHaveBeenCalled();
+      expect(mockAddLedgerAccountToAllAccounts).not.toHaveBeenCalled();
+      expect(store.accounts).toEqual([]);
+      expect(store.isLoadingAccounts).toBe(false);
+    });
+
+    it("imports nothing when the public key does not derive the address", async () => {
+      mockGetPublicKey.mockResolvedValue({
+        address: addressOf(0),
+        derivationPath: "m/44'/238'/0'/0/0",
+        publicKey: pk(addressOf(5)),
+      });
+
+      await expect(store.importAccounts([pageOf(0)[0]])).rejects.toThrow(
+        LEDGER_ERROR_MESSAGES.WRONG_DEVICE
+      );
+
+      expect(mockSetLedgerAccounts).not.toHaveBeenCalled();
+      expect(mockAddLedgerAccountToAllAccounts).not.toHaveBeenCalled();
+    });
+
+    it("writes the Ledger record before the address joins the wallet's account list", async () => {
+      answerFromDevice(pageOf(0));
+      const order: string[] = [];
+      mockSetLedgerAccounts.mockImplementation(async () => {
+        order.push("ledger records");
+      });
+      mockAddLedgerAccountToAllAccounts.mockImplementation(async () => {
+        order.push("account list");
+      });
+
+      await store.importAccounts([pageOf(0)[0]]);
+
+      expect(order).toEqual(["ledger records", "account list"]);
+    });
+
+    it("connects first when no device is connected, and fails when that fails", async () => {
+      store.connectionState = "disconnected";
+      mockConnect.mockRejectedValue(new Error("No device"));
+
+      await expect(store.importAccounts([pageOf(0)[0]])).rejects.toThrow(
+        "No device"
+      );
+      expect(mockGetPublicKey).not.toHaveBeenCalled();
     });
   });
 
@@ -474,21 +688,17 @@ describe("LedgerStore", () => {
     });
 
     it("should add new account", async () => {
-      const newAccount: LedgerAccount = mockAccounts[0];
-      // verifyAddress returns just the address string, not an object
-      mockVerifyAddress.mockResolvedValue(newAccount.address);
-      mockGetPublicKey.mockResolvedValue({
-        address: newAccount.address,
-        publicKey: newAccount.publicKey,
-      });
+      mockVerifyAddress.mockResolvedValue(addressOf(0));
+      answerFromDevice(pageOf(0));
 
-      const result = await store.addAccount(true);
+      const result = await store.addAccount();
 
-      expect(result.address).toBe(newAccount.address);
-      expect(store.accounts).toHaveLength(1);
-      expect(mockSetLedgerAccounts).toHaveBeenCalled();
+      const expected = { ...pageOf(0)[0], publicKey: pk(addressOf(0)) };
+      expect(result).toEqual(expected);
+      expect(storedLedgerAccounts).toEqual([expected]);
+      expect(store.accounts).toEqual([expected]);
       expect(mockAddLedgerAccountToAllAccounts).toHaveBeenCalledWith(
-        newAccount.address
+        addressOf(0)
       );
     });
 
@@ -501,84 +711,96 @@ describe("LedgerStore", () => {
     });
 
     it("should increment account index after adding", async () => {
-      // verifyAddress returns just the address string
-      mockVerifyAddress.mockResolvedValue(mockAccounts[0].address);
-      mockGetPublicKey.mockResolvedValue({
-        address: mockAccounts[0].address,
-        publicKey: mockAccounts[0].publicKey,
-      });
+      answerFromDevice(pageOf(0));
+      mockVerifyAddress
+        .mockResolvedValueOnce(addressOf(0))
+        .mockResolvedValueOnce(addressOf(1));
 
       await store.addAccount();
+      const second = await store.addAccount();
 
-      // Second call needs different address
-      mockVerifyAddress.mockResolvedValue(mockAccounts[1].address);
-      mockGetPublicKey.mockResolvedValue({
-        address: mockAccounts[1].address,
-        publicKey: mockAccounts[1].publicKey,
-      });
-
-      await store.addAccount();
-
-      expect(store.accounts).toHaveLength(2);
-      expect(store.accounts[1].index).toBe(1);
+      expect(second.index).toBe(1);
+      expect(storedLedgerAccounts.map((a) => a.index)).toEqual([0, 1]);
     });
 
     it("should use getAddress when verify is false", async () => {
-      mockGetAddress.mockResolvedValue({
-        address: mockAccounts[0].address,
-        publicKey: "",
-      });
-      mockGetPublicKey.mockResolvedValue({
-        address: mockAccounts[0].address,
-        publicKey: mockAccounts[0].publicKey,
-      });
+      mockGetAddress.mockResolvedValue({ address: addressOf(0) });
+      answerFromDevice(pageOf(0));
 
       await store.addAccount(false);
 
-      expect(mockGetAddress).toHaveBeenCalled();
+      expect(mockGetAddress).toHaveBeenCalledWith("m/44'/238'/0'/0/0", false);
       expect(mockVerifyAddress).not.toHaveBeenCalled();
     });
 
-    it("should handle error during addAccount", async () => {
-      mockVerifyAddress.mockRejectedValue(new Error("Device disconnected"));
+    it("stores nothing when the public key is not the address's", async () => {
+      mockVerifyAddress.mockResolvedValue(addressOf(0));
+      answerFromDevice([{ ...pageOf(0)[0], address: addressOf(42) }]);
 
-      await expect(store.addAccount(true)).rejects.toThrow("Device disconnected");
+      await expect(store.addAccount()).rejects.toThrow(
+        LEDGER_ERROR_MESSAGES.WRONG_DEVICE
+      );
+      expect(mockSetLedgerAccounts).not.toHaveBeenCalled();
+    });
+
+    it("should handle error during addAccount", async () => {
+      mockVerifyAddress.mockRejectedValue(new Error("User rejected"));
+
+      await expect(store.addAccount()).rejects.toThrow("User rejected");
       expect(store.isLoadingAccounts).toBe(false);
     });
   });
 
   describe("removeAccount", () => {
-    beforeEach(() => {
-      store.accounts = [...mockAccounts];
+    beforeEach(async () => {
+      storedLedgerAccounts = [...mockAccounts];
+      await reloaded();
     });
 
     it("should remove account by address", async () => {
       await store.removeAccount(mockAccounts[0].address);
 
-      expect(store.accounts).toHaveLength(1);
-      expect(store.accounts[0].address).toBe(mockAccounts[1].address);
-      expect(mockSetLedgerAccounts).toHaveBeenCalled();
+      expect(storedLedgerAccounts).toEqual([mockAccounts[1]]);
+      expect(store.accounts).toEqual([mockAccounts[1]]);
       expect(mockRemoveLedgerAccountFromAllAccounts).toHaveBeenCalledWith(
         mockAccounts[0].address
+      );
+    });
+
+    it("removes the account from the grants of every site (CIPH-QRLWEXT-26)", async () => {
+      await store.removeAccount(mockAccounts[0].address);
+
+      expect(mockRemoveAccountFromAllGrants).toHaveBeenCalledTimes(1);
+      expect(mockRemoveAccountFromAllGrants).toHaveBeenCalledWith(
+        mockAccounts[0].address,
       );
     });
 
     it("should handle case-insensitive address matching", async () => {
       await store.removeAccount(mockAccounts[0].address.toLowerCase());
 
-      expect(store.accounts).toHaveLength(1);
+      expect(store.accounts).toEqual([mockAccounts[1]]);
+    });
+
+    it("removes from what storage holds now, keeping an account another window added", async () => {
+      const added = { ...pageOf(9)[0], publicKey: pk(addressOf(9)) };
+      storedLedgerAccounts = [...mockAccounts, added];
+
+      await store.removeAccount(mockAccounts[0].address);
+
+      expect(storedLedgerAccounts).toEqual([mockAccounts[1], added]);
     });
   });
 
+  // CIPH-QRLWEXT-23
   describe("verifyAddress", () => {
     beforeEach(() => {
       store.connectionState = "connected";
       store.accounts = [...mockAccounts];
     });
 
-    it("should verify address on device", async () => {
-      // verifyAddress returns just the address string
-      mockVerifyAddress.mockResolvedValue(mockAccounts[0].address);
+    it("should show the address on the device and report a match", async () => {
+      mockVerifyAddress.mockResolvedValue(mockAccounts[0].address.toLowerCase());
 
       const result = await store.verifyAddress(mockAccounts[0].address);
 
@@ -588,19 +810,51 @@ describe("LedgerStore", () => {
       );
     });
 
+    it("reports a mismatch when the device holds another address for the path", async () => {
+      // The stored address was replaced; the device shows its own.
+      mockVerifyAddress.mockResolvedValue(mockAccounts[1].address);
+
+      await expect(store.verifyAddress(mockAccounts[0].address)).resolves.toBe(
+        false
+      );
+    });
+
+    it("verifies an address on the import wizard's page before it is imported", async () => {
+      store.accounts = [];
+      mockGetAccounts.mockResolvedValue(pageOf(0));
+      await store.fetchPageAccounts(5, 0);
+      mockVerifyAddress.mockResolvedValue(addressOf(2));
+
+      await expect(store.verifyAddress(addressOf(2))).resolves.toBe(true);
+      expect(mockVerifyAddress).toHaveBeenCalledWith("m/44'/238'/0'/0/2");
+    });
+
     it("should return false if account not found", async () => {
-      const result = await store.verifyAddress("Q00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000");
+      const result = await store.verifyAddress(UNKNOWN_ADDRESS);
 
       expect(result).toBe(false);
       expect(mockVerifyAddress).not.toHaveBeenCalled();
     });
 
-    it("should throw if not connected", async () => {
+    it("connects first when no device is connected", async () => {
       store.connectionState = "disconnected";
+      mockConnect.mockResolvedValue(mockDeviceInfo);
+      mockVerifyAddress.mockResolvedValue(mockAccounts[0].address);
+
+      await expect(store.verifyAddress(mockAccounts[0].address)).resolves.toBe(
+        true
+      );
+      expect(mockConnect).toHaveBeenCalled();
+    });
+
+    it("should throw if the device cannot be connected", async () => {
+      store.connectionState = "disconnected";
+      mockConnect.mockRejectedValue(new Error("No device"));
 
       await expect(
         store.verifyAddress(mockAccounts[0].address)
-      ).rejects.toThrow(LEDGER_ERROR_MESSAGES.NOT_CONNECTED);
+      ).rejects.toThrow("No device");
+      expect(mockVerifyAddress).not.toHaveBeenCalled();
     });
 
     it("should throw if device verification fails", async () => {
@@ -646,6 +900,26 @@ describe("LedgerStore", () => {
 
     it("should return false for non-ledger account", () => {
       expect(store.isLedgerAccount("Q00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")).toBe(false);
+    });
+
+    it("does not throw for an address that is not a string", () => {
+      // CIPH-QRLWEXT-35: this used to throw while a screen rendered.
+      for (const address of [undefined, null, 42, {}, ["Q00"], ""]) {
+        expect(store.isLedgerAccount(address as unknown as string)).toBe(false);
+        expect(
+          store.getAccountByAddress(address as unknown as string),
+        ).toBeUndefined();
+      }
+    });
+
+    it("does not throw over a record whose address is not a string", () => {
+      store.accounts = [
+        { ...mockAccounts[0], address: 42 as unknown as string },
+        mockAccounts[1],
+      ];
+
+      expect(store.isLedgerAccount(mockAccounts[0].address)).toBe(false);
+      expect(store.isLedgerAccount(mockAccounts[1].address)).toBe(true);
     });
   });
 
@@ -722,6 +996,81 @@ describe("LedgerStore", () => {
       expect(store.signingState).toBe("error");
     });
 
+    it("marks the store disconnected when the service dropped the connection", async () => {
+      // A timeout on the device, or a disconnect in mid-sequence.
+      mockSignTransaction.mockRejectedValue(
+        new Error(LEDGER_ERROR_MESSAGES.TIMEOUT),
+      );
+      mockServiceIsConnected.mockReturnValue(false);
+
+      const result = await store.signTransaction(
+        mockAccounts[0].address,
+        mockRlpEncodedTx
+      );
+
+      expect(result.error).toBe(LEDGER_ERROR_MESSAGES.TIMEOUT);
+      expect(store.connectionState).toBe("disconnected");
+      expect(store.deviceInfo).toBeNull();
+    });
+
+    it("refuses a second signature while one is on the device", async () => {
+      // CIPH-QRLWEXT-35
+      let resolveSign: (value: unknown) => void = () => undefined;
+      mockSignTransaction.mockReturnValue(
+        new Promise((resolve) => {
+          resolveSign = resolve;
+        })
+      );
+
+      const first = store.signTransaction(
+        mockAccounts[0].address,
+        mockRlpEncodedTx
+      );
+      const second = await store.signTransaction(
+        mockAccounts[1].address,
+        mockRlpEncodedTx
+      );
+
+      expect(second).toEqual({
+        success: false,
+        error: LEDGER_ERROR_MESSAGES.OPERATION_IN_PROGRESS,
+      });
+      expect(mockSignTransaction).toHaveBeenCalledTimes(1);
+      // The signature under way keeps its state and still completes.
+      expect(store.isSigning).toBe(true);
+      resolveSign({ signature: "0xsig", rawTransaction: "0xraw" });
+      expect((await first).success).toBe(true);
+
+      // And the next one is accepted again.
+      mockSignTransaction.mockResolvedValue({
+        signature: "0xsig2",
+        rawTransaction: "0xraw2",
+      });
+      const third = await store.signTransaction(
+        mockAccounts[1].address,
+        mockRlpEncodedTx
+      );
+      expect(third.success).toBe(true);
+    });
+
+    it("does not log the signature or the signed bytes", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+      try {
+        mockSignTransaction.mockResolvedValue({
+          signature: "0xsecretsignature",
+          rawTransaction: "0xsignedbytes",
+        });
+
+        await store.signTransaction(mockAccounts[0].address, mockRlpEncodedTx);
+
+        const logged = JSON.stringify(log.mock.calls);
+        expect(logged).not.toContain("0xsecretsignature");
+        expect(logged).not.toContain("0xsignedbytes");
+      } finally {
+        log.mockRestore();
+      }
+    });
+
     it("should try to connect if not connected", async () => {
       store.connectionState = "disconnected";
       mockConnect.mockResolvedValue(undefined);
@@ -765,168 +1114,111 @@ describe("LedgerStore", () => {
     });
   });
 
-  describe("loadAccountsFromStorage", () => {
-    it("should load accounts from storage on initialization", async () => {
-      // This test verifies the mock was called during store construction
-      expect(mockGetLedgerAccounts).toHaveBeenCalled();
-    });
 
-    it("should restore nextAccountIndex from stored accounts", async () => {
-      vi.clearAllMocks();
-      vi.resetModules();
-
-      const storedAccounts = [
-        { address: "Q00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000011100000000000000000000000000000000", derivationPath: "m/44'/238'/0'/0'/0'", publicKey: "", index: 0 },
-        { address: "Q00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000022200000000000000000000000000000000", derivationPath: "m/44'/238'/0'/0'/3'", publicKey: "", index: 3 },
-      ];
-      mockGetLedgerAccounts.mockResolvedValue(storedAccounts);
-      mockIsConnected.mockReturnValue(false);
-
-      vi.doMock("@/services/ledger/ledgerTransport", () => ({
-        ledgerTransport: {
-          connect: mockConnect, disconnect: mockDisconnect,
-          isConnected: mockIsConnected, onDisconnect: mockOnDisconnect,
-        },
-      }));
-      vi.doMock("@/services/ledger/ledgerService", () => ({
-        ledgerService: {
-          connect: mockConnect, getAccounts: mockGetAccounts,
-          getAddress: mockGetAddress, getPublicKey: mockGetPublicKey,
-          verifyAddress: mockVerifyAddress, signTransaction: mockSignTransaction,
-        },
-      }));
-      vi.doMock("@theqrl/web3", () => ({
-        qrl: { accounts: {
-          FeeMarketEIP1559Transaction: { fromTxData: mockFromTxData, fromValuesArray: mockFromValuesArray },
-          Common: { custom: vi.fn().mockReturnValue({ chainId: 1 }) },
-        }},
-      }));
-      vi.doMock("@/utilities/storageUtil", () => ({
-        __esModule: true,
-        default: {
-          getLedgerAccounts: mockGetLedgerAccounts, setLedgerAccounts: mockSetLedgerAccounts,
-          addLedgerAccountToAllAccounts: mockAddLedgerAccountToAllAccounts,
-          removeLedgerAccountFromAllAccounts: mockRemoveLedgerAccountFromAllAccounts,
-        },
-      }));
-
-      const module = await import("./ledgerStore");
-      const freshStore = new module.default();
-
-      // Wait for async loadAccountsFromStorage to complete
-      await new Promise((r) => setTimeout(r, 50));
-
-      expect(freshStore.accounts).toHaveLength(2);
-      // nextAccountIndex is private, but we verify accounts were loaded with correct indices
-      expect(freshStore.accounts[1].index).toBe(3);
-    });
-
-    it("should handle storage error gracefully", async () => {
-      vi.clearAllMocks();
-      vi.resetModules();
-
-      mockGetLedgerAccounts.mockRejectedValue(new Error("Storage corrupted"));
-      mockIsConnected.mockReturnValue(false);
-
-      vi.doMock("@/services/ledger/ledgerTransport", () => ({
-        ledgerTransport: {
-          connect: mockConnect, disconnect: mockDisconnect,
-          isConnected: mockIsConnected, onDisconnect: mockOnDisconnect,
-        },
-      }));
-      vi.doMock("@/services/ledger/ledgerService", () => ({
-        ledgerService: {
-          connect: mockConnect, getAccounts: mockGetAccounts,
-          getAddress: mockGetAddress, getPublicKey: mockGetPublicKey,
-          verifyAddress: mockVerifyAddress, signTransaction: mockSignTransaction,
-        },
-      }));
-      vi.doMock("@theqrl/web3", () => ({
-        qrl: { accounts: {
-          FeeMarketEIP1559Transaction: { fromTxData: mockFromTxData, fromValuesArray: mockFromValuesArray },
-          Common: { custom: vi.fn().mockReturnValue({ chainId: 1 }) },
-        }},
-      }));
-      vi.doMock("@/utilities/storageUtil", () => ({
-        __esModule: true,
-        default: {
-          getLedgerAccounts: mockGetLedgerAccounts, setLedgerAccounts: mockSetLedgerAccounts,
-          addLedgerAccountToAllAccounts: mockAddLedgerAccountToAllAccounts,
-          removeLedgerAccountFromAllAccounts: mockRemoveLedgerAccountFromAllAccounts,
-        },
-      }));
-
-      const module = await import("./ledgerStore");
-      const freshStore = new module.default();
-
-      // Wait for async loadAccountsFromStorage to complete
-      await new Promise((r) => setTimeout(r, 50));
-
-      // Should not crash - accounts remain empty
-      expect(freshStore.accounts).toEqual([]);
-    });
-  });
-
+  // CIPH-QRLWEXT-21 and CIPH-QRLWEXT-22
   describe("fetchPublicKey", () => {
-    beforeEach(() => {
+    const withoutKeys = () => mockAccounts.map((a) => ({ ...a, publicKey: "" }));
+
+    beforeEach(async () => {
+      storedLedgerAccounts = withoutKeys();
+      await reloaded();
       store.connectionState = "connected";
-      store.accounts = [
-        {
-          address: "Q00000000000000000000000000000000000000000000000000000000123456789012345678901234567890123456789000000000000000000000000000000000",
-          derivationPath: "m/44'/238'/0'/0'/0'",
-          publicKey: "",
-          index: 0,
-        },
-      ];
+      answerFromDevice(mockAccounts);
     });
 
-    it("should fetch public key and update account", async () => {
-      const expectedPublicKey = "0xabc123publickey";
+    it("should fetch the public key and store it for that account only", async () => {
+      const result = await store.fetchPublicKey(mockAccounts[0].address);
+
+      expect(mockGetPublicKey).toHaveBeenCalledWith(mockAccounts[0].derivationPath);
+      expect(result).toEqual({ publicKey: mockAccounts[0].publicKey });
+      expect(storedLedgerAccounts).toEqual([
+        mockAccounts[0],
+        { ...mockAccounts[1], publicKey: "" },
+      ]);
+      expect(store.accounts).toEqual(storedLedgerAccounts);
+    });
+
+    it("updates one record of the stored list and never writes the wizard's page", async () => {
+      // The audit's L-1 in full: index 7 is stored; the wizard shows page 0;
+      // index 0 is imported without a key (as an earlier build did) and a
+      // send from it fetches the key.
+      const seven = { ...pageOf(7)[0], publicKey: pk(addressOf(7)) };
+      storedLedgerAccounts = [seven, pageOf(0)[0]];
+      await reloaded();
+      mockGetAccounts.mockResolvedValue(pageOf(0));
+      await store.fetchPageAccounts(5, 0);
+      answerFromDevice(pageOf(0));
+
+      await store.fetchPublicKey(addressOf(0));
+
+      expect(storedLedgerAccounts).toEqual([
+        seven,
+        { ...pageOf(0)[0], publicKey: pk(addressOf(0)) },
+      ]);
+      expect(store.isLedgerAccount(addressOf(7))).toBe(true);
+    });
+
+    it("keeps an account another window stored since this store loaded", async () => {
+      const added = { ...pageOf(9)[0], publicKey: pk(addressOf(9)) };
+      storedLedgerAccounts = [...withoutKeys(), added];
+
+      await store.fetchPublicKey(mockAccounts[1].address);
+
+      expect(storedLedgerAccounts).toEqual([
+        { ...mockAccounts[0], publicKey: "" },
+        mockAccounts[1],
+        added,
+      ]);
+    });
+
+    it("stores nothing when the device reports another address for the path", async () => {
+      // Another seed, passphrase or device.
+      answerFromDevice([{ ...mockAccounts[0], address: addressOf(77) }]);
+
+      await expect(
+        store.fetchPublicKey(mockAccounts[0].address)
+      ).rejects.toThrow(LEDGER_ERROR_MESSAGES.WRONG_DEVICE);
+
+      expect(mockSetLedgerAccounts).not.toHaveBeenCalled();
+      expect(store.getAccountByAddress(mockAccounts[0].address)?.publicKey).toBe("");
+    });
+
+    it("stores nothing when the key does not derive the account's address", async () => {
       mockGetPublicKey.mockResolvedValue({
-        address: "Q00000000000000000000000000000000000000000000000000000000123456789012345678901234567890123456789000000000000000000000000000000000",
-        derivationPath: "m/44'/238'/0'/0'/0'",
-        publicKey: expectedPublicKey,
+        address: mockAccounts[0].address,
+        derivationPath: mockAccounts[0].derivationPath,
+        publicKey: "0xWRONGSEED",
       });
 
-      const result = await store.fetchPublicKey("Q00000000000000000000000000000000000000000000000000000000123456789012345678901234567890123456789000000000000000000000000000000000");
+      await expect(
+        store.fetchPublicKey(mockAccounts[0].address)
+      ).rejects.toThrow(LEDGER_ERROR_MESSAGES.WRONG_DEVICE);
 
-      expect(result.publicKey).toBe(expectedPublicKey);
-      expect(mockGetPublicKey).toHaveBeenCalledWith("m/44'/238'/0'/0'/0'");
-      expect(store.accounts[0].publicKey).toBe(expectedPublicKey);
-      expect(mockSetLedgerAccounts).toHaveBeenCalled();
+      expect(mockSetLedgerAccounts).not.toHaveBeenCalled();
     });
 
     it("should throw if account not found", async () => {
-      await expect(
-        store.fetchPublicKey("Q00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000")
-      ).rejects.toThrow("Account Q00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 not found");
+      await expect(store.fetchPublicKey(UNKNOWN_ADDRESS)).rejects.toThrow(
+        "not found"
+      );
     });
 
     it("should auto-connect if not connected", async () => {
       store.connectionState = "disconnected";
       mockConnect.mockResolvedValue(mockDeviceInfo);
-      mockGetPublicKey.mockResolvedValue({
-        address: "Q00000000000000000000000000000000000000000000000000000000123456789012345678901234567890123456789000000000000000000000000000000000",
-        derivationPath: "m/44'/238'/0'/0'/0'",
-        publicKey: "0xpk",
-      });
 
-      await store.fetchPublicKey("Q00000000000000000000000000000000000000000000000000000000123456789012345678901234567890123456789000000000000000000000000000000000");
+      await store.fetchPublicKey(mockAccounts[0].address);
 
       expect(mockConnect).toHaveBeenCalled();
+      expect(mockGetPublicKey).toHaveBeenCalled();
     });
 
     it("should handle case-insensitive address matching", async () => {
-      mockGetPublicKey.mockResolvedValue({
-        address: "Q00000000000000000000000000000000000000000000000000000000123456789012345678901234567890123456789000000000000000000000000000000000",
-        derivationPath: "m/44'/238'/0'/0'/0'",
-        publicKey: "0xpk",
-      });
+      await store.fetchPublicKey(mockAccounts[0].address.toLowerCase());
 
-      const result = await store.fetchPublicKey("q00000000000000000000000000000000000000000000000000000000123456789012345678901234567890123456789000000000000000000000000000000000");
-
-      expect(result.publicKey).toBe("0xpk");
-      expect(store.accounts[0].publicKey).toBe("0xpk");
+      expect(
+        store.getAccountByAddress(mockAccounts[0].address)?.publicKey
+      ).toBe(mockAccounts[0].publicKey);
     });
   });
 
@@ -940,11 +1232,14 @@ describe("LedgerStore", () => {
       value: "0x1000",
       data: "0x",
     };
-    const mockCommon = { chainId: 1 };
+    // The wallet's stored active chain (see mockGetActiveBlockChain).
+    const ACTIVE_CHAIN_ID = "0x7e7e";
+    const from = mockAccounts[0].address;
 
-    beforeEach(() => {
+    beforeEach(async () => {
+      storedLedgerAccounts = [...mockAccounts];
+      await reloaded();
       store.connectionState = "connected";
-      store.accounts = [...mockAccounts];
 
       // signTransaction mock (ledgerService level)
       mockSignTransaction.mockResolvedValue({
@@ -953,7 +1248,100 @@ describe("LedgerStore", () => {
       });
       // The sender-consistency guard recovers the signer from the assembled
       // transaction; with synthetic fixtures it must be stubbed to agree.
-      mockRecoverTransaction.mockReturnValue(mockAccounts[0].address);
+      mockRecoverTransaction.mockReturnValue(from);
+      answerFromDevice(mockAccounts);
+    });
+
+    it("should sign and serialize transaction successfully", async () => {
+      const result = await store.signAndSerializeTransaction(
+        from,
+        mockTxData,
+        ACTIVE_CHAIN_ID,
+      );
+
+      const common = mockCommonCustom.mock.results[0].value;
+      expect(mockFromTxData).toHaveBeenCalledWith(mockTxData, { common });
+      expect(mockGetMessageToSign).toHaveBeenCalledWith(expect.any(Uint8Array), expect.any(Uint8Array), false);
+      expect(mockRaw).toHaveBeenCalled();
+      expect(mockFromValuesArray).toHaveBeenCalled();
+      expect(mockSerialize).toHaveBeenCalled();
+      expect(result).toMatch(/^0x/);
+    });
+
+    // CIPH-QRLWEXT-1 (Ledger part)
+    describe("chain ID", () => {
+      it.each([
+        ["a hex string", "0x7e7e"],
+        ["a hex string in upper case", "0x7E7E"],
+        ["a decimal string", "32382"],
+        ["a number", 32382],
+        ["a bigint", 32382n],
+        ["a Common built from it", { chainId: () => 32382n }],
+      ])("builds the transaction for the given chain ID, as %s", async (_as, chainId) => {
+        await store.signAndSerializeTransaction(from, mockTxData, chainId);
+
+        expect(mockCommonCustom).toHaveBeenCalledTimes(1);
+        expect(mockCommonCustom).toHaveBeenCalledWith({ chainId: 32382n });
+        const common = mockCommonCustom.mock.results[0].value;
+        expect(mockFromTxData).toHaveBeenCalledWith(mockTxData, { common });
+        expect(mockFromValuesArray).toHaveBeenCalledWith(expect.anything(), {
+          common,
+        });
+      });
+
+      it("refuses a chain ID that is not the wallet's stored active chain, before the device is used", async () => {
+        // What a lying node returned, had a caller passed it on: mainnet's
+        // ID while the wallet is on 0x7e7e.
+        for (const chainId of ["0x1", 1, 1n, { chainId: () => 1n }]) {
+          await expect(
+            store.signAndSerializeTransaction(from, mockTxData, chainId),
+          ).rejects.toThrow(/active chain is 0x7e7e\. Nothing was signed/);
+        }
+
+        expect(mockCommonCustom).not.toHaveBeenCalled();
+        expect(mockFromTxData).not.toHaveBeenCalled();
+        expect(mockSignTransaction).not.toHaveBeenCalled();
+        expect(mockGetPublicKey).not.toHaveBeenCalled();
+      });
+
+      it("refuses to sign without a valid chain ID", async () => {
+        for (const chainId of [
+          undefined,
+          null,
+          "",
+          "  ",
+          "mainnet",
+          0,
+          -1,
+          1.5,
+          NaN,
+          {},
+          { chainId: 32382 },
+          { chainId: () => "not a number" },
+        ]) {
+          await expect(
+            store.signAndSerializeTransaction(
+              from,
+              mockTxData,
+              chainId as unknown as string,
+            ),
+          ).rejects.toThrow(/No valid chain ID/);
+        }
+
+        expect(mockGetActiveBlockChain).not.toHaveBeenCalled();
+        expect(mockSignTransaction).not.toHaveBeenCalled();
+      });
+
+      it("reads the active chain from storage for every signature", async () => {
+        await store.signAndSerializeTransaction(from, mockTxData, "0x7e7e");
+        // The active chain is changed (in this window or another one).
+        mockGetActiveBlockChain.mockResolvedValue({ chainId: "0x1" });
+
+        await expect(
+          store.signAndSerializeTransaction(from, mockTxData, "0x7e7e"),
+        ).rejects.toThrow(/active chain is 0x1/);
+        expect(mockSignTransaction).toHaveBeenCalledTimes(1);
+      });
     });
 
     it("rejects a signed transaction whose recovered sender is not the account", async () => {
@@ -966,138 +1354,148 @@ describe("LedgerStore", () => {
       );
 
       await expect(
-        store.signAndSerializeTransaction(
-          mockAccounts[0].address,
-          mockTxData,
-          mockCommon,
-        ),
+        store.signAndSerializeTransaction(from, mockTxData, ACTIVE_CHAIN_ID),
       ).rejects.toThrow(/sender mismatch/i);
       expect(store.signingState).toBe("error");
       expect(store.signResult?.success).toBe(false);
     });
 
-    it("should sign and serialize transaction successfully", async () => {
-      const result = await store.signAndSerializeTransaction(
-        mockAccounts[0].address,
-        mockTxData,
-        mockCommon,
-      );
+    it("clears the stored public key when the sender guard fails", async () => {
+      // CIPH-QRLWEXT-22
+      mockRecoverTransaction.mockImplementation(() => {
+        throw new Error("Signature verification failed");
+      });
 
-      expect(mockFromTxData).toHaveBeenCalledWith(mockTxData, { common: mockCommon });
-      expect(mockGetMessageToSign).toHaveBeenCalledWith(expect.any(Uint8Array), expect.any(Uint8Array), false);
-      expect(mockRaw).toHaveBeenCalled();
-      expect(mockFromValuesArray).toHaveBeenCalled();
-      expect(mockSerialize).toHaveBeenCalled();
-      expect(result).toMatch(/^0x/);
+      await expect(
+        store.signAndSerializeTransaction(from, mockTxData, ACTIVE_CHAIN_ID),
+      ).rejects.toThrow("Signature verification failed");
+
+      expect(storedLedgerAccounts).toEqual([
+        { ...mockAccounts[0], publicKey: "" },
+        mockAccounts[1],
+      ]);
+      expect(store.getAccountByAddress(from)?.publicKey).toBe("");
+
+      // The next attempt reads the key from the device again.
+      mockRecoverTransaction.mockReturnValue(from);
+      await store.signAndSerializeTransaction(from, mockTxData, ACTIVE_CHAIN_ID);
+      expect(mockGetPublicKey).toHaveBeenCalledTimes(1);
+      expect(storedLedgerAccounts[0]).toEqual(mockAccounts[0]);
     });
 
     it("should use existing public key from account", async () => {
-      await store.signAndSerializeTransaction(
-        mockAccounts[0].address,
-        mockTxData,
-        mockCommon,
-      );
+      await store.signAndSerializeTransaction(from, mockTxData, ACTIVE_CHAIN_ID);
 
-      // Should NOT call fetchPublicKey/getPublicKey since account already has one
+      // Should NOT call fetchPublicKey since account already has its publicKey
       expect(mockGetPublicKey).not.toHaveBeenCalled();
     });
 
-    it("should fetch public key if not present on account", async () => {
-      // Account without public key
-      store.accounts = [{
-        address: "Q00000000000000000000000000000000000000000000000000000000123456789012345678901234567890123456789000000000000000000000000000000000",
-        derivationPath: "m/44'/238'/0'/0'/0'",
-        publicKey: "",
-        index: 0,
-      }];
-
-      mockGetPublicKey.mockResolvedValue({
-        address: "Q00000000000000000000000000000000000000000000000000000000123456789012345678901234567890123456789000000000000000000000000000000000",
-        derivationPath: "m/44'/238'/0'/0'/0'",
-        publicKey: "0xfetchedpublickey",
+    it("should fetch and store the public key before signing if the account has none", async () => {
+      storedLedgerAccounts = mockAccounts.map((a) => ({ ...a, publicKey: "" }));
+      await reloaded();
+      const order: string[] = [];
+      const fromDevice = mockGetPublicKey.getMockImplementation();
+      mockGetPublicKey.mockImplementation(async (...args: any[]) => {
+        order.push("public key");
+        return fromDevice?.(...args);
+      });
+      mockSignTransaction.mockImplementation(async () => {
+        order.push("signature");
+        return { signature: "0xabcdef", rawTransaction: "0xrawtx" };
       });
 
-      await store.signAndSerializeTransaction(
-        "Q00000000000000000000000000000000000000000000000000000000123456789012345678901234567890123456789000000000000000000000000000000000",
+      const result = await store.signAndSerializeTransaction(
+        from,
         mockTxData,
-        mockCommon,
+        ACTIVE_CHAIN_ID,
       );
 
-      expect(mockGetPublicKey).toHaveBeenCalledWith("m/44'/238'/0'/0'/0'");
+      expect(order).toEqual(["public key", "signature"]);
+      expect(mockGetPublicKey).toHaveBeenCalledWith(mockAccounts[0].derivationPath);
+      expect(storedLedgerAccounts[0].publicKey).toBe(mockAccounts[0].publicKey);
+      expect(result).toMatch(/^0x/);
+    });
+
+    it("does not ask the device to sign, and stores no key, on a device that holds another account", async () => {
+      // The audit's L-2: first send with the device unlocked on another seed.
+      storedLedgerAccounts = mockAccounts.map((a) => ({ ...a, publicKey: "" }));
+      await reloaded();
+      mockGetPublicKey.mockResolvedValue({
+        address: addressOf(999),
+        derivationPath: mockAccounts[0].derivationPath,
+        publicKey: "0xWRONGSEED",
+      });
+
+      await expect(
+        store.signAndSerializeTransaction(from, mockTxData, ACTIVE_CHAIN_ID),
+      ).rejects.toThrow(LEDGER_ERROR_MESSAGES.WRONG_DEVICE);
+
+      expect(mockSignTransaction).not.toHaveBeenCalled();
+      expect(storedLedgerAccounts[0].publicKey).toBe("");
+
+      // With the right device the same account signs.
+      answerFromDevice(mockAccounts);
+      await expect(
+        store.signAndSerializeTransaction(from, mockTxData, ACTIVE_CHAIN_ID),
+      ).resolves.toMatch(/^0x/);
+      expect(storedLedgerAccounts[0].publicKey).toBe(mockAccounts[0].publicKey);
+    });
+
+    it("replaces a stored public key that is not the account's own", async () => {
+      // Stored by a build without the check above.
+      storedLedgerAccounts = [
+        { ...mockAccounts[0], publicKey: "0xWRONGSEED" },
+        mockAccounts[1],
+      ];
+      await reloaded();
+
+      await store.signAndSerializeTransaction(from, mockTxData, ACTIVE_CHAIN_ID);
+
+      expect(mockGetPublicKey).toHaveBeenCalledTimes(1);
+      expect(storedLedgerAccounts[0].publicKey).toBe(mockAccounts[0].publicKey);
+      const signedValues = mockFromValuesArray.mock.calls[0][0] as Uint8Array[];
+      expect(Buffer.from(signedValues[12]).toString()).not.toContain("WRONG");
     });
 
     it("should throw if signing fails", async () => {
       mockSignTransaction.mockRejectedValue(new Error("User rejected"));
 
       await expect(
-        store.signAndSerializeTransaction(
-          mockAccounts[0].address,
-          mockTxData,
-          mockCommon,
-        )
+        store.signAndSerializeTransaction(from, mockTxData, ACTIVE_CHAIN_ID),
       ).rejects.toThrow("User rejected");
+      // A signature the device refused says nothing about the stored key.
+      expect(storedLedgerAccounts).toEqual(mockAccounts);
     });
 
-    it("should throw if account not found after signing", async () => {
-      // Sign succeeds but then we remove accounts
-      mockSignTransaction.mockImplementation(async () => {
-        // Clear accounts to simulate race condition
-        store.accounts = [];
-        return { signature: "0xsig", rawTransaction: "0xraw" };
-      });
-
+    it("should throw for an address that is not a Ledger account", async () => {
       await expect(
         store.signAndSerializeTransaction(
-          mockAccounts[0].address,
+          UNKNOWN_ADDRESS,
           mockTxData,
-          mockCommon,
-        )
-      ).rejects.toThrow("Ledger account not found");
-    });
-
-    it("should throw if fetchPublicKey returns empty public key", async () => {
-      store.accounts = [{
-        address: "Q00000000000000000000000000000000000000000000000000000000123456789012345678901234567890123456789000000000000000000000000000000000",
-        derivationPath: "m/44'/238'/0'/0'/0'",
-        publicKey: "",
-        index: 0,
-      }];
-
-      mockGetPublicKey.mockResolvedValue({
-        address: "Q00000000000000000000000000000000000000000000000000000000123456789012345678901234567890123456789000000000000000000000000000000000",
-        derivationPath: "m/44'/238'/0'/0'/0'",
-        publicKey: "",
-      });
-
-      await expect(
-        store.signAndSerializeTransaction(
-          "Q00000000000000000000000000000000000000000000000000000000123456789012345678901234567890123456789000000000000000000000000000000000",
-          mockTxData,
-          mockCommon,
-        )
-      ).rejects.toThrow("Failed to fetch public key from Ledger");
+          ACTIVE_CHAIN_ID,
+        ),
+      ).rejects.toThrow("is not a Ledger account");
+      expect(mockSignTransaction).not.toHaveBeenCalled();
     });
 
     it("should pass descriptor, extraParams, signature, and publicKey to fromValuesArray", async () => {
-      store.accounts = [{ ...mockAccounts[0], publicKey: "0x1234" }];
-      await store.signAndSerializeTransaction(
-        mockAccounts[0].address,
-        mockTxData,
-        mockCommon,
-      );
+      storedLedgerAccounts = [
+        { ...mockAccounts[0], publicKey: "0xaabb" },
+        mockAccounts[1],
+      ];
+      await reloaded();
+      mockPublicKeyMatchesAddress.mockReturnValue(true);
 
-      const callArgs = mockFromValuesArray.mock.calls[0];
-      const valuesArray = callArgs[0] as any[];
+      await store.signAndSerializeTransaction(from, mockTxData, ACTIVE_CHAIN_ID);
 
-      // Should have 13 elements:
-      // 9 tx fields + descriptor + extraParams + signature + publicKey.
+      const valuesArray = mockFromValuesArray.mock.calls[0][0] as Uint8Array[];
+      // The first nine values are the unsigned transaction's own.
+      expect(valuesArray.slice(0, 9)).toEqual(mockRaw().slice(0, 9));
       expect(valuesArray).toHaveLength(13);
-      expect(valuesArray[9]).toBeInstanceOf(Uint8Array);
-      expect(valuesArray[9]).toHaveLength(3);
-      expect(valuesArray[10]).toBeInstanceOf(Uint8Array);
-      expect(valuesArray[10]).toHaveLength(0);
-      expect(valuesArray[11]).toEqual(Uint8Array.of(0xab, 0xcd, 0xef));
-      expect(valuesArray[12]).toEqual(Uint8Array.of(0x12, 0x34));
+      expect(valuesArray[9]).toBeInstanceOf(Uint8Array); // descriptor
+      expect(valuesArray[10]).toEqual(new Uint8Array([])); // extraParams
+      expect(valuesArray[11]).toEqual(new Uint8Array([0xab, 0xcd, 0xef])); // signature
+      expect(valuesArray[12]).toEqual(new Uint8Array([0xaa, 0xbb])); // publicKey
     });
   });
 });

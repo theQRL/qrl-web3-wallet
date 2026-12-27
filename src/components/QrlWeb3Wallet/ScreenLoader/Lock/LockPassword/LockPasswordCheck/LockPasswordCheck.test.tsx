@@ -1,6 +1,6 @@
 import { mockedStore } from "@/__mocks__/mockedStore";
 import { StoreProvider } from "@/stores/store";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
@@ -111,6 +111,67 @@ describe("LockPasswordCheck", () => {
     await userEvent.type(passwordField, "test123456");
     await waitFor(() => {
       expect(unlockButton).toBeEnabled();
+    });
+  });
+  describe("the account list after unlocking (CIPH-QRLWEXT-32)", () => {
+    const unlockWith = async (
+      qrlStore: Record<string, unknown>,
+      unlocked = true,
+    ) => {
+      const fetchAccounts = vi.fn(async () => {});
+      const validateActiveAccount = vi.fn(async () => {});
+      renderComponent(
+        mockedStore({
+          lockStore: { unlock: async () => unlocked },
+          qrlStore: {
+            fetchAccounts,
+            validateActiveAccount,
+            ...qrlStore,
+          } as never,
+        }),
+      );
+      await userEvent.type(screen.getByLabelText("password"), "test123456");
+      await userEvent.click(screen.getByRole("button", { name: "Unlock" }));
+      return { fetchAccounts, validateActiveAccount };
+    };
+
+    it("reads the account list again when this window holds none", async () => {
+      const { fetchAccounts, validateActiveAccount } = await unlockWith({
+        qrlAccounts: { isLoading: false, accounts: [] },
+      });
+
+      await waitFor(() => {
+        expect(validateActiveAccount).toHaveBeenCalledTimes(1);
+      });
+      expect(fetchAccounts).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves a list this window already holds alone", async () => {
+      const { fetchAccounts } = await unlockWith({
+        qrlAccounts: {
+          isLoading: false,
+          accounts: [
+            { accountAddress: `Q${"ab".repeat(64)}`, accountBalance: "1 QRL" },
+          ],
+        },
+      });
+
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: "Unlock" })).toBeEnabled();
+      });
+      expect(fetchAccounts).not.toHaveBeenCalled();
+    });
+
+    it("does not read the list after a wrong password", async () => {
+      const { fetchAccounts } = await unlockWith(
+        { qrlAccounts: { isLoading: false, accounts: [] } },
+        false,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText("The entered password is incorrect")).toBeInTheDocument();
+      });
+      expect(fetchAccounts).not.toHaveBeenCalled();
     });
   });
 });

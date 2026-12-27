@@ -118,6 +118,10 @@ export const LEDGER_CONFIG = {
 
   /**
    * Operation timeouts (in milliseconds).
+   *
+   * SIGNING_TIMEOUT bounds every step that waits for the user to answer a
+   * prompt on the device (approving a transaction, confirming an address).
+   * When it runs out the operation fails and the connection is dropped.
    */
   CONNECTION_TIMEOUT: 30000,
   SIGNING_TIMEOUT: 120000,
@@ -129,11 +133,11 @@ export const LEDGER_CONFIG = {
   MAX_APDU_SIZE: 255,
 
   /**
-   * Dilithium signature parameters.
+   * ML-DSA-87 signature parameters.
    *
-   * Dilithium signature is ~2420 bytes (vs 65B for ECDSA in Ethereum).
-   * It doesn't fit in a single APDU response (max 255B).
-   * We need to retrieve it in 18 chunks.
+   * An ML-DSA-87 signature is exactly 4627 bytes (vs 65B for ECDSA in
+   * Ethereum); see EXPECTED_SIGNATURE_BYTES below. It doesn't fit in a
+   * single APDU response, so it is retrieved in 18 chunks.
    */
   SIGNATURE_CHUNKS: 18,
   MAX_CHUNK_SIZE: 258,
@@ -204,6 +208,12 @@ export const LEDGER_ERROR_MESSAGES = {
   /** Device not connected - operation requires connection */
   NOT_CONNECTED:
     "Ledger device is not connected. Please connect your device first.",
+  /** A signing request arrived while another one is still on the device */
+  OPERATION_IN_PROGRESS:
+    "Another Ledger operation is in progress. Finish it on the device first.",
+  /** The connected device does not hold the key of this account */
+  WRONG_DEVICE:
+    "The connected Ledger does not hold this account. Check that the right device, PIN and passphrase are in use.",
   /** Device returned data of unexpected size during chunk reassembly */
   INCONSISTENT_DEVICE_RESPONSE:
     "Ledger device returned an unexpected response. Reconnect the device or check the QRL v2.0 app firmware version.",

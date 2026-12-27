@@ -32,4 +32,20 @@ describe("getMnemonicFromHexSeed", () => {
     expect(getMnemonicFromHexSeed(hexSeed)).toBe(expectedMnemonic);
     expect(getMnemonicFromHexSeed(hexSeed.slice(2))).toBe(expectedMnemonic);
   });
+
+  it.each([
+    // Not hex from the first pair: used to give an empty mnemonic.
+    ["0xzz9e3a48fa068514e89bc2be248be964d22672cc5e139034b0b39f0a9a174843"],
+    // Not hex in the middle: used to give the mnemonic of the bytes before it.
+    ["0x669e3a48fa068514e89bc2be248be964d2zz72cc5e139034b0b39f0a9a174843"],
+    // Half a byte at the end.
+    ["0x669e3a48fa068514e89bc2be248be964d22672cc5e139034b0b39f0a9a17484"],
+    ["0x"],
+    ["0x 669e3a48"],
+    ["0x0x669e3a48"],
+  ])("should refuse the hexseed %s instead of shortening it", (hexSeed) => {
+    expect(() => getMnemonicFromHexSeed(hexSeed)).toThrow(
+      "The hex seed is not valid hexadecimal",
+    );
+  });
 });

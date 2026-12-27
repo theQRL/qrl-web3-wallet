@@ -1,13 +1,15 @@
 import { BlockchainDataType } from "@/configuration/qrlBlockchainConfig";
 import { EXTENSION_MESSAGES } from "@/scripts/constants/streamConstants";
 import {
+  DAPP_APPROVAL_STARTED_MESSAGE,
   DAppRequestType,
   DAppResponseType,
 } from "@/scripts/middlewares/middlewareTypes";
 import { getSerializableObject } from "@/scripts/utils/scriptUtils";
+import GrantUtil from "@/utilities/grantUtil";
 import { getRequestOrigin } from "@/utilities/originUtil";
 import StorageUtil from "@/utilities/storageUtil";
-import { action, makeAutoObservable, observable } from "mobx";
+import { action, makeAutoObservable, observable, runInAction } from "mobx";
 import browser from "webextension-polyfill";
 
 type CurrentTabData = {
@@ -54,6 +56,7 @@ class DAppRequestStore {
       approvalProcessingStatus: observable.struct,
       fetchCurrentTabData: action.bound,
       disconnectFromCurrentTab: action.bound,
+      revokeOrigin: action.bound,
     });
     this.fetchCurrentTabData();
     this.subscribeToRequestStorage();
@@ -113,17 +116,42 @@ class DAppRequestStore {
     });
     const currentTab = tabs[0];
     const urlOrigin = new URL(currentTab?.url ?? "").origin;
-    this.currentTabData = {
-      favIconUrl: currentTab?.favIconUrl ?? "",
-      title: currentTab?.title ?? "",
-      urlOrigin,
-      connectedAccounts:
-        (await StorageUtil.getDAppsConnectedAccountsData(urlOrigin))
-          ?.accounts ?? [],
-      connectedBlockchains:
-        (await StorageUtil.getDAppsConnectedAccountsData(urlOrigin))
-          ?.blockchains ?? [],
-    };
+    const grant = await StorageUtil.getDAppsConnectedAccountsData(urlOrigin);
+    const connectedAccounts = await this.withoutRemovedAccounts(
+      grant?.accounts ?? [],
+    );
+    runInAction(() => {
+      this.currentTabData = {
+        favIconUrl: currentTab?.favIconUrl ?? "",
+        title: currentTab?.title ?? "",
+        urlOrigin,
+        connectedAccounts,
+        connectedBlockchains: grant?.blockchains ?? [],
+      };
+    });
+  }
+
+  /**
+   * The granted accounts that are still in the wallet. A grant can name an
+   * account that has since been removed; the connect and edit screens have
+   * no checkbox for it, so showing it as selected would write it back
+   * unseen. When the wallet's accounts cannot be read nothing is taken as
+   * granted. CIPH-QRLWEXT-26.
+   */
+  private async withoutRemovedAccounts(grantedAccounts: string[]) {
+    if (!grantedAccounts.length) return [];
+    try {
+      const walletAccounts = await StorageUtil.getAllAccounts();
+      return GrantUtil.existingAccounts(grantedAccounts, walletAccounts);
+    } catch {
+      return [];
+    }
+  }
+
+  /** Removes the grant of any origin, from the list of connected sites. */
+  async revokeOrigin(urlOrigin: string) {
+    await GrantUtil.revokeGrant(urlOrigin);
+    await this.fetchCurrentTabData();
   }
 
   async disconnectFromCurrentTab() {
@@ -171,7 +199,7 @@ class DAppRequestStore {
     if (!origin) return { accounts: [], blockchains: [] };
     const data = await StorageUtil.getDAppsConnectedAccountsData(origin);
     return {
-      accounts: data?.accounts ?? [],
+      accounts: await this.withoutRemovedAccounts(data?.accounts ?? []),
       blockchains: data?.blockchains ?? [],
     };
   }
@@ -214,6 +242,19 @@ class DAppRequestStore {
     };
   }
 
+  private notifyApprovalStarted(requestId?: string) {
+    try {
+      void Promise.resolve(
+        browser.runtime.sendMessage({
+          action: DAPP_APPROVAL_STARTED_MESSAGE,
+          requestId,
+        }),
+      ).catch(() => undefined);
+    } catch {
+      // The service worker is not reachable; its timer stays as it is.
+    }
+  }
+
   async onPermission(hasApproved: boolean) {
     const { method = "", requestId } = this.dAppRequestData ?? {};
     // Only ever run a handler that was registered for the request currently on
@@ -231,6 +272,13 @@ class DAppRequestStore {
         hasApproved: effectiveApproval,
       });
       if (handlerMatchesRequest) {
+        if (hasApproved) {
+          // Tell the service worker the approval has started, before any
+          // signing or broadcasting: its response timer must not answer
+          // "rejected" for a transaction that then goes out.
+          // CIPH-QRLWEXT-14.
+          this.notifyApprovalStarted(requestId);
+        }
         await this.onPermissionCallBack(hasApproved);
       } else if (hasApproved) {
         console.warn(

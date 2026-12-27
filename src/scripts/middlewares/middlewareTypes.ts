@@ -31,6 +31,15 @@ export type DAppResponseType = {
   response?: any;
 };
 
+/**
+ * Sent by the approval screen, with the `requestId`, when the user has
+ * confirmed a request and the wallet starts acting on it (signing, waiting
+ * for a Ledger device, broadcasting). The service worker stops the response
+ * timer of that request: from here on the answer is the screen's
+ * `DAPP_RESPONSE` or the closing of its lifecycle port. CIPH-QRLWEXT-14.
+ */
+export const DAPP_APPROVAL_STARTED_MESSAGE = "QRL_WALLET_DAPP_APPROVAL_STARTED";
+
 export const CAVEAT_TYPES = Object.freeze({
   RESTRICT_RETURNED_ACCOUNTS: "restrictReturnedAccounts",
   RESTRICT_NETWORK_SWITCHING: "restrictNetworkSwitching",

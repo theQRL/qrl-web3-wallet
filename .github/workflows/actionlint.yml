@@ -1,14 +1,13 @@
 name: Lint GitHub Actions
 
+# No `paths:` filter: both jobs are meant to be required status checks on
+# `main`, and a required check that is skipped by a path filter never reports,
+# which blocks the pull request. CIPH-QRLWEXT-6.
 on:
   push:
     branches: [main]
-    paths:
-      - '.github/workflows/**'
   pull_request:
     branches: [main]
-    paths:
-      - '.github/workflows/**'
   workflow_dispatch:
 
 concurrency:
@@ -45,7 +44,10 @@ jobs:
       - name: Run zizmor
         uses: zizmorcore/zizmor-action@b1d7e1fb5de872772f31590499237e7cce841e8e # v0.5.3
         with:
-          persona: pedantic
+          # `auditor` is the strictest persona: it reports everything
+          # `pedantic` does plus findings such as `secrets-outside-env`.
+          # CIPH-QRLWEXT-38.
+          persona: auditor
           config: .github/zizmor.yml
           # With advanced-security on (the action's default) zizmor writes
           # SARIF for the Security tab and exits 0 whatever it finds, so the

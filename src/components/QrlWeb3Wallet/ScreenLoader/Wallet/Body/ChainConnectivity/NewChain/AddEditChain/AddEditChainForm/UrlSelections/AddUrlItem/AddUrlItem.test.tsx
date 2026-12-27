@@ -67,4 +67,40 @@ describe("AddUrlItem", () => {
     expect(mockedAddUrl).toHaveBeenCalledTimes(1);
     expect(mockedAddUrl).toHaveBeenCalledWith("https://testUrl");
   });
+
+  describe("RPC URLs (CIPH-QRLWEXT-19)", () => {
+    const openDialog = async (mockedAddUrl: (url: string) => void) => {
+      renderComponent(mockedStore(), { addUrl: mockedAddUrl, isRpcUrl: true });
+      await userEvent.click(screen.getByRole("button", { name: "Add URL" }));
+      return {
+        urlField: screen.getByRole("textbox", { name: "url" }),
+        addButton: screen.getByRole("button", { name: "Add" }),
+      };
+    };
+
+    it.each([
+      "http://rpc.example/rpc",
+      "https://user:secret@rpc.example/rpc",
+      "ftp://localhost/rpc",
+    ])("refuses %s", async (url) => {
+      const mockedAddUrl = vi.fn();
+      const { urlField, addButton } = await openDialog(mockedAddUrl);
+      await userEvent.type(urlField, url);
+      expect(addButton).toBeDisabled();
+      expect(mockedAddUrl).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["https://Rpc.Example/rpc", "https://rpc.example/rpc"],
+      ["http://localhost:8545", "http://localhost:8545/"],
+      ["http://127.0.0.1:8545", "http://127.0.0.1:8545/"],
+    ])("adds %s in its normalised form", async (url, normalised) => {
+      const mockedAddUrl = vi.fn();
+      const { urlField, addButton } = await openDialog(mockedAddUrl);
+      await userEvent.type(urlField, url);
+      expect(addButton).toBeEnabled();
+      await userEvent.click(addButton);
+      expect(mockedAddUrl).toHaveBeenCalledWith(normalised);
+    });
+  });
 });

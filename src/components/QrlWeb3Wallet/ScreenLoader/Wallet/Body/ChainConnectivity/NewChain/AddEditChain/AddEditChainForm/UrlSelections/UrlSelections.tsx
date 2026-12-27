@@ -29,6 +29,11 @@ type UrlSelectionsProps = {
   defaultUrl: string;
   setDefaultUrl: (url: string) => void;
   canBeEmpty: boolean;
+  /**
+   * True for the list of RPC URLs: each one has to pass the wallet's RPC URL
+   * policy and is stored in its normalised form.
+   */
+  isRpcUrl?: boolean;
 };
 
 const UrlSelections = ({
@@ -38,6 +43,7 @@ const UrlSelections = ({
   defaultUrl,
   setDefaultUrl,
   canBeEmpty,
+  isRpcUrl = false,
 }: UrlSelectionsProps) => {
   const { t } = useTranslation();
   const addUrl = (url: string) => {
@@ -54,7 +60,7 @@ const UrlSelections = ({
     <div className="flex flex-col gap-2">
       <Label>{title}</Label>
       <div className="flex flex-col gap-2">
-        <AddUrlItem addUrl={addUrl} />
+        <AddUrlItem addUrl={addUrl} isRpcUrl={isRpcUrl} />
         {urls.map((urlItem) => {
           return (
             <Card key={urlItem} className="flex items-center justify-between gap-2 rounded-md p-2">

@@ -1,7 +1,16 @@
 name: Release artifact
 
-# Builds the Chrome extension zip for a released tag, attests its provenance and
-# uploads it to the tag's GitHub Release.
+# Builds the Chrome extension zip for a released tag, attests its provenance,
+# uploads it to the tag's draft GitHub Release and then publishes the release.
+#
+# semantic-release leaves the release as a draft (`draftRelease` in
+# .releaserc.json). The zip and its checksum are attached while it is a draft
+# and publishing is the last step, so nothing is ever added to a published
+# release. That is what the repository's "immutable releases" setting needs: a
+# published immutable release accepts no new or replaced asset. If this
+# workflow fails, the release stays a draft and nothing is public; re-run it
+# for the same tag (`gh workflow run release-artifact.yml --ref v<version>`).
+# CIPH-QRLWEXT-6.
 #
 # `release.yml` dispatches this workflow on the tag semantic-release created
 # (`gh workflow run release-artifact.yml --ref v<version>`). Running as a
@@ -33,7 +42,7 @@ jobs:
     # steps below also check the tag against main and its GitHub Release.
     if: github.repository == 'theQRL/qrl-web3-wallet' && github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
     permissions:
-      contents: write # upload the Chrome extension zip to the GitHub Release
+      contents: write # read the draft release, upload the zip, publish it
       id-token: write # OIDC token for build-provenance attestation
       attestations: write # write the provenance attestation
     steps:
@@ -47,9 +56,13 @@ jobs:
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e  # v6.4.0
         with:
           node-version: '22.x'
-          cache: 'npm'
+          # No dependency cache in the job that attests: a cache written by
+          # another ref must not be an input to the released build. `npm ci`
+          # below downloads every package and checks it against the lockfile.
+          # CIPH-QRLWEXT-38.
+          package-manager-cache: false
 
-      - name: Verify the tag is a published release of main
+      - name: Verify the tag is an unpublished draft release of main
         id: verify
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -65,8 +78,15 @@ jobs:
             echo "::error::$TAG is not on main"
             exit 1
           fi
-          if ! gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" > /dev/null; then
+          if ! IS_DRAFT=$(gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" --json isDraft --jq '.isDraft'); then
             echo "::error::no GitHub Release exists for $TAG"
+            exit 1
+          fi
+          # Assets are attached only while the release is a draft. A published
+          # release is left alone: with immutable releases it cannot be changed,
+          # and without them it must not be changed silently.
+          if [ "$IS_DRAFT" != "true" ]; then
+            echo "::error::the GitHub Release for $TAG is already published; this workflow only completes a draft"
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
@@ -104,21 +124,44 @@ jobs:
 
       # Build provenance for the artifact. Because this run is for the released
       # tag, the attestation names the tag and the release commit it points at:
-      #   gh attestation verify <zip> --repo theQRL/qrl-web3-wallet
-      # CIPH-QRLW326-13.
+      #   gh attestation verify <zip> --repo theQRL/qrl-web3-wallet \
+      #     --source-ref refs/tags/v<version> \
+      #     --signer-workflow theQRL/qrl-web3-wallet/.github/workflows/release-artifact.yml
+      # CIPH-QRLW326-13, CIPH-QRLWEXT-10.
       - name: Attest build provenance
         uses: actions/attest-build-provenance@96278af6caaf10aea03fd8d33a09a777ca52d62f  # v3.2.0
         with:
           subject-path: qrl-web3-wallet-chrome-v${{ steps.verify.outputs.version }}.zip
 
-      - name: Upload zip to release
+      - name: Upload zip to the draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.verify.outputs.version }}
         run: |
-          # No --clobber: replacing an already-published asset should be a
-          # deliberate act, not a routine one. CIPH-QRLW326-13.
+          # --clobber only ever replaces an asset of a draft (the verify step
+          # refused a published release): a re-run after a failed publish
+          # replaces what the failed run attached, so the published zip is the
+          # one this run built and attested. CIPH-QRLW326-13.
           gh release upload "v${VERSION}" \
             "qrl-web3-wallet-chrome-v${VERSION}.zip" \
             "qrl-web3-wallet-chrome-v${VERSION}.zip.sha256" \
+            --clobber \
             --repo "${GITHUB_REPOSITORY}"
+
+      # Last step: the release becomes public (and, with immutable releases
+      # on, locked) only once the zip and checksum are attached. The asset
+      # list is checked first so an incomplete release is never published.
+      # CIPH-QRLWEXT-6.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.verify.outputs.version }}
+        run: |
+          ASSETS=$(gh release view "v${VERSION}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')
+          for NAME in "qrl-web3-wallet-chrome-v${VERSION}.zip" "qrl-web3-wallet-chrome-v${VERSION}.zip.sha256"; do
+            if ! printf '%s\n' "$ASSETS" | grep -Fxq "$NAME"; then
+              echo "::error::$NAME is not attached to the draft release; not publishing"
+              exit 1
+            fi
+          done
+          gh release edit "v${VERSION}" --draft=false --repo "${GITHUB_REPOSITORY}"

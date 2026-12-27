@@ -1,9 +1,7 @@
-import { JsonRpcEngine } from "@theqrl/qrl-wallet-provider/json-rpc-engine";
 import { JsonRpcRequest } from "@theqrl/qrl-wallet-provider/utils";
 import { describe, expect, it, vi } from "vitest";
 import browser from "webextension-polyfill";
 import { appendSenderDataMiddleware } from "./appendSenderDataMiddleware";
-import { unrestrictedMethodsMiddleware } from "./unrestrictedMethodsMiddleware";
 
 const buildReq = (): JsonRpcRequest => ({
   id: 1,
@@ -84,20 +82,5 @@ describe("appendSenderDataMiddleware", () => {
     appendSenderDataMiddleware({ sender })(req as never, {} as never, () => {}, () => {});
 
     expect(req.senderData?.url).toBe("https://trusted.example/app");
-  });
-
-  it("routes an unrestricted request only to its originating frame", async () => {
-    vi.mocked(browser.tabs.sendMessage).mockResolvedValueOnce("0x1");
-    const engine = new JsonRpcEngine();
-    engine.push(appendSenderDataMiddleware({ sender: buildSender({ frameId: 7 }) }));
-    engine.push(unrestrictedMethodsMiddleware);
-
-    const request = { ...buildReq(), method: "qrl_chainId" };
-    expect(await engine.handle(request)).toMatchObject({ result: "0x1" });
-    expect(browser.tabs.sendMessage).toHaveBeenCalledWith(
-      42,
-      expect.objectContaining({ data: expect.objectContaining(request) }),
-      { frameId: 7 },
-    );
   });
 });

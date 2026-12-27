@@ -5,7 +5,8 @@ import { LEDGER_CONFIG, LEDGER_ERROR_MESSAGES } from "@/constants/ledger";
 vi.mock("./ledgerTransport", () => ({
   ledgerTransport: {
     isSupported: vi.fn<any>(),
-    isConnected: vi.fn<any>(),
+    isConnected: vi.fn<any>(() => true),
+    getConnectionId: vi.fn<any>(() => 1),
     connect: vi.fn<any>(),
     disconnect: vi.fn<any>(),
     send: vi.fn<any>(),
@@ -38,6 +39,12 @@ vi.mock("./ledgerApdu", () => ({
   bufferToHex: vi.fn<any>((buffer: Buffer) => "0x" + buffer.toString("hex")),
 }));
 
+// The key-to-address check has its own tests (ledgerPublicKey.test.ts); the
+// placeholder keys used here are not real ML-DSA-87 keys.
+vi.mock("./ledgerPublicKey", () => ({
+  publicKeyMatchesAddress: vi.fn<any>(() => true),
+}));
+
 // Note: We import modules dynamically in tests after applying mocks
 
 describe("LedgerService", () => {
@@ -55,7 +62,8 @@ describe("LedgerService", () => {
     vi.doMock("./ledgerTransport", () => ({
       ledgerTransport: {
         isSupported: vi.fn<any>(),
-        isConnected: vi.fn<any>(),
+        isConnected: vi.fn<any>(() => true),
+        getConnectionId: vi.fn<any>(() => 1),
         connect: vi.fn<any>(),
         disconnect: vi.fn<any>(),
         send: vi.fn<any>(),
@@ -87,6 +95,10 @@ describe("LedgerService", () => {
         Buffer.from(hex.replace(/^0x/, ""), "hex")
       ),
       bufferToHex: vi.fn<any>((buffer: Buffer) => "0x" + buffer.toString("hex")),
+    }));
+
+    vi.doMock("./ledgerPublicKey", () => ({
+      publicKeyMatchesAddress: vi.fn<any>(() => true),
     }));
 
     // Import fresh instance
@@ -626,6 +638,196 @@ describe("LedgerService", () => {
       expect(config).toHaveProperty("signingTimeout");
       expect(config.connectionTimeout).toBe(LEDGER_CONFIG.CONNECTION_TIMEOUT);
       expect(config.signingTimeout).toBe(LEDGER_CONFIG.SIGNING_TIMEOUT);
+    });
+  });
+
+  // CIPH-QRLWEXT-35: multi-APDU operations are serialised, belong to one
+  // connection, and do not wait on the device for ever.
+  describe("sequencing", () => {
+    const STATUS_OK = Buffer.from([0x90, 0x00]);
+    const publicKeyResponse = (p2: number) =>
+      Buffer.concat([
+        Buffer.alloc(p2 === 0 ? 25 : p2 === 11 ? 12 : 258, 0xcc),
+        STATUS_OK,
+      ]);
+    const signatureResponse = (p1: number, p2: number) =>
+      Buffer.concat([
+        Buffer.alloc(p1 === 0x02 ? (p2 === 17 ? 241 : 258) : 0, 0xaa),
+        STATUS_OK,
+      ]);
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    it("does not interleave the APDUs of two operations", async () => {
+      const { ledgerTransport: transport } = await import("./ledgerTransport");
+      const { packDerivationPath } = await import("./ledgerApdu");
+      // The first path is packed as 0x01 bytes, the second as 0x02 bytes, so
+      // every step-1 APDU shows which operation it belongs to.
+      vi.mocked(packDerivationPath)
+        .mockReturnValueOnce(Buffer.alloc(21, 1))
+        .mockReturnValueOnce(Buffer.alloc(21, 2));
+      const order: string[] = [];
+      let operation = "";
+      vi.mocked(transport.send).mockImplementation(
+        async (_cla, _ins, _p1, p2, data) => {
+          if (p2 === 0) operation = data?.[0] === 1 ? "first" : "second";
+          order.push(`${operation}:${p2}`);
+          await tick();
+          return publicKeyResponse(p2);
+        }
+      );
+
+      await Promise.all([
+        ledgerService.getPublicKey("m/44'/238'/0'/0/0"),
+        ledgerService.getPublicKey("m/44'/238'/0'/0/1"),
+      ]);
+
+      const steps = Array.from({ length: 12 }, (_, p2) => p2);
+      expect(order).toEqual([
+        ...steps.map((p2) => `first:${p2}`),
+        ...steps.map((p2) => `second:${p2}`),
+      ]);
+    });
+
+    it("runs the next operation after one that failed", async () => {
+      const { ledgerTransport: transport } = await import("./ledgerTransport");
+      vi.mocked(transport.send)
+        .mockRejectedValueOnce(new Error("first failed"))
+        .mockResolvedValue(Buffer.concat([Buffer.from("QRL"), STATUS_OK]));
+
+      const first = ledgerService.getAppName();
+      const second = ledgerService.getAppName();
+
+      await expect(first).rejects.toThrow("first failed");
+      await expect(second).resolves.toBe("QRL v2.0");
+    });
+
+    it("fails a public-key fetch when the device disconnects between two chunks", async () => {
+      const { ledgerTransport: transport } = await import("./ledgerTransport");
+      let connected = true;
+      vi.mocked(transport.isConnected).mockImplementation(() => connected);
+      vi.mocked(transport.send).mockImplementation(
+        async (_cla, _ins, _p1, p2) => {
+          // The device goes away after the third chunk was answered.
+          if (p2 === 3) connected = false;
+          return publicKeyResponse(p2);
+        }
+      );
+
+      await expect(
+        ledgerService.getPublicKey("m/44'/238'/0'/0/0")
+      ).rejects.toThrow(LEDGER_ERROR_MESSAGES.DEVICE_DISCONNECTED);
+
+      // Step 1 and chunks 1 to 3, and nothing after the disconnect. The
+      // transport would otherwise reconnect on the next send.
+      expect(transport.send).toHaveBeenCalledTimes(4);
+      expect(transport.connect).toHaveBeenCalledTimes(1);
+    });
+
+    it("fails a signature when another connection has replaced the one it started on", async () => {
+      const { ledgerTransport: transport } = await import("./ledgerTransport");
+      let connectionId = 1;
+      vi.mocked(transport.getConnectionId).mockImplementation(
+        () => connectionId
+      );
+      vi.mocked(transport.send).mockImplementation(
+        async (_cla, _ins, p1, p2) => {
+          // Unplugged and plugged in again (or another Ledger) while the
+          // signature chunks are being read: connected, but not the same.
+          if (p1 === 0x02 && p2 === 5) connectionId = 2;
+          return signatureResponse(p1, p2);
+        }
+      );
+
+      await expect(
+        ledgerService.signTransaction("m/44'/238'/0'/0/0", "0xaabbccdd")
+      ).rejects.toThrow(LEDGER_ERROR_MESSAGES.DEVICE_DISCONNECTED);
+
+      // Path, last chunk (signature chunk 0), signature chunks 1 to 5.
+      expect(transport.send).toHaveBeenCalledTimes(7);
+    });
+
+    it("gives up on a prompt the user does not answer, and drops the connection", async () => {
+      vi.useFakeTimers();
+      try {
+        const { ledgerTransport: transport } = await import(
+          "./ledgerTransport"
+        );
+        vi.mocked(transport.disconnect).mockResolvedValue(undefined);
+        vi.mocked(transport.send).mockImplementation((_cla, _ins, p1, p2) =>
+          // The last transaction chunk is the one the device answers only
+          // once the user has approved; here it never does.
+          p1 === 0x02
+            ? new Promise<Buffer>(() => undefined)
+            : Promise.resolve(signatureResponse(p1, p2))
+        );
+        const onSigningStatusChange = vi.fn<any>();
+        ledgerService.setCallbacks({ onSigningStatusChange });
+
+        const signing = ledgerService.signTransaction(
+          "m/44'/238'/0'/0/0",
+          "0xaabbccdd"
+        );
+        const outcome = expect(signing).rejects.toThrow(
+          LEDGER_ERROR_MESSAGES.TIMEOUT
+        );
+        await vi.advanceTimersByTimeAsync(LEDGER_CONFIG.SIGNING_TIMEOUT - 1);
+        expect(transport.disconnect).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        await outcome;
+
+        expect(transport.disconnect).toHaveBeenCalledTimes(1);
+        expect(onSigningStatusChange).toHaveBeenLastCalledWith("error");
+
+        // The queue is free again for the next operation.
+        vi.mocked(transport.send).mockResolvedValue(
+          Buffer.concat([Buffer.from("QRL"), STATUS_OK])
+        );
+        await expect(ledgerService.getAppName()).resolves.toBe("QRL v2.0");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("bounds the wait for an address confirmation as well", async () => {
+      vi.useFakeTimers();
+      try {
+        const { ledgerTransport: transport } = await import(
+          "./ledgerTransport"
+        );
+        vi.mocked(transport.disconnect).mockResolvedValue(undefined);
+        vi.mocked(transport.send).mockImplementation(
+          () => new Promise<Buffer>(() => undefined)
+        );
+
+        const outcome = expect(
+          ledgerService.verifyAddress("m/44'/238'/0'/0/0")
+        ).rejects.toThrow(LEDGER_ERROR_MESSAGES.TIMEOUT);
+        await vi.advanceTimersByTimeAsync(LEDGER_CONFIG.SIGNING_TIMEOUT);
+        await outcome;
+
+        expect(transport.disconnect).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  describe("getPublicKey binding", () => {
+    it("refuses chunks that are not the key of the address the device reported", async () => {
+      const { ledgerTransport: transport } = await import("./ledgerTransport");
+      const { publicKeyMatchesAddress } = await import("./ledgerPublicKey");
+      vi.mocked(publicKeyMatchesAddress).mockReturnValue(false);
+      vi.mocked(transport.send).mockImplementation(
+        async (_cla, _ins, _p1, p2) =>
+          Buffer.concat([
+            Buffer.alloc(p2 === 0 ? 25 : p2 === 11 ? 12 : 258, 0xcc),
+            Buffer.from([0x90, 0x00]),
+          ])
+      );
+
+      await expect(
+        ledgerService.getPublicKey("m/44'/238'/0'/0/0")
+      ).rejects.toThrow(LEDGER_ERROR_MESSAGES.INCONSISTENT_DEVICE_RESPONSE);
     });
   });
 });

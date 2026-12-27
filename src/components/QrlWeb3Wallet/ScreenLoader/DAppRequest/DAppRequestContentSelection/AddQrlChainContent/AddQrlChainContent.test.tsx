@@ -1,10 +1,31 @@
 import { mockedStore } from "@/__mocks__/mockedStore";
 import { StoreProvider } from "@/stores/store";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
+import StorageUtil from "@/utilities/storageUtil";
 import AddQrlChainContent from "./AddQrlChainContent";
+
+// The confirm button is disabled for a moment after the request appears.
+// These tests skip that wait, except the ones about the wait itself.
+const arming = vi.hoisted(() => ({ useRealHook: false }));
+vi.mock(
+  "@/components/QrlWeb3Wallet/ScreenLoader/DAppRequest/useApprovalArming",
+  async (importOriginal) => {
+    const original =
+      await importOriginal<
+        typeof import("@/components/QrlWeb3Wallet/ScreenLoader/DAppRequest/useApprovalArming")
+      >();
+    return {
+      ...original,
+      useApprovalArming: (requestId?: string) =>
+        arming.useRealHook
+          ? original.useApprovalArming(requestId)
+          : { isArmed: true, isArmedNow: () => true },
+    };
+  },
+);
 
 vi.mock("@/utilities/storageUtil", () => ({
   __esModule: true,
@@ -49,6 +70,9 @@ describe("AddQrlChainContent", () => {
     expect(screen.getByText("Mocked Add Qrl Chain Info")).toBeInTheDocument();
     expect(
       screen.getByText("Do you want to add this chain?"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Adding the chain does not switch the wallet to it."),
     ).toBeInTheDocument();
     const noButton = screen.getByRole("button", { name: "No" });
     expect(noButton).toBeInTheDocument();
@@ -100,6 +124,7 @@ describe("AddQrlChainContent", () => {
         chainFound: false,
         updatedChainList: [],
       }));
+      const selectBlockchain = vi.fn(async () => {});
       renderComponent(
         mockedStore({
           dAppRequestStore: {
@@ -124,11 +149,11 @@ describe("AddQrlChainContent", () => {
               await onPermissionCallBack?.(hasApproved);
             },
           },
-          qrlStore: { addChain },
+          qrlStore: { addChain, selectBlockchain },
         }),
       );
       await userEvent.click(screen.getByRole("button", { name: "Yes" }));
-      return addChain;
+      return Object.assign(addChain, { selectBlockchain });
     };
 
     it.each(["http://rpc.example/rpc", "ftp://localhost/rpc"])(
@@ -165,6 +190,32 @@ describe("AddQrlChainContent", () => {
       );
     });
 
+    it("stores only the RPC URLs that pass the URL policy, normalised (CIPH-QRLWEXT-19)", async () => {
+      const addChain = await approveWithRpcUrls([
+        "http://rpc.example/rpc",
+        " https://rpc.example/rpc ",
+        "https://user:secret@rpc.example/rpc",
+        "wss://rpc.example/ws",
+        "https://rpc.example/rpc",
+        "http://127.0.0.1:8545",
+      ]);
+
+      expect(addChain).toHaveBeenCalledWith(
+        expect.objectContaining({
+          rpcUrls: ["https://rpc.example/rpc", "http://127.0.0.1:8545/"],
+          defaultRpcUrl: "https://rpc.example/rpc",
+        }),
+      );
+    });
+
+    it("adds the chain without switching the wallet to it (CIPH-QRLWEXT-1)", async () => {
+      const addChain = await approveWithRpcUrls(["https://rpc.example/rpc"]);
+
+      expect(addChain).toHaveBeenCalledTimes(1);
+      expect(StorageUtil.setAllBlockChains).toHaveBeenCalledTimes(1);
+      expect(addChain.selectBlockchain).not.toHaveBeenCalled();
+    });
+
     it("keeps the first URL when it is acceptable", async () => {
       const addChain = await approveWithRpcUrls([
         "https://rpc.example/rpc",
@@ -175,5 +226,33 @@ describe("AddQrlChainContent", () => {
         expect.objectContaining({ defaultRpcUrl: "https://rpc.example/rpc" }),
       );
     });
+  });
+
+  it("should keep the Yes button disabled for a moment after the request appears (CIPH-QRLWEXT-16)", async () => {
+    arming.useRealHook = true;
+    try {
+      const mockedOnPermission = vi.fn(async () => {});
+      renderComponent(
+        mockedStore({
+          dAppRequestStore: {
+            onPermission: mockedOnPermission,
+            canProceed: true,
+          },
+        }),
+      );
+
+      const yesButton = screen.getByRole("button", { name: "Yes" });
+      expect(yesButton).toBeDisabled();
+      await userEvent.click(yesButton);
+      expect(mockedOnPermission).not.toHaveBeenCalled();
+      // Rejecting needs no wait.
+      expect(screen.getByRole("button", { name: "No" })).toBeEnabled();
+
+      await waitFor(() => expect(yesButton).toBeEnabled(), { timeout: 3000 });
+      await userEvent.click(yesButton);
+      expect(mockedOnPermission).toHaveBeenCalledWith(true);
+    } finally {
+      arming.useRealHook = false;
+    }
   });
 });

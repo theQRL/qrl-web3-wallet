@@ -23,6 +23,13 @@ import {
 import { formatFiatCompact } from "@/functions/formatFiat";
 import { parseBalanceValue } from "@/functions/parseBalanceValue";
 import { quantaToPlanck, toTokenBaseUnits } from "@/functions/toTokenBaseUnits";
+import {
+  FeeGuardError,
+  type FeeGuardErrorCode,
+  type FeeQuote,
+  type FeeSigningOptions,
+  planckToQuantaText,
+} from "@/functions/transactionFeeGuard";
 import { ROUTES } from "@/router/router";
 import { BALANCE_UNAVAILABLE } from "@/stores/qrlStore";
 import { useStore } from "@/stores/store";
@@ -67,6 +74,14 @@ const createFormSchema = (t: TFunction) =>
         message: t("validation.addressInvalid"),
         path: ["receiverAddress"],
       },
+    )
+    // Nobody holds the key of the zero address: what is sent there is lost.
+    .refine(
+      (fields) => !AddressUtil.isZeroAddress(fields.receiverAddress),
+      {
+        message: t("validation.zeroAddress"),
+        path: ["receiverAddress"],
+      },
     );
 
 const TokenTransfer = observer(() => {
@@ -90,7 +105,8 @@ const TokenTransfer = observer(() => {
     signQrc20Token,
     sendRawTransaction,
     qrlInstance,
-    getGasFeeData,
+    getSigningChainId,
+    getSigningFees,
     getAccountBalance,
   } = qrlStore;
   const { accountAddress } = activeAccount;
@@ -113,6 +129,18 @@ const TokenTransfer = observer(() => {
   const [resolvedName, setResolvedName] = useState<string | null>(null);
   const [qrnsResolving, setQrnsResolving] = useState(false);
   const [qrnsError, setQrnsError] = useState<string | null>(null);
+  // The fee values behind the fee the selector displays: these are signed.
+  const [feeQuote, setFeeQuote] = useState<FeeQuote | undefined>();
+  const [feeRefreshKey, setFeeRefreshKey] = useState(0);
+  // The total fee, in planck, the user was shown as unusually high. Sending
+  // again confirms a fee up to this figure, and nothing above it.
+  const [highFeeToConfirm, setHighFeeToConfirm] = useState<
+    bigint | undefined
+  >();
+  const feeSigningOptions = (): FeeSigningOptions => ({
+    feeQuote,
+    confirmedMaxFee: highFeeToConfirm,
+  });
   const isBalanceUnavailable =
     accountBalance === BALANCE_UNAVAILABLE ||
     (isQrc20Token && tokenBalance === BALANCE_UNAVAILABLE);
@@ -127,7 +155,18 @@ const TokenTransfer = observer(() => {
     gasLimit?: number;
     data?: string;
     value?: string;
+    errorCode?: FeeGuardErrorCode;
+    refusedMaxFee?: string;
+    chainId?: string;
   };
+
+  const ledgerSigningError = (error: unknown): Partial<SignResult> => ({
+    error: error instanceof Error ? error.message : String(error),
+    ...(error instanceof FeeGuardError && {
+      errorCode: error.code,
+      refusedMaxFee: error.maxFee.toString(),
+    }),
+  });
 
   const signNativeTokenLocal = async (
     formData: z.infer<typeof FormSchema>,
@@ -144,6 +183,7 @@ const TokenTransfer = observer(() => {
         amountText,
         seed,
         gasFeeOverrides,
+        feeSigningOptions(),
       );
     }
   };
@@ -155,21 +195,26 @@ const TokenTransfer = observer(() => {
     let result: SignResult = { error: "" };
 
     try {
-      const { maxFeePerGas, maxPriorityFeePerGas } =
-        await getGasFeeData(gasFeeOverrides);
-      const gasLimit =
-        gasFeeOverrides?.tier === "advanced" && gasFeeOverrides.gasLimit
-          ? gasFeeOverrides.gasLimit
-          : NATIVE_TOKEN_UNITS_OF_GAS;
+      // The chain ID of the wallet's stored active chain, never the node's
+      // answer; signing is refused when the node reports another one.
+      const chainId = await getSigningChainId();
+      // The fee values the form displayed, within the fee bound.
+      const { gasLimit, maxFeePerGas, maxPriorityFeePerGas } =
+        await getSigningFees(
+          gasFeeOverrides?.tier === "advanced" && gasFeeOverrides.gasLimit
+            ? gasFeeOverrides.gasLimit
+            : NATIVE_TOKEN_UNITS_OF_GAS,
+          gasFeeOverrides,
+          feeSigningOptions(),
+        );
       const nonce = await qrlInstance?.getTransactionCount(accountAddress, "pending");
-      const chainId = await qrlInstance?.getChainId();
 
-      const common = Common.custom({ chainId: Number(chainId) });
+      const common = Common.custom({ chainId: Number(BigInt(chainId)) });
       const planck = quantaToPlanck(amountText);
       const txData = {
         nonce: `0x${(nonce ?? 0).toString(16)}`,
-        maxPriorityFeePerGas: `0x${Number(maxPriorityFeePerGas).toString(16)}`,
-        maxFeePerGas: `0x${Number(maxFeePerGas).toString(16)}`,
+        maxPriorityFeePerGas: `0x${maxPriorityFeePerGas.toString(16)}`,
+        maxFeePerGas: `0x${maxFeePerGas.toString(16)}`,
         gasLimit: `0x${BigInt(gasLimit).toString(16)}`,
         to: formData.receiverAddress,
         value: `0x${planck.toString(16)}`,
@@ -192,10 +237,11 @@ const TokenTransfer = observer(() => {
         maxPriorityFeePerGas: maxPriorityFeePerGas.toString(),
         gasLimit,
         value: planck.toString(),
+        chainId,
       };
     } catch (error) {
       console.error("[TokenTransfer] Ledger signing failed:", error);
-      result.error = error instanceof Error ? error.message : String(error);
+      result = { ...result, ...ledgerSigningError(error) };
     }
 
     return result;
@@ -218,6 +264,7 @@ const TokenTransfer = observer(() => {
         tokenContractAddress,
         tokenDecimals,
         gasFeeOverrides,
+        feeSigningOptions(),
       );
     }
   };
@@ -242,20 +289,22 @@ const TokenTransfer = observer(() => {
         toTokenBaseUnits(amountText, tokenDecimals),
       );
       const encodedData = contractTransfer.encodeABI();
-      const { maxFeePerGas, maxPriorityFeePerGas } =
-        await getGasFeeData(gasFeeOverrides);
-      const gasLimit =
-        gasFeeOverrides?.tier === "advanced" && gasFeeOverrides.gasLimit
-          ? gasFeeOverrides.gasLimit
-          : QRC_20_TOKEN_UNITS_OF_GAS;
+      const chainId = await getSigningChainId();
+      const { gasLimit, maxFeePerGas, maxPriorityFeePerGas } =
+        await getSigningFees(
+          gasFeeOverrides?.tier === "advanced" && gasFeeOverrides.gasLimit
+            ? gasFeeOverrides.gasLimit
+            : QRC_20_TOKEN_UNITS_OF_GAS,
+          gasFeeOverrides,
+          feeSigningOptions(),
+        );
       const nonce = await qrlInstance.getTransactionCount(accountAddress, "pending");
-      const chainId = await qrlInstance.getChainId();
 
-      const common = Common.custom({ chainId: Number(chainId) });
+      const common = Common.custom({ chainId: Number(BigInt(chainId)) });
       const txData = {
         nonce: `0x${(nonce ?? 0).toString(16)}`,
-        maxPriorityFeePerGas: `0x${Number(maxPriorityFeePerGas).toString(16)}`,
-        maxFeePerGas: `0x${Number(maxFeePerGas).toString(16)}`,
+        maxPriorityFeePerGas: `0x${maxPriorityFeePerGas.toString(16)}`,
+        maxFeePerGas: `0x${maxFeePerGas.toString(16)}`,
         gasLimit: `0x${BigInt(gasLimit).toString(16)}`,
         to: tokenContractAddress,
         value: "0x0",
@@ -278,10 +327,11 @@ const TokenTransfer = observer(() => {
         maxPriorityFeePerGas: maxPriorityFeePerGas.toString(),
         gasLimit,
         data: encodedData,
+        chainId,
       };
     } catch (error) {
       console.error("[TokenTransfer] Ledger QRC-20 signing failed:", error);
-      result.error = error instanceof Error ? error.message : String(error);
+      result = { ...result, ...ledgerSigningError(error) };
     }
 
     return result;
@@ -310,6 +360,25 @@ const TokenTransfer = observer(() => {
         formData = { ...formData, receiverAddress: resolvedAddress };
       }
 
+      // A name can resolve to the zero address; the field's own check only
+      // sees the name.
+      if (AddressUtil.isZeroAddress(formData.receiverAddress)) {
+        control.setError("receiverAddress", {
+          message: t("validation.zeroAddress"),
+        });
+        return;
+      }
+
+      // What is signed is the fee the selector displayed. With the advanced
+      // fields open the user's own values are signed instead.
+      if (gasFeeOverrides?.tier !== "advanced" && !feeQuote) {
+        setFeeRefreshKey((key) => key + 1);
+        control.setError("amount", {
+          message: t("transfer.errorFeeNotDisplayed"),
+        });
+        return;
+      }
+
       // Step 1: Sign the transaction (fast — no blockchain wait)
       let signResult: SignResult;
       if (isQrc20Token) {
@@ -328,7 +397,25 @@ const TokenTransfer = observer(() => {
         gasLimit,
         data,
         value,
+        errorCode,
+        refusedMaxFee,
       } = signResult;
+
+      if (errorCode === "FEE_ABOVE_BOUND" && refusedMaxFee) {
+        // Nothing was signed. The figure is shown, and sending again
+        // confirms a fee up to it.
+        setHighFeeToConfirm(BigInt(refusedMaxFee));
+        return;
+      }
+
+      if (errorCode === "FEE_CHANGED") {
+        // Nothing was signed. The selector fetches and shows the new fee.
+        setFeeRefreshKey((key) => key + 1);
+        control.setError("amount", {
+          message: t("transfer.errorFeeChanged"),
+        });
+        return;
+      }
 
       if (error) {
         control.setError("amount", {
@@ -344,8 +431,10 @@ const TokenTransfer = observer(() => {
         return;
       }
 
-      // Step 2: Save as "pending" in transaction history
-      const { chainId } = await StorageUtil.getActiveBlockChain();
+      // Step 2: Save as "pending" in transaction history, under the chain
+      // the transaction was signed for.
+      const chainId =
+        signResult.chainId ?? (await StorageUtil.getActiveBlockChain()).chainId;
       const historyEntry: TransactionHistoryEntry = {
         id: transactionHash,
         from: accountAddress,
@@ -420,6 +509,7 @@ const TokenTransfer = observer(() => {
   }
 
   const resetForm = async () => {
+    setHighFeeToConfirm(undefined);
     await StorageUtil.clearTransactionValues();
     reset({ receiverAddress: "", amount: 0 });
   };
@@ -579,6 +669,14 @@ const TokenTransfer = observer(() => {
   ]);
 
   const watchedReceiver = watch("receiverAddress");
+  // Tokens sent to the token's own contract are, as a rule, lost.
+  const isReceiverTokenContract =
+    isQrc20Token &&
+    !!tokenContractAddress &&
+    AddressUtil.isSameQrlAddress(
+      resolvedAddress ?? watchedReceiver ?? "",
+      tokenContractAddress,
+    );
   const resolveTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
@@ -699,6 +797,16 @@ const TokenTransfer = observer(() => {
                             {qrnsError}
                           </p>
                         )}
+                        {isReceiverTokenContract && (
+                          <p
+                            role="alert"
+                            className="text-xs font-medium text-amber-500"
+                          >
+                            {t("transfer.warningReceiverIsTokenContract", {
+                              tokenSymbol,
+                            })}
+                          </p>
+                        )}
                         <FormMessage />
                       </FormItem>
                     )}
@@ -760,7 +868,19 @@ const TokenTransfer = observer(() => {
                     disabled={isSubmitting}
                     onOverridesChange={setGasFeeOverrides}
                     onGasFeeCalculated={setEstimatedGasFee}
+                    onFeeQuoteChange={setFeeQuote}
+                    refreshKey={feeRefreshKey}
                   />
+                  {highFeeToConfirm !== undefined && (
+                    <p
+                      role="alert"
+                      className="text-sm font-medium text-destructive"
+                    >
+                      {t("transfer.highFeeConfirm", {
+                        fee: planckToQuantaText(highFeeToConfirm),
+                      })}
+                    </p>
+                  )}
                 </div>
               </div>
             </CardContent>

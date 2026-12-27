@@ -1,8 +1,14 @@
+// The explorer the transaction detail screen links to. Earlier builds listed
+// a page that is not a block explorer here (RETIRED_BLOCK_EXPLORER_URL).
+// CIPH-QRLWEXT-39.
+export const QRL_BLOCK_EXPLORER_URL = "https://explorer.theqrl.org";
+const RETIRED_BLOCK_EXPLORER_URL = "https://www.theqrl.org/markets/";
+
 const QRL_MAINNET_DATA = {
   chainId: "0x1",
   chainName: "QRL 2.0 Mainnet",
   rpcUrls: ["http://127.0.0.1:8545"],
-  blockExplorerUrls: ["https://www.theqrl.org/markets/"],
+  blockExplorerUrls: [QRL_BLOCK_EXPLORER_URL],
   nativeCurrency: {
     name: "Quanta",
     symbol: "QRL",
@@ -17,7 +23,7 @@ const QRL_TESTNET_DATA = {
   chainId: "0x7e7e",
   chainName: "QRL v2.0 RC1 Testnet",
   rpcUrls: ["https://rc1-rpc.qrl.dev:8545"],
-  blockExplorerUrls: ["https://www.theqrl.org/markets/"],
+  blockExplorerUrls: [QRL_BLOCK_EXPLORER_URL],
   nativeCurrency: {
     name: "Quanta",
     symbol: "QRL",
@@ -98,6 +104,8 @@ const isCompleteChain = (chain: object) => {
  *   order, ahead of the custom chains.
  * - An entry that is not a complete chain is dropped; for a built-in chain
  *   the shipped definition then takes its place.
+ * - A saved built-in chain that still lists the retired non-explorer page as
+ *   its block explorer gets the shipped explorer URL in its place.
  * - Everything else is kept as saved, including edits to a built-in chain and
  *   a custom chain that already uses a built-in chain's ID.
  */
@@ -109,9 +117,30 @@ export const reconcileBlockchains = (
     QRL_BLOCKCHAINS.some((chain) => sameId(chain.chainId, chainId));
   const isChain = (chain: unknown): chain is BlockchainDataType =>
     typeof chain === "object" && chain !== null && isCompleteChain(chain);
+  const currentExplorer = (url: string) =>
+    url === RETIRED_BLOCK_EXPLORER_URL ? QRL_BLOCK_EXPLORER_URL : url;
+  const withCurrentExplorer = (saved: BlockchainDataType) => {
+    // The list may be absent on a saved entry, whatever the type says.
+    const savedUrls: unknown = saved.blockExplorerUrls;
+    const urls = Array.isArray(savedUrls)
+      ? savedUrls.filter((url): url is string => typeof url === "string")
+      : undefined;
+    const listsRetired =
+      saved.defaultBlockExplorerUrl === RETIRED_BLOCK_EXPLORER_URL ||
+      urls?.includes(RETIRED_BLOCK_EXPLORER_URL) === true;
+    if (!listsRetired) return saved;
+    return {
+      ...saved,
+      defaultBlockExplorerUrl: currentExplorer(saved.defaultBlockExplorerUrl),
+      ...(urls && {
+        blockExplorerUrls: Array.from(new Set(urls.map(currentExplorer))),
+      }),
+    };
+  };
   const kept = stored
     .filter(isChain)
-    .filter((chain) => chain.isCustomChain || isBuiltIn(chain.chainId));
+    .filter((chain) => chain.isCustomChain || isBuiltIn(chain.chainId))
+    .map((chain) => (chain.isCustomChain ? chain : withCurrentExplorer(chain)));
   const builtIns = QRL_BLOCKCHAINS.map(
     (chain) =>
       kept.find((saved) => sameId(saved.chainId, chain.chainId)) ?? chain,

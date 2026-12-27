@@ -9,11 +9,11 @@ const WatchAssetInfo = () => {
   const { dAppRequestStore } = useStore();
   const { dAppRequestData } = dAppRequestStore;
 
-  const paramsObject = dAppRequestData?.params[0];
+  const paramsObject = dAppRequestData?.params?.[0];
   const asset = paramsObject?.options;
 
   const { prefix, addressSplit } = StringUtil.getSplitAddress(
-    asset?.address ?? "",
+    typeof asset?.address === "string" ? asset.address : "",
   );
 
   return (
@@ -29,13 +29,19 @@ const WatchAssetInfo = () => {
           <div className="flex gap-4">
             <div className="flex flex-col gap-1 transition-all duration-1000">
               <div>{t('dapp.watchAsset.symbol')}</div>
-              <div className="font-bold text-secondary">{asset?.symbol}</div>
+              <div className="break-all font-bold text-secondary">
+                {String(asset?.symbol ?? "")}
+              </div>
             </div>
-            <CurrencyImagePreload iconUrls={[asset?.image ?? ""]} />
+            <CurrencyImagePreload
+              iconUrls={[typeof asset?.image === "string" ? asset.image : ""]}
+            />
           </div>
           <div className="flex flex-col gap-1">
             <div>{t('dapp.watchAsset.decimals')}</div>
-            <div className="font-bold text-secondary">{asset?.decimals}</div>
+            <div className="font-bold text-secondary">
+              {String(asset?.decimals ?? "")}
+            </div>
           </div>
         </div>
       </div>

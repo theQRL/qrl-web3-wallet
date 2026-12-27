@@ -24,14 +24,14 @@ describe("DAppBadgeIcon", () => {
           hasDAppConnected: true,
           currentTabData: {
             title: "Test Title",
-            favIconUrl: "http://testIconUrl",
+            favIconUrl: "https://icons.example/icon.png",
           },
         },
       }),
     );
 
     const img = screen.getByRole("img");
-    expect(img).toHaveAttribute("src", "http://testIconUrl");
+    expect(img).toHaveAttribute("src", "https://icons.example/icon.png");
     expect(img).toHaveAttribute("alt", "Test Title");
     expect(screen.queryByTestId("loader-icon")).not.toBeInTheDocument();
     expect(screen.queryByTestId("wifi-off-icon")).not.toBeInTheDocument();

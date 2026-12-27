@@ -13,10 +13,20 @@ import {
   QRC_20_CONTRACT_ABI,
   QRC_20_TOKEN_UNITS_OF_GAS,
 } from "@/constants/qrc20Token";
+import { formatTokenUnits } from "@/functions/formatTokenUnits";
 import { getOptimalTokenBalance } from "@/functions/getOptimalTokenBalance";
 import { quantaToPlanck, toTokenBaseUnits } from "@/functions/toTokenBaseUnits";
+import {
+  assertFeeWithinBound,
+  FeeGuardError,
+  type FeeGuardErrorCode,
+  type FeeQuote,
+  type FeeSigningOptions,
+  resolveSigningFees,
+} from "@/functions/transactionFeeGuard";
 import type { GasFeeOverrides } from "@/types/gasFee";
 import type { TransactionHistoryEntry } from "@/types/transactionHistory";
+import AddressUtil from "@/utilities/addressUtil";
 import StorageUtil from "@/utilities/storageUtil";
 import Web3, {
   Web3QRLInterface,
@@ -26,6 +36,61 @@ import { action, makeAutoObservable, observable, runInAction } from "mobx";
 
 /** The balance of an account whose balance could not be fetched. */
 export const BALANCE_UNAVAILABLE = "Unavailable";
+
+/**
+ * The largest gas limit the wallet signs for an NFT transfer from a node's
+ * estimate. A node that estimates more is refused: the estimate decides how
+ * much the signature lets the transfer spend.
+ */
+export const MAX_NFT_GAS_LIMIT = NFT_UNITS_OF_GAS * 10;
+
+/** The most token IDs read from one collection for one account. */
+export const MAX_NFT_TOKEN_ENUMERATION = 100;
+
+/** The chain ID as a number, from "0x7e7e" or "32382". */
+const chainIdValue = (chainId: unknown): bigint | undefined => {
+  try {
+    if (typeof chainId === "bigint") return chainId;
+    if (typeof chainId === "number" && Number.isSafeInteger(chainId)) {
+      return BigInt(chainId);
+    }
+    if (typeof chainId === "string" && chainId.trim() !== "") {
+      return BigInt(chainId.trim());
+    }
+  } catch {
+    // Not a number: no chain ID.
+  }
+  return undefined;
+};
+
+/** True when both name the same chain, whatever their notation or case. */
+export const isSameChainId = (first: unknown, second: unknown): boolean => {
+  const firstValue = chainIdValue(first);
+  return firstValue !== undefined && firstValue === chainIdValue(second);
+};
+
+type SignResultType = {
+  transactionHash?: string;
+  rawTransaction?: string;
+  error: string;
+  /** Set when the fee guard refused, so the form can ask for confirmation. */
+  errorCode?: FeeGuardErrorCode;
+  /** The total fee in planck that the fee guard refused. */
+  refusedMaxFee?: string;
+  nonce?: number;
+  maxFeePerGas?: string;
+  maxPriorityFeePerGas?: string;
+  gasLimit?: number;
+  data?: string;
+  value?: string;
+  /** The chain ID the transaction was signed for, as the chain record has it. */
+  chainId?: string;
+};
+
+const feeGuardFields = (error: unknown) =>
+  error instanceof FeeGuardError
+    ? { errorCode: error.code, refusedMaxFee: error.maxFee.toString() }
+    : {};
 
 type ActiveAccountType = {
   accountAddress: string;
@@ -64,6 +129,12 @@ class QrlStore {
       fetchQrlConnection: action.bound,
       fetchAccounts: action.bound,
       getGasFeeData: action.bound,
+      getSigningChainId: action.bound,
+      getSigningFees: action.bound,
+      getNativeTokenFeeQuote: action.bound,
+      getQrc20TokenFeeQuote: action.bound,
+      getNftTransferFeeQuote: action.bound,
+      getReplacementFeeQuote: action.bound,
       getAccountBalance: action.bound,
       getNativeTokenGas: action.bound,
       signNativeToken: action.bound,
@@ -281,6 +352,77 @@ class QrlStore {
     return { baseFeePerGas, maxPriorityFeePerGas, maxFeePerGas };
   }
 
+  /**
+   * The chain ID to sign for: the one of the wallet's stored active chain.
+   * The node is never the source of it. Signing is refused when this page
+   * is connected to another chain than the stored one (the active chain was
+   * changed in another window), and when the node reports another chain ID
+   * than the wallet's chain record.
+   *
+   * @returns the chain ID as the chain record has it.
+   * @throws when a transaction must not be signed.
+   */
+  async getSigningChainId(): Promise<string> {
+    const { chainId: storedChainId } = await StorageUtil.getActiveBlockChain();
+    const connectedChainId = this.qrlConnection.blockchain.chainId;
+    if (chainIdValue(storedChainId) === undefined) {
+      throw new Error(
+        `The active chain has no valid chain ID (${String(storedChainId)}). Nothing was signed.`,
+      );
+    }
+    if (!isSameChainId(storedChainId, connectedChainId)) {
+      throw new Error(
+        `The active chain was changed to ${storedChainId} elsewhere, but this window is still connected to ${connectedChainId}. Nothing was signed; reopen the wallet and try again.`,
+      );
+    }
+    if (!this.qrlInstance) {
+      throw new Error("Blockchain connection not available");
+    }
+    const nodeChainId = await this.qrlInstance.getChainId();
+    if (!isSameChainId(storedChainId, nodeChainId)) {
+      throw new Error(
+        `The network node reports chain ID ${String(nodeChainId)}, but the wallet's active chain is ${storedChainId}. Nothing was signed.`,
+      );
+    }
+    return storedChainId;
+  }
+
+  /**
+   * The fee values to sign with: the ones the screen displayed where the
+   * network still accepts them, and never more than the fee guard allows.
+   *
+   * @throws FeeGuardError when the fee must be shown or confirmed first.
+   */
+  async getSigningFees(
+    gasLimit: number,
+    overrides?: GasFeeOverrides,
+    options?: FeeSigningOptions,
+  ): Promise<FeeQuote> {
+    const { maxFeePerGas, maxPriorityFeePerGas } =
+      await this.getGasFeeData(overrides);
+    return resolveSigningFees(
+      { gasLimit, maxFeePerGas, maxPriorityFeePerGas },
+      options,
+    );
+  }
+
+  private assertRecipient(to: string) {
+    if (AddressUtil.isZeroAddress(to)) {
+      throw new Error("The zero address cannot be a recipient");
+    }
+  }
+
+  private assertRecoveredSender(rawTransaction: unknown, from: string) {
+    const recoveredSender = this.qrlInstance?.accounts.recoverTransaction(
+      String(rawTransaction),
+    );
+    if (recoveredSender?.toLowerCase() !== from.toLowerCase()) {
+      throw new Error(
+        `Signed transaction sender mismatch. expected=${from} recovered=${recoveredSender}`,
+      );
+    }
+  }
+
   getAccountBalance(accountAddress: string) {
     return (
       this.qrlAccounts.accounts.find(
@@ -289,17 +431,29 @@ class QrlStore {
     );
   }
 
-  async getNativeTokenGas(overrides?: GasFeeOverrides) {
+  /**
+   * The fee values a native transfer would be signed with now, and the fee
+   * to display for them. The form hands `quote` back when it signs.
+   */
+  async getNativeTokenFeeQuote(overrides?: GasFeeOverrides) {
     const gasLimit =
       overrides?.tier === "advanced" && overrides.gasLimit
         ? overrides.gasLimit
         : NATIVE_TOKEN_UNITS_OF_GAS;
-    const { baseFeePerGas, maxPriorityFeePerGas } =
+    const { baseFeePerGas, maxPriorityFeePerGas, maxFeePerGas } =
       await this.getGasFeeData(overrides);
-    return utils.fromPlanck(
-      BigInt(gasLimit) * (baseFeePerGas + maxPriorityFeePerGas),
-      "quanta",
-    );
+    const quote: FeeQuote = { gasLimit, maxFeePerGas, maxPriorityFeePerGas };
+    return {
+      quote,
+      fee: utils.fromPlanck(
+        BigInt(gasLimit) * (baseFeePerGas + maxPriorityFeePerGas),
+        "quanta",
+      ),
+    };
+  }
+
+  async getNativeTokenGas(overrides?: GasFeeOverrides) {
+    return (await this.getNativeTokenFeeQuote(overrides)).fee;
   }
 
   async signNativeToken(
@@ -309,25 +463,22 @@ class QrlStore {
     value: number | string,
     seed: string,
     overrides?: GasFeeOverrides,
+    feeOptions?: FeeSigningOptions,
   ) {
-    let result: {
-      transactionHash?: string;
-      rawTransaction?: string;
-      error: string;
-      nonce?: number;
-      maxFeePerGas?: string;
-      maxPriorityFeePerGas?: string;
-      gasLimit?: number;
-      value?: string;
-    } = { error: "" };
+    let result: SignResultType = { error: "" };
 
     try {
-      const { maxFeePerGas, maxPriorityFeePerGas } =
-        await this.getGasFeeData(overrides);
-      const gasLimit =
-        overrides?.tier === "advanced" && overrides.gasLimit
-          ? overrides.gasLimit
-          : NATIVE_TOKEN_UNITS_OF_GAS;
+      this.assertRecipient(to);
+      const chainId = await this.getSigningChainId();
+      const { gasLimit, maxFeePerGas, maxPriorityFeePerGas } =
+        await this.getSigningFees(
+          feeOptions?.feeQuote?.gasLimit ??
+            (overrides?.tier === "advanced" && overrides.gasLimit
+              ? overrides.gasLimit
+              : NATIVE_TOKEN_UNITS_OF_GAS),
+          overrides,
+          feeOptions,
+        );
       const nonce = await this.qrlInstance?.getTransactionCount(from, "pending");
       // Exact for the amount as typed. The library's own conversion takes
       // a number, which rounds a long amount, and refuses one below
@@ -342,6 +493,7 @@ class QrlStore {
         maxFeePerGas: `0x${maxFeePerGas.toString(16)}`,
         maxPriorityFeePerGas: `0x${maxPriorityFeePerGas.toString(16)}`,
         type: 2,
+        chainId,
       };
       const signedTransaction =
         await this.qrlInstance?.accounts.signTransaction(
@@ -349,14 +501,7 @@ class QrlStore {
           seed,
         );
       if (signedTransaction) {
-        const recoveredSender = this.qrlInstance?.accounts.recoverTransaction(
-          signedTransaction.rawTransaction,
-        );
-        if (recoveredSender?.toLowerCase() !== from.toLowerCase()) {
-          throw new Error(
-            `Signed transaction sender mismatch. expected=${from} recovered=${recoveredSender}`,
-          );
-        }
+        this.assertRecoveredSender(signedTransaction.rawTransaction, from);
         result = {
           transactionHash: signedTransaction.transactionHash?.toString(),
           rawTransaction: signedTransaction.rawTransaction?.toString(),
@@ -366,6 +511,7 @@ class QrlStore {
           maxPriorityFeePerGas: maxPriorityFeePerGas.toString(),
           gasLimit,
           value: planck,
+          chainId,
         };
       } else {
         throw new Error("Transaction could not be signed");
@@ -373,6 +519,7 @@ class QrlStore {
     } catch (error) {
       result = {
         ...result,
+        ...feeGuardFields(error),
         error: `Transaction could not be signed. ${error}`,
       };
     }
@@ -381,7 +528,18 @@ class QrlStore {
   }
 
   async getQrc20TokenDetails(contractAddress: string) {
-    const tokenDetails = {
+    const tokenDetails: {
+      token?: {
+        name: string;
+        symbol: string;
+        decimals: bigint;
+        // Decimal text, exact to the last base unit.
+        totalSupply: string;
+        balance: string;
+        image: string;
+      };
+      error: string;
+    } = {
       token: undefined,
       error: "",
     };
@@ -400,13 +558,17 @@ class QrlStore {
         const totalSupplyUnformatted = (await contract.methods
           .totalSupply()
           .call()) as bigint;
-        const totalSupply =
-          Number(totalSupplyUnformatted) / Math.pow(10, Number(decimals));
         const balanceUnformatted = (await contract.methods
           .balanceOf(this.activeAccount.accountAddress)
           .call()) as bigint;
-        const balance =
-          Number(balanceUnformatted) / Math.pow(10, Number(decimals));
+        // Exact decimal text, written from the integers: a division in
+        // floating point shows 0.999999999999999999 as 1. Decimals outside
+        // 0 to 36 are refused here.
+        const totalSupply = formatTokenUnits(
+          BigInt(totalSupplyUnformatted),
+          decimals,
+        );
+        const balance = formatTokenUnits(BigInt(balanceUnformatted), decimals);
         return {
           ...tokenDetails,
           token: { name, symbol, decimals, totalSupply, balance, image: "" },
@@ -493,7 +655,12 @@ class QrlStore {
         }
 
         if (isEnumerable) {
-          for (let i = 0; i < balance; i++) {
+          // The contract names its own balance: it bounds nothing. One call
+          // is made per token, so the count is capped.
+          const count = Number.isFinite(balance)
+            ? Math.min(Math.max(balance, 0), MAX_NFT_TOKEN_ENUMERATION)
+            : MAX_NFT_TOKEN_ENUMERATION;
+          for (let i = 0; i < count; i++) {
             const tokenId = (await contract.methods
               .tokenOfOwnerByIndex(this.activeAccount.accountAddress, i)
               .call()) as bigint;
@@ -545,6 +712,81 @@ class QrlStore {
     return "";
   }
 
+  /**
+   * The gas limit for an NFT transfer: the node's estimate plus 20%, the
+   * constant when the node gives none, and never above MAX_NFT_GAS_LIMIT.
+   * A limit the user typed in the advanced fields is taken as typed.
+   */
+  private async getNftGasLimit(
+    estimateGas: () => Promise<unknown>,
+    overrides?: GasFeeOverrides,
+  ): Promise<number> {
+    if (overrides?.tier === "advanced" && overrides.gasLimit) {
+      return overrides.gasLimit;
+    }
+    let estimated: unknown = null;
+    try {
+      estimated = await estimateGas();
+    } catch {
+      estimated = null;
+    }
+    if (estimated === null || estimated === undefined) {
+      return NFT_UNITS_OF_GAS;
+    }
+    // Add 20% buffer to estimated gas
+    const gasLimit = Math.ceil(Number(estimated) * 1.2);
+    if (!Number.isSafeInteger(gasLimit) || gasLimit <= 0) {
+      throw new Error("The network node returned no usable gas estimate");
+    }
+    if (gasLimit > MAX_NFT_GAS_LIMIT) {
+      throw new Error(
+        `The gas estimate for this NFT transfer (${gasLimit.toString()}) is above the wallet's maximum of ${MAX_NFT_GAS_LIMIT.toString()}. Nothing was signed.`,
+      );
+    }
+    return gasLimit;
+  }
+
+  /**
+   * The fee values an NFT transfer would be signed with now, and the fee
+   * to display for them. The form hands `quote` back when it signs.
+   *
+   * @throws when the connection is missing or the gas estimate is refused.
+   */
+  async getNftTransferFeeQuote(
+    from: string,
+    to: string,
+    tokenId: string,
+    contractAddress: string,
+    overrides?: GasFeeOverrides,
+  ) {
+    if (!this.qrlInstance || !this.qrlInstance.Contract) {
+      throw new Error("Blockchain connection not available");
+    }
+    const contract = new this.qrlInstance.Contract(
+      QRC_721_CONTRACT_ABI,
+      contractAddress,
+    );
+    const transferCall = contract.methods.safeTransferFrom(
+      from,
+      to,
+      BigInt(tokenId),
+    );
+    const gasLimit = await this.getNftGasLimit(
+      () => transferCall.estimateGas({ from }),
+      overrides,
+    );
+    const { baseFeePerGas, maxPriorityFeePerGas, maxFeePerGas } =
+      await this.getGasFeeData(overrides);
+    const quote: FeeQuote = { gasLimit, maxFeePerGas, maxPriorityFeePerGas };
+    return {
+      quote,
+      fee: utils.fromPlanck(
+        BigInt(gasLimit) * (baseFeePerGas + maxPriorityFeePerGas),
+        "quanta",
+      ),
+    };
+  }
+
   async getNftTransferGas(
     from: string,
     to: string,
@@ -552,35 +794,19 @@ class QrlStore {
     contractAddress: string,
     overrides?: GasFeeOverrides,
   ) {
-    if (this.qrlInstance && this.qrlInstance.Contract) {
-      try {
-        const contract = new this.qrlInstance.Contract(
-          QRC_721_CONTRACT_ABI,
-          contractAddress,
-        );
-        const transferCall = contract.methods.safeTransferFrom(
+    try {
+      return (
+        await this.getNftTransferFeeQuote(
           from,
           to,
-          BigInt(tokenId),
-        );
-        const estimatedGasLimit = Number(
-          await transferCall.estimateGas({ from }),
-        );
-        const gasLimit =
-          overrides?.tier === "advanced" && overrides.gasLimit
-            ? overrides.gasLimit
-            : estimatedGasLimit;
-        const { baseFeePerGas, maxPriorityFeePerGas } =
-          await this.getGasFeeData(overrides);
-        return utils.fromPlanck(
-          BigInt(gasLimit) * (baseFeePerGas + maxPriorityFeePerGas),
-          "quanta",
-        );
-      } catch {
-        return "";
-      }
+          tokenId,
+          contractAddress,
+          overrides,
+        )
+      ).fee;
+    } catch {
+      return "";
     }
-    return "";
   }
 
   async signNftTransfer(
@@ -590,20 +816,13 @@ class QrlStore {
     seed: string,
     contractAddress: string,
     overrides?: GasFeeOverrides,
+    feeOptions?: FeeSigningOptions,
   ) {
-    let result: {
-      transactionHash?: string;
-      rawTransaction?: string;
-      error: string;
-      nonce?: number;
-      maxFeePerGas?: string;
-      maxPriorityFeePerGas?: string;
-      gasLimit?: number;
-      data?: string;
-    } = { error: "" };
+    let result: SignResultType = { error: "" };
 
     if (this.qrlInstance && this.qrlInstance.Contract) {
       try {
+        this.assertRecipient(to);
         const contract = new this.qrlInstance.Contract(
           QRC_721_CONTRACT_ABI,
           contractAddress,
@@ -613,26 +832,31 @@ class QrlStore {
           to,
           BigInt(tokenId),
         );
-        // Run all RPC calls in parallel for speed
         const useAdvancedGas =
-          overrides?.tier === "advanced" && overrides.gasLimit;
-        const [gasFeeData, estimatedGasResult, nonce] = await Promise.all([
-          this.getGasFeeData(overrides),
-          useAdvancedGas
-            ? Promise.resolve(null)
-            : transferCall
-                .estimateGas({ from })
-                .catch(() => null),
+          overrides?.tier === "advanced" && !!overrides.gasLimit;
+        const displayedGasLimit = feeOptions?.feeQuote?.gasLimit;
+        if (
+          displayedGasLimit !== undefined &&
+          !useAdvancedGas &&
+          displayedGasLimit > MAX_NFT_GAS_LIMIT
+        ) {
+          throw new Error(
+            `The gas limit for this NFT transfer (${displayedGasLimit.toString()}) is above the wallet's maximum of ${MAX_NFT_GAS_LIMIT.toString()}. Nothing was signed.`,
+          );
+        }
+        // Run the independent RPC calls in parallel for speed
+        const [chainId, unresolvedGasLimit, nonce] = await Promise.all([
+          this.getSigningChainId(),
+          // The limit the form displayed is the one signed.
+          displayedGasLimit ??
+            this.getNftGasLimit(
+              () => transferCall.estimateGas({ from }),
+              overrides,
+            ),
           this.qrlInstance?.getTransactionCount(from, "pending"),
         ]);
-        const { maxFeePerGas, maxPriorityFeePerGas } = gasFeeData;
-        let gasLimit = useAdvancedGas
-          ? overrides!.gasLimit!
-          : NFT_UNITS_OF_GAS;
-        if (estimatedGasResult !== null && estimatedGasResult !== undefined) {
-          // Add 20% buffer to estimated gas
-          gasLimit = Math.ceil(Number(estimatedGasResult) * 1.2);
-        }
+        const { gasLimit, maxFeePerGas, maxPriorityFeePerGas } =
+          await this.getSigningFees(unresolvedGasLimit, overrides, feeOptions);
         const encodedData = transferCall.encodeABI();
         const transactionObject = {
           from,
@@ -643,9 +867,8 @@ class QrlStore {
           maxFeePerGas: `0x${maxFeePerGas.toString(16)}`,
           maxPriorityFeePerGas: `0x${maxPriorityFeePerGas.toString(16)}`,
           type: 2,
+          chainId,
         };
-
-        console.log("[signNftTransfer] Signing TX:", { from, to, tokenId, contractAddress, nonce, gasLimit });
 
         const signedTransaction =
           await this.qrlInstance?.accounts.signTransaction(
@@ -654,6 +877,7 @@ class QrlStore {
           );
 
         if (signedTransaction) {
+          this.assertRecoveredSender(signedTransaction.rawTransaction, from);
           result = {
             transactionHash: signedTransaction.transactionHash?.toString(),
             rawTransaction: signedTransaction.rawTransaction?.toString(),
@@ -663,23 +887,76 @@ class QrlStore {
             maxPriorityFeePerGas: maxPriorityFeePerGas.toString(),
             gasLimit,
             data: encodedData,
+            chainId,
           };
         } else {
           throw new Error("Transaction could not be signed");
         }
       } catch (error) {
-        console.error("[signNftTransfer] Error:", error);
         result = {
           ...result,
+          ...feeGuardFields(error),
           error: `Transaction could not be signed. ${error}`,
         };
       }
     } else {
-      console.error("[signNftTransfer] qrlInstance not available");
       result = { ...result, error: "Blockchain connection not available" };
     }
 
     return result;
+  }
+
+  /**
+   * The fee values a token transfer would be signed with now, and the fee
+   * to display for them. The form hands `quote` back when it signs.
+   *
+   * The fee displayed is for the gas the node estimates; the signature's
+   * gas limit is the constant the wallet signs token transfers with.
+   */
+  async getQrc20TokenFeeQuote(
+    from: string,
+    to: string,
+    // The send form hands the amount over as the text that was typed.
+    value: number | string,
+    contractAddress: string,
+    decimals: number,
+    overrides?: GasFeeOverrides,
+  ) {
+    if (!this.qrlInstance || !this.qrlInstance.Contract) {
+      return undefined;
+    }
+    const contract = new this.qrlInstance.Contract(
+      QRC_20_CONTRACT_ABI,
+      contractAddress,
+    );
+    const contractTransfer = contract.methods.transfer(
+      to,
+      toTokenBaseUnits(value, decimals),
+    );
+    const estimatedGasLimit = Number(
+      await contractTransfer.estimateGas({ from }),
+    );
+    const hasAdvancedGasLimit =
+      overrides?.tier === "advanced" && !!overrides.gasLimit;
+    const displayedGasLimit = hasAdvancedGasLimit
+      ? overrides.gasLimit!
+      : estimatedGasLimit;
+    const { baseFeePerGas, maxPriorityFeePerGas, maxFeePerGas } =
+      await this.getGasFeeData(overrides);
+    const quote: FeeQuote = {
+      gasLimit: hasAdvancedGasLimit
+        ? overrides.gasLimit!
+        : QRC_20_TOKEN_UNITS_OF_GAS,
+      maxFeePerGas,
+      maxPriorityFeePerGas,
+    };
+    return {
+      quote,
+      fee: utils.fromPlanck(
+        BigInt(displayedGasLimit) * (baseFeePerGas + maxPriorityFeePerGas),
+        "quanta",
+      ),
+    };
   }
 
   async getQrc20TokenGas(
@@ -691,30 +968,18 @@ class QrlStore {
     decimals: number,
     overrides?: GasFeeOverrides,
   ) {
-    if (this.qrlInstance && this.qrlInstance.Contract) {
-      const contract = new this.qrlInstance.Contract(
-        QRC_20_CONTRACT_ABI,
-        contractAddress,
-      );
-      const contractTransfer = contract.methods.transfer(
-        to,
-        toTokenBaseUnits(value, decimals),
-      );
-      const estimatedGasLimit = Number(
-        await contractTransfer.estimateGas({ from }),
-      );
-      const gasLimit =
-        overrides?.tier === "advanced" && overrides.gasLimit
-          ? overrides.gasLimit
-          : estimatedGasLimit;
-      const { baseFeePerGas, maxPriorityFeePerGas } =
-        await this.getGasFeeData(overrides);
-      return utils.fromPlanck(
-        BigInt(gasLimit) * (baseFeePerGas + maxPriorityFeePerGas),
-        "quanta",
-      );
-    }
-    return "";
+    return (
+      (
+        await this.getQrc20TokenFeeQuote(
+          from,
+          to,
+          value,
+          contractAddress,
+          decimals,
+          overrides,
+        )
+      )?.fee ?? ""
+    );
   }
 
   async signQrc20Token(
@@ -725,22 +990,15 @@ class QrlStore {
     contractAddress: string,
     decimals: number,
     overrides?: GasFeeOverrides,
+    feeOptions?: FeeSigningOptions,
   ) {
-    let result: {
-      transactionHash?: string;
-      rawTransaction?: string;
-      error: string;
-      nonce?: number;
-      maxFeePerGas?: string;
-      maxPriorityFeePerGas?: string;
-      gasLimit?: number;
-      data?: string;
-    } = { error: "" };
+    let result: SignResultType = { error: "" };
 
     const contractAbi = QRC_20_CONTRACT_ABI;
 
     if (this.qrlInstance && this.qrlInstance.Contract) {
       try {
+        this.assertRecipient(to);
         const contract = new this.qrlInstance.Contract(
           contractAbi,
           contractAddress,
@@ -749,12 +1007,16 @@ class QrlStore {
           to,
           toTokenBaseUnits(value, decimals),
         );
-        const { maxFeePerGas, maxPriorityFeePerGas } =
-          await this.getGasFeeData(overrides);
-        const gasLimit =
-          overrides?.tier === "advanced" && overrides.gasLimit
-            ? overrides.gasLimit
-            : QRC_20_TOKEN_UNITS_OF_GAS;
+        const chainId = await this.getSigningChainId();
+        const { gasLimit, maxFeePerGas, maxPriorityFeePerGas } =
+          await this.getSigningFees(
+            feeOptions?.feeQuote?.gasLimit ??
+              (overrides?.tier === "advanced" && overrides.gasLimit
+                ? overrides.gasLimit
+                : QRC_20_TOKEN_UNITS_OF_GAS),
+            overrides,
+            feeOptions,
+          );
         const nonce = await this.qrlInstance?.getTransactionCount(from, "pending");
         const encodedData = contractTransfer.encodeABI();
         const transactionObject = {
@@ -766,6 +1028,7 @@ class QrlStore {
           maxFeePerGas: `0x${maxFeePerGas.toString(16)}`,
           maxPriorityFeePerGas: `0x${maxPriorityFeePerGas.toString(16)}`,
           type: 2,
+          chainId,
         };
 
         const signedTransaction =
@@ -775,6 +1038,7 @@ class QrlStore {
           );
 
         if (signedTransaction) {
+          this.assertRecoveredSender(signedTransaction.rawTransaction, from);
           result = {
             transactionHash: signedTransaction.transactionHash?.toString(),
             rawTransaction: signedTransaction.rawTransaction?.toString(),
@@ -784,6 +1048,7 @@ class QrlStore {
             maxPriorityFeePerGas: maxPriorityFeePerGas.toString(),
             gasLimit,
             data: encodedData,
+            chainId,
           };
         } else {
           throw new Error("Transaction could not be signed");
@@ -791,6 +1056,7 @@ class QrlStore {
       } catch (error) {
         result = {
           ...result,
+          ...feeGuardFields(error),
           error: `Transaction could not be signed. ${error}`,
         };
       }
@@ -798,11 +1064,63 @@ class QrlStore {
 
     return result;
   }
+
+  /**
+   * The fee values a cancel or speed-up of a pending transaction is signed
+   * with: the network's current values, and at least 10% above the ones
+   * the original was signed with. The dialog displays these values and the
+   * signer signs them: there is no second place that works them out.
+   */
+  async getReplacementFeeQuote(
+    originalTx: TransactionHistoryEntry,
+    replacementAction: "speed-up" | "cancel",
+    overrides?: GasFeeOverrides,
+  ): Promise<FeeQuote> {
+    const tier = overrides?.tier ?? "aggressive";
+    const { maxFeePerGas: newMaxFee, maxPriorityFeePerGas: newPriorityFee } =
+      await this.getGasFeeData({ ...overrides, tier });
+
+    // Enforce ≥10% bump over original
+    const origMaxFee = BigInt(originalTx.maxFeePerGas ?? "0");
+    const origPriorityFee = BigInt(originalTx.maxPriorityFeePerGas ?? "0");
+    const minBumpedMaxFee =
+      origMaxFee + (origMaxFee * BigInt(10)) / BigInt(100);
+    const minBumpedPriorityFee =
+      origPriorityFee + (origPriorityFee * BigInt(10)) / BigInt(100);
+
+    const maxFeePerGas =
+      newMaxFee > minBumpedMaxFee ? newMaxFee : minBumpedMaxFee;
+    const maxPriorityFeePerGas =
+      newPriorityFee > minBumpedPriorityFee
+        ? newPriorityFee
+        : minBumpedPriorityFee;
+
+    let gasLimit = NATIVE_TOKEN_UNITS_OF_GAS;
+    if (replacementAction === "speed-up") {
+      gasLimit =
+        originalTx.gasLimit ??
+        (originalTx.isQrc20Token
+          ? QRC_20_TOKEN_UNITS_OF_GAS
+          : originalTx.data
+            ? NFT_UNITS_OF_GAS
+            : NATIVE_TOKEN_UNITS_OF_GAS);
+    }
+    return { gasLimit, maxFeePerGas, maxPriorityFeePerGas };
+  }
+
+  /**
+   * Signs the cancel or speed-up of a pending transaction. Nothing is
+   * broadcast here: the caller sends the raw transaction.
+   *
+   * With `feeOptions.feeQuote` (from `getReplacementFeeQuote`, as the
+   * dialog displayed it) exactly those fee values are signed.
+   */
   async signAndSendReplacementTransaction(
     originalTx: TransactionHistoryEntry,
     replacementAction: "speed-up" | "cancel",
     seed: string,
     overrides?: GasFeeOverrides,
+    feeOptions?: FeeSigningOptions,
   ) {
     let result: {
       transactionHash?: string;
@@ -811,33 +1129,43 @@ class QrlStore {
       // entry keeps them, so a later replacement bumps from these.
       maxFeePerGas?: string;
       maxPriorityFeePerGas?: string;
+      gasLimit?: number;
+      /** The chain ID the replacement was signed for. */
+      chainId?: string;
+      errorCode?: FeeGuardErrorCode;
+      refusedMaxFee?: string;
       error: string;
     } = { error: "" };
 
     try {
-      const tier = overrides?.tier ?? "aggressive";
-      const { maxFeePerGas: newMaxFee, maxPriorityFeePerGas: newPriorityFee } =
-        await this.getGasFeeData({ ...overrides, tier });
-
-      // Enforce ≥10% bump over original
-      const origMaxFee = BigInt(originalTx.maxFeePerGas ?? "0");
-      const origPriorityFee = BigInt(originalTx.maxPriorityFeePerGas ?? "0");
-      const minBumpedMaxFee =
-        origMaxFee + (origMaxFee * BigInt(10)) / BigInt(100);
-      const minBumpedPriorityFee =
-        origPriorityFee + (origPriorityFee * BigInt(10)) / BigInt(100);
-
-      const finalMaxFee =
-        newMaxFee > minBumpedMaxFee ? newMaxFee : minBumpedMaxFee;
-      const finalPriorityFee =
-        newPriorityFee > minBumpedPriorityFee
-          ? newPriorityFee
-          : minBumpedPriorityFee;
+      // A replacement belongs to the chain its original was signed for.
+      // The entry's nonce, recipient and value mean something else on any
+      // other chain.
+      const chainId = await this.getSigningChainId();
+      if (!isSameChainId(originalTx.chainId, chainId)) {
+        throw new Error(
+          `This transaction was made on chain ${String(originalTx.chainId)}, but the wallet's active chain is ${chainId}. Nothing was signed.`,
+        );
+      }
 
       const nonce = originalTx.nonce;
       if (nonce === undefined) {
         throw new Error("Original transaction nonce is not available");
       }
+
+      const feeQuote =
+        feeOptions?.feeQuote ??
+        (await this.getReplacementFeeQuote(
+          originalTx,
+          replacementAction,
+          overrides,
+        ));
+      assertFeeWithinBound(feeQuote, feeOptions?.confirmedMaxFee);
+      const {
+        gasLimit,
+        maxFeePerGas: finalMaxFee,
+        maxPriorityFeePerGas: finalPriorityFee,
+      } = feeQuote;
 
       let transactionObject;
       if (replacementAction === "cancel") {
@@ -846,32 +1174,34 @@ class QrlStore {
           to: originalTx.from,
           value: "0",
           nonce,
-          gasLimit: NATIVE_TOKEN_UNITS_OF_GAS,
+          gasLimit,
           maxFeePerGas: `0x${finalMaxFee.toString(16)}`,
           maxPriorityFeePerGas: `0x${finalPriorityFee.toString(16)}`,
           type: 2,
+          chainId,
         };
       } else {
+        // A transaction with call data (a token or an NFT transfer) was
+        // sent to the contract; `to` in the entry is the receiver.
+        const isContractCall = originalTx.isQrc20Token || !!originalTx.data;
+        const to = isContractCall
+          ? originalTx.tokenContractAddress || originalTx.to
+          : originalTx.to;
         transactionObject = {
           from: originalTx.from,
-          to: originalTx.isQrc20Token
-            ? originalTx.tokenContractAddress
-            : originalTx.to,
+          to,
           // The value as it was signed, where the entry has it. An entry
           // of an earlier version has the amount as a number only.
-          value: originalTx.isQrc20Token
+          value: isContractCall
             ? "0"
             : (originalTx.value ??
               quantaToPlanck(originalTx.amount).toString()),
           nonce,
-          gasLimit:
-            originalTx.gasLimit ??
-            (originalTx.isQrc20Token
-              ? QRC_20_TOKEN_UNITS_OF_GAS
-              : NATIVE_TOKEN_UNITS_OF_GAS),
+          gasLimit,
           maxFeePerGas: `0x${finalMaxFee.toString(16)}`,
           maxPriorityFeePerGas: `0x${finalPriorityFee.toString(16)}`,
           type: 2,
+          chainId,
           ...(originalTx.data && { data: originalTx.data }),
         };
       }
@@ -885,16 +1215,25 @@ class QrlStore {
       if (!signedTransaction) {
         throw new Error("Replacement transaction could not be signed");
       }
+      this.assertRecoveredSender(
+        signedTransaction.rawTransaction,
+        originalTx.from,
+      );
 
       result = {
         transactionHash: signedTransaction.transactionHash?.toString(),
         rawTransaction: signedTransaction.rawTransaction?.toString(),
         maxFeePerGas: finalMaxFee.toString(),
         maxPriorityFeePerGas: finalPriorityFee.toString(),
+        gasLimit,
+        chainId,
         error: "",
       };
     } catch (error) {
-      result = { error: `Replacement transaction failed. ${error}` };
+      result = {
+        ...feeGuardFields(error),
+        error: `Replacement transaction failed. ${error}`,
+      };
     }
 
     return result;

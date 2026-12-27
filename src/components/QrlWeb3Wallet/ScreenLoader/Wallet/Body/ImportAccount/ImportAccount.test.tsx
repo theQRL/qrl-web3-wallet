@@ -8,6 +8,7 @@ import { MemoryRouter } from "react-router-dom";
 import ImportAccount from "./ImportAccount";
 import { getMnemonicFromHexSeed } from "@/functions/getMnemonicFromHexSeed";
 import { seedToAccount } from "@theqrl/web3-qrl-accounts";
+import { WalletSessionExpiredError } from "@/stores/lockStore";
 
 vi.mock(
   "@/components/QrlWeb3Wallet/ScreenLoader/Wallet/Body/ImportAccount/AccountImportSuccess/AccountImportSuccess",
@@ -36,6 +37,14 @@ describe("ImportAccount", () => {
     );
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Import account" })).toBeEnabled(),
+    );
+  };
+
+  // The address the mnemonic phrases give is shown first; the account is
+  // stored on this second click (CIPH-QRLWEXT-33).
+  const confirmDerivedAccount = async () => {
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Import this account" }),
     );
   };
 
@@ -93,8 +102,10 @@ describe("ImportAccount", () => {
     renderComponent(
       mockedStore({
         lockStore: {
-          getWalletPassword: async () => {
-            throw new Error("QRL Web3 Wallet password is unavailable");
+          // The service worker holds no wallet password any more (it
+          // restarted), or the wallet was locked: nothing can be stored.
+          encryptAccount: async () => {
+            throw new WalletSessionExpiredError();
           },
         },
         qrlStore: {
@@ -135,6 +146,7 @@ describe("ImportAccount", () => {
     );
     const button = screen.getByRole("button", { name: "Import account" });
     await userEvent.click(button);
+    await confirmDerivedAccount();
 
     expect(
       await screen.findByText(
@@ -151,7 +163,6 @@ describe("ImportAccount", () => {
     renderComponent(
       mockedStore({
         lockStore: {
-          getWalletPassword: async () => "password",
           encryptAccount: async () => {
             throw new Error("storage write failed");
           },
@@ -185,6 +196,7 @@ describe("ImportAccount", () => {
       "knight paddy india glow play chew lame mature sock ill deadly olive blink marble breach hey mile mature tacit mean polo crawl khaya stud number speed viking windy jump subtle mildew sewage",
     );
     await userEvent.click(screen.getByRole("button", { name: "Import account" }));
+    await confirmDerivedAccount();
 
     expect(
       await screen.findByText("The account could not be saved. Please try again."),
@@ -235,8 +247,124 @@ describe("ImportAccount", () => {
     await userEvent.click(button);
     await waitFor(() => {
       expect(handleOnSubmitMock).toHaveBeenCalledTimes(1);
+    });
+    await confirmDerivedAccount();
+    expect(
+      await screen.findByText("Mocked Account Import Success"),
+    ).toBeInTheDocument();
+  });
+
+  // CIPH-QRLWEXT-33
+  describe("the mnemonic field and the confirmation of the derived address", () => {
+    const derived = seedToAccount("0x010000" + "cc".repeat(48));
+    const renderWithStores = (
+      encryptAccount = vi.fn(async () => {}),
+      setActiveAccount = vi.fn(async () => {}),
+    ) => {
+      renderComponent(
+        mockedStore({
+          lockStore: { encryptAccount },
+          qrlStore: {
+            qrlInstance: { accounts: { seedToAccount: () => derived } },
+            setActiveAccount,
+          },
+        }),
+      );
+      return { encryptAccount, setActiveAccount };
+    };
+    const shownAddress = () =>
+      document.body.textContent.replace(/\s+/g, "").toLowerCase();
+
+    it("keeps the mnemonic phrases away from spell checking, autocorrection and autofill", () => {
+      renderComponent();
+
+      const field = screen.getByRole("textbox", { name: "mnemonicPhrases" });
+      expect(field).toHaveAttribute("spellcheck", "false");
+      expect(field).toHaveAttribute("autocorrect", "off");
+      expect(field).toHaveAttribute("autocapitalize", "off");
+      expect(field).toHaveAttribute("autocomplete", "off");
+    });
+
+    it("shows the address the phrases give, and stores nothing, until it is confirmed", async () => {
+      const { encryptAccount, setActiveAccount } = renderWithStores();
+      await pasteMnemonic();
+
+      await userEvent.click(
+        screen.getByRole("button", { name: "Import account" }),
+      );
+
       expect(
-        screen.getByText("Mocked Account Import Success"),
+        await screen.findByText("Check the account address"),
+      ).toBeInTheDocument();
+      expect(shownAddress()).toContain(derived.address.slice(1).toLowerCase());
+      expect(encryptAccount).not.toHaveBeenCalled();
+      expect(setActiveAccount).not.toHaveBeenCalled();
+      expect(
+        screen.queryByText("Mocked Account Import Success"),
+      ).not.toBeInTheDocument();
+
+      await confirmDerivedAccount();
+
+      expect(
+        await screen.findByText("Mocked Account Import Success"),
+      ).toHaveAttribute("data-address", derived.address);
+      expect(encryptAccount).toHaveBeenCalledTimes(1);
+      expect(encryptAccount).toHaveBeenCalledWith(derived);
+      expect(setActiveAccount).toHaveBeenCalledWith(derived.address);
+    });
+
+    it("goes back to the phrases without storing anything", async () => {
+      const { encryptAccount, setActiveAccount } = renderWithStores();
+      await pasteMnemonic();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Import account" }),
+      );
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Go back" }),
+      );
+
+      // The phrases are still there to be corrected.
+      expect(
+        screen.getByRole<HTMLInputElement>("textbox", { name: "mnemonicPhrases" })
+          .value,
+      ).toContain("knight paddy india");
+      expect(screen.queryByText("Check the account address")).not.toBeInTheDocument();
+      expect(encryptAccount).not.toHaveBeenCalled();
+      expect(setActiveAccount).not.toHaveBeenCalled();
+    });
+
+    it("stores the account once when the confirmation is clicked twice", async () => {
+      let finish: () => void = () => undefined;
+      const encryptAccount = vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      );
+      renderWithStores(encryptAccount);
+      await pasteMnemonic();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Import account" }),
+      );
+      const confirm = await screen.findByRole("button", {
+        name: "Import this account",
+      });
+
+      await userEvent.click(confirm);
+      // While it is stored, neither button can be used.
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: "Go back" })).toBeDisabled();
+      });
+      for (const button of screen.getAllByRole("button")) {
+        expect(button).toBeDisabled();
+        await userEvent.click(button);
+      }
+      expect(encryptAccount).toHaveBeenCalledTimes(1);
+
+      finish();
+      expect(
+        await screen.findByText("Mocked Account Import Success"),
       ).toBeInTheDocument();
     });
   });
@@ -276,11 +404,13 @@ describe("ImportAccount", () => {
       renderComponent(
         mockedStore({
           lockStore: {
-            getWalletPassword: async () => {
-              if (stage === "password") await fail();
-              return "password";
-            },
             encryptAccount: async () => {
+              if (stage === "password") {
+                // What the service worker's refusal arrives as.
+                await Promise.resolve(fail()).catch(() => {
+                  throw new WalletSessionExpiredError();
+                });
+              }
               if (stage === "encryption") await fail();
             },
           },
@@ -301,16 +431,13 @@ describe("ImportAccount", () => {
     },
   );
 
-  it("shows the completed mnemonic account even if a later file import fails", async () => {
+  it("offers no wallet-file import while a mnemonic account is being stored", async () => {
     const first = seedToAccount("0x010000" + "aa".repeat(48));
     let finish!: () => void;
     const activation = new Promise<void>((resolve) => {
       finish = resolve;
     });
-    const activate = vi.fn(async (value?: string) => {
-      if (value === first.address) return activation;
-      throw Error("activation failed");
-    });
+    const activate = vi.fn(async () => activation);
     renderComponent(
       mockedStore({
         qrlStore: {
@@ -323,13 +450,14 @@ describe("ImportAccount", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Import account" }),
     );
+    await confirmDerivedAccount();
     await waitFor(() => {
       expect(activate).toHaveBeenCalledWith(first.address);
     });
-    await importFile();
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      /account was saved/i,
-    );
+    // One import at a time: a second one cannot overtake the first.
+    expect(
+      screen.queryByRole("button", { name: "Import wallet file" }),
+    ).not.toBeInTheDocument();
     finish();
     expect(
       await screen.findByText("Mocked Account Import Success"),

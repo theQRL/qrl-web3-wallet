@@ -31,11 +31,8 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
 import ChainIcon from "../../ChainIcon/ChainIcon";
+import GrantUtil from "@/utilities/grantUtil";
 import StorageUtil from "@/utilities/storageUtil";
-import {
-  excludeChainForUrlOrigin,
-  includeChainForUrlOrigin,
-} from "@/scripts/utils/restrictedMethodsMiddlewareUtils";
 
 type OtherChainItemProps = {
   blockchain: BlockchainDataType;
@@ -46,21 +43,19 @@ const OtherChainItem = observer(
   ({ blockchain, triggerReRender }: OtherChainItemProps) => {
     const { t } = useTranslation();
     const navigate = useNavigate();
-    const { dAppRequestStore, qrlStore } = useStore();
+    const { qrlStore } = useStore();
     const { selectBlockchain } = qrlStore;
     const { defaultRpcUrl, chainName, chainId, defaultIconUrl, isCustomChain } =
       blockchain;
-    const { currentTabData } = dAppRequestStore;
 
     const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
     const connectChain = async (chainId: string) => {
       navigate(ROUTES.HOME);
-      await includeChainForUrlOrigin({
-        urlOrigin: currentTabData?.urlOrigin ?? "",
-        chainId,
-      });
-      selectBlockchain(chainId);
+      // Switching the wallet's own chain grants nothing to the site in the
+      // active tab: a site's chains change only through an approval or the
+      // connection's edit screen. CIPH-QRLWEXT-13.
+      await selectBlockchain(chainId);
     };
 
     const deleteChain = async (chainId: string) => {
@@ -70,10 +65,10 @@ const OtherChainItem = observer(
         (chain) => chain.chainId !== chainId,
       );
       await StorageUtil.setAllBlockChains(updatedChains);
-      await excludeChainForUrlOrigin({
-        urlOrigin: currentTabData?.urlOrigin ?? "",
-        chainId,
-      });
+      // The chain goes from the grant of every site, not only from that of
+      // the site in the active tab: a chain added again under the same ID
+      // must not inherit the old grants. CIPH-QRLWEXT-13.
+      await GrantUtil.removeChainFromAllGrants(chainId);
       triggerReRender();
     };
 

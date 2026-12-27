@@ -73,4 +73,97 @@ describe("PersonalSign", () => {
       "Please sign this message to confirm your identity.",
     );
   });
+
+  const renderWithMessage = (rawMessage: unknown) =>
+    renderComponent(
+      mockedStore({
+        dAppRequestStore: {
+          dAppRequestData: { params: [rawMessage as never, fromAddress] },
+        },
+      }),
+    );
+
+  it("should show the whole message in a box that scrolls and keeps line breaks", () => {
+    const longMessage = Array.from(
+      { length: 40 },
+      (_, line) => `Line ${String(line)}: I authorise everything`,
+    ).join("\n");
+    renderWithMessage(longMessage);
+
+    const box = screen.getByTestId("personal-sign-message");
+    expect(box).toHaveTextContent(longMessage, { normalizeWhitespace: false });
+    expect(box).toHaveClass("overflow-y-auto", "whitespace-pre-wrap");
+    expect(box).not.toHaveClass("overflow-hidden");
+    expect(
+      screen.getByText(`${String(longMessage.length)} bytes will be signed`),
+    ).toBeInTheDocument();
+  });
+
+  it("should switch between the text and the hex of a readable message", async () => {
+    renderWithMessage(message);
+    const box = screen.getByTestId("personal-sign-message");
+    expect(box).toHaveTextContent(
+      "Please sign this message to confirm your identity.",
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Show as hex" }));
+    expect(box).toHaveTextContent(message);
+
+    await userEvent.click(screen.getByRole("button", { name: "Show as text" }));
+    expect(box).toHaveTextContent(
+      "Please sign this message to confirm your identity.",
+    );
+  });
+
+  it("should show binary data as hex, with no text view", () => {
+    renderWithMessage("0xfffe0001");
+
+    expect(screen.getByTestId("personal-sign-message")).toHaveTextContent(
+      "0xfffe0001",
+    );
+    expect(
+      screen.getByText("This message is not readable text. It is shown as hex."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("4 bytes will be signed")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Show as text" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Show as hex" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["hex of odd length", "0xabc"],
+    ["a message that is no string", { text: "x" }],
+  ])("should not let %s be confirmed", (_label, rawMessage) => {
+    const setCanProceed = vi.fn();
+    renderComponent(
+      mockedStore({
+        dAppRequestStore: {
+          dAppRequestData: { params: [rawMessage as never, fromAddress] },
+          setCanProceed,
+        },
+      }),
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This message cannot be signed.",
+    );
+    expect(setCanProceed).toHaveBeenLastCalledWith(false);
+  });
+
+  it("should let a readable message be confirmed", () => {
+    const setCanProceed = vi.fn();
+    renderComponent(
+      mockedStore({
+        dAppRequestStore: {
+          dAppRequestData: { params: [message, fromAddress] },
+          setCanProceed,
+        },
+      }),
+    );
+
+    expect(setCanProceed).toHaveBeenLastCalledWith(true);
+  });
 });

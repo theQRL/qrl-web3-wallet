@@ -50,4 +50,30 @@ describe("addressUtil", () => {
       "Q000000000...00000000",
     );
   });
+
+  it("recognises the zero address", () => {
+    const zeroAddress = `Q${"0".repeat(128)}`;
+
+    expect(AddressUtil.isZeroAddress(zeroAddress)).toBe(true);
+    expect(AddressUtil.isZeroAddress(`  ${zeroAddress}\n`)).toBe(true);
+    expect(AddressUtil.isZeroAddress(QRL_EXAMPLE_ADDRESS)).toBe(false);
+    expect(AddressUtil.isZeroAddress(`Q${"0".repeat(127)}1`)).toBe(false);
+    // Not an address at all: not the zero address either.
+    expect(AddressUtil.isZeroAddress(`Q${"0".repeat(40)}`)).toBe(false);
+    expect(AddressUtil.isZeroAddress("")).toBe(false);
+  });
+
+  it("compares two addresses whatever their case", () => {
+    const checksummed = AddressUtil.toChecksumQrlAddress(QRL_EXAMPLE_ADDRESS);
+    const lowerCase = `Q${checksummed.slice(1).toLowerCase()}`;
+
+    expect(AddressUtil.isSameQrlAddress(checksummed, lowerCase)).toBe(true);
+    expect(AddressUtil.isSameQrlAddress(` ${checksummed} `, lowerCase)).toBe(
+      true,
+    );
+    expect(
+      AddressUtil.isSameQrlAddress(QRL_EXAMPLE_ADDRESS, QRL_EXAMPLE_ADDRESS_2),
+    ).toBe(false);
+    expect(AddressUtil.isSameQrlAddress("", "")).toBe(false);
+  });
 });

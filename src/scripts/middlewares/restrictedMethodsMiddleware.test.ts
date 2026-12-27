@@ -1,4 +1,5 @@
 import { DEFAULT_BLOCKCHAIN } from "@/configuration/qrlBlockchainConfig";
+import AddressUtil from "@/utilities/addressUtil";
 import StorageUtil from "@/utilities/storageUtil";
 import { JsonRpcEngine } from "@theqrl/qrl-wallet-provider/json-rpc-engine";
 import type { Json, JsonRpcRequest } from "@theqrl/qrl-wallet-provider/utils";
@@ -9,13 +10,17 @@ import { RESTRICTED_METHODS } from "../constants/requestConstants";
 import { EXTENSION_MESSAGES } from "../constants/streamConstants";
 import LockManager from "../lockManager/lockManager";
 import { TYPED_DATA_V4_UNSUPPORTED_MESSAGE } from "../utils/restrictedMethodsMiddlewareUtils";
-import { restrictedMethodsMiddleware } from "./restrictedMethodsMiddleware";
+import {
+  resetApprovalStateForTests,
+  restrictedMethodsMiddleware,
+} from "./restrictedMethodsMiddleware";
 
 vi.mock("webextension-polyfill", async (importOriginal) => {
   const original = await importOriginal<{ default: typeof browser }>();
   return {
     default: {
       ...original.default,
+      runtime: { ...original.default.runtime, id: "mock-id" },
       action: { ...original.default.action, openPopup: vi.fn(async () => {}) },
     },
   };
@@ -52,23 +57,34 @@ const handle = (method: string, account = ACCOUNT) => {
   return engine.handle(request(method, account));
 };
 
-const respond = async (response: Json) => {
+// The sender of a message from one of the wallet's own pages.
+const WALLET_PAGE = {
+  id: "mock-id",
+  url: "chrome-extension://mock-id/index.html",
+};
+
+const respond = async (
+  response: Json,
+  { hasApproved = true, sender = WALLET_PAGE as object, call = 0 } = {},
+) => {
   await vi.waitFor(() => {
-    expect(browser.runtime.onMessage.addListener).toHaveBeenCalledTimes(1);
+    expect(
+      vi.mocked(StorageUtil.setDAppsRequestData).mock.calls.length,
+    ).toBeGreaterThan(call);
   });
   const requestData = vi.mocked(StorageUtil.setDAppsRequestData).mock
-    .calls[0][0];
+    .calls[call][0];
   const listener = vi.mocked(browser.runtime.onMessage.addListener).mock
-    .calls[0][0];
+    .calls[call][0];
   void listener(
     {
       action: EXTENSION_MESSAGES.DAPP_RESPONSE,
       method: requestData.method,
       requestId: requestData.requestId,
-      hasApproved: true,
+      hasApproved,
       response,
     },
-    {},
+    sender,
     () => {},
   );
 };
@@ -97,9 +113,11 @@ describe("restrictedMethodsMiddleware signing", () => {
     });
     vi.spyOn(StorageUtil, "setDAppsRequestData").mockResolvedValue(undefined);
     vi.stubGlobal("fetch", vi.fn());
+    resetApprovalStateForTests();
   });
 
   afterEach(() => {
+    resetApprovalStateForTests();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -266,24 +284,28 @@ describe("restrictedMethodsMiddleware signing", () => {
         const transaction = storedTransaction();
         expect(String(transaction.data).toLowerCase()).toBe(CALL);
         expect("input" in transaction).toBe(false);
+        // The approval gets the checked fields in canonical form: the
+        // recipient as a checksum address.
         expect(transaction).toMatchObject({
           from: ACCOUNT,
-          to: CONTRACT,
+          to: AddressUtil.toChecksumQrlAddress(CONTRACT),
           gas: "0x186a0",
           value: "0x1",
         });
       },
     );
 
-    it("stores a request without input as it came", async () => {
+    it("stores a request without input in canonical form", async () => {
       const pending = handleSend({ data: CALL });
       await respond({ transactionHash: "0xtransaction" });
       await pending;
 
       expect(storedTransaction()).toEqual({
         from: ACCOUNT,
-        to: CONTRACT,
+        to: AddressUtil.toChecksumQrlAddress(CONTRACT),
         gas: "0x186a0",
+        // A request that names no value sends none, and says so.
+        value: "0x0",
         data: CALL,
       });
     });

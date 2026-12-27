@@ -9,6 +9,7 @@ import {
 import { NATIVE_TOKEN_UNITS_OF_GAS } from "@/constants/nativeToken";
 import { formatFiatCompact } from "@/functions/formatFiat";
 import { getOptimalGasFee } from "@/functions/getOptimalGasFee";
+import type { FeeQuote } from "@/functions/transactionFeeGuard";
 import { useStore } from "@/stores/store";
 import type { GasFeeOverrides, GasTier } from "@/types/gasFee";
 import { cn } from "@/utilities/stylingUtil";
@@ -27,6 +28,14 @@ type GasFeeSelectorProps = {
   disabled?: boolean;
   onOverridesChange: (overrides: GasFeeOverrides) => void;
   onGasFeeCalculated?: (gasFee: string) => void;
+  /**
+   * The fee values behind the fee now displayed for the selected tier, for
+   * the form to sign with. `undefined` while none is displayed (the costs
+   * are loading, or the advanced fields are open).
+   */
+  onFeeQuoteChange?: (feeQuote: FeeQuote | undefined) => void;
+  /** Change it to have the tier costs fetched again. */
+  refreshKey?: number;
 };
 
 type TierConfig = {
@@ -46,6 +55,8 @@ export const GasFeeSelector = observer(
     disabled,
     onOverridesChange,
     onGasFeeCalculated,
+    onFeeQuoteChange,
+    refreshKey,
   }: GasFeeSelectorProps) => {
     const { t } = useTranslation();
     const { settingsStore, qrlStore, priceStore } = useStore();
@@ -69,7 +80,7 @@ export const GasFeeSelector = observer(
     ], [t]);
     const { defaultGasTier, showBalanceAndPrice, currency } = settingsStore;
     const qrlPrice = priceStore.getPrice(currency);
-    const { getNativeTokenGas, getQrc20TokenGas } = qrlStore;
+    const { getNativeTokenFeeQuote, getQrc20TokenFeeQuote } = qrlStore;
 
     const initialTier =
       defaultGasTier === "advanced" ? "market" : defaultGasTier;
@@ -83,15 +94,21 @@ export const GasFeeSelector = observer(
     });
 
     const [tierCosts, setTierCosts] = useState<Record<string, string>>({});
+    // The fee values each displayed cost was worked out from.
+    const [tierQuotes, setTierQuotes] = useState<
+      Record<string, FeeQuote | undefined>
+    >({});
     const [isLoadingCosts, setIsLoadingCosts] = useState(true);
 
     const hasValuesForGasCalculation = !!from && !!to && !!value;
 
     const calculateGasForTier = useCallback(
-      async (tier: GasTier): Promise<string> => {
+      async (
+        tier: GasTier,
+      ): Promise<{ fee: string; quote: FeeQuote | undefined }> => {
         const overrides: GasFeeOverrides = { tier };
         if (isQrc20Token) {
-          return await getQrc20TokenGas(
+          const tokenQuote = await getQrc20TokenFeeQuote(
             from,
             to,
             value,
@@ -99,8 +116,9 @@ export const GasFeeSelector = observer(
             tokenDecimals,
             overrides,
           );
+          return { fee: tokenQuote?.fee ?? "", quote: tokenQuote?.quote };
         }
-        return await getNativeTokenGas(overrides);
+        return await getNativeTokenFeeQuote(overrides);
       },
       [
         from,
@@ -109,8 +127,8 @@ export const GasFeeSelector = observer(
         isQrc20Token,
         tokenContractAddress,
         tokenDecimals,
-        getNativeTokenGas,
-        getQrc20TokenGas,
+        getNativeTokenFeeQuote,
+        getQrc20TokenFeeQuote,
       ],
     );
 
@@ -119,6 +137,8 @@ export const GasFeeSelector = observer(
 
       let cancelled = false;
       setIsLoadingCosts(true);
+      // Nothing is displayed while the costs load: nothing to sign with.
+      onFeeQuoteChange?.(undefined);
 
       (async () => {
         try {
@@ -130,19 +150,25 @@ export const GasFeeSelector = observer(
           );
           if (!cancelled) {
             const costs: Record<string, string> = {};
+            const quotes: Record<string, FeeQuote | undefined> = {};
             for (const [tierValue, cost] of results) {
-              costs[tierValue] = cost;
+              costs[tierValue] = cost.fee;
+              quotes[tierValue] = cost.quote;
             }
             setTierCosts(costs);
+            setTierQuotes(quotes);
             setIsLoadingCosts(false);
 
             // Report the cost for the currently selected tier
             if (!showAdvanced) {
               onGasFeeCalculated?.(costs[selectedTier] ?? "");
+              onFeeQuoteChange?.(quotes[selectedTier]);
             }
           }
         } catch {
           if (!cancelled) {
+            setTierCosts({});
+            setTierQuotes({});
             setIsLoadingCosts(false);
           }
         }
@@ -151,7 +177,14 @@ export const GasFeeSelector = observer(
       return () => {
         cancelled = true;
       };
-    }, [from, to, value, hasValuesForGasCalculation, calculateGasForTier]);
+    }, [
+      from,
+      to,
+      value,
+      hasValuesForGasCalculation,
+      calculateGasForTier,
+      refreshKey,
+    ]);
 
     const buildOverrides = useCallback(
       (
@@ -183,6 +216,7 @@ export const GasFeeSelector = observer(
       const overrides = buildOverrides(tier);
       onOverridesChange(overrides);
       onGasFeeCalculated?.(tierCosts[tier] ?? "");
+      onFeeQuoteChange?.(tierQuotes[tier]);
     };
 
     const toggleAdvanced = async () => {
@@ -191,6 +225,7 @@ export const GasFeeSelector = observer(
         const overrides = buildOverrides(selectedTier);
         onOverridesChange(overrides);
         onGasFeeCalculated?.(tierCosts[selectedTier] ?? "");
+        onFeeQuoteChange?.(tierQuotes[selectedTier]);
         setShowAdvanced(false);
       } else {
         // Expand — pre-fill with current Market values
@@ -210,6 +245,9 @@ export const GasFeeSelector = observer(
           onOverridesChange(overrides);
         }
         onGasFeeCalculated?.("");
+        // The advanced fields are what the user sees; the signer checks the
+        // values typed there against the fee bound.
+        onFeeQuoteChange?.(undefined);
         setShowAdvanced(true);
       }
     };

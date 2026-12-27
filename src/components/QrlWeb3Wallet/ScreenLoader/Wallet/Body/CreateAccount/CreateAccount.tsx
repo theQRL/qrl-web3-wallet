@@ -1,5 +1,6 @@
 import { Alert, AlertDescription } from "@/components/UI/Alert";
 import withSuspense from "@/functions/withSuspense";
+import { WalletSessionExpiredError } from "@/stores/lockStore";
 import { useStore } from "@/stores/store";
 import { Web3BaseWalletAccount } from "@theqrl/web3";
 import { observer } from "mobx-react-lite";
@@ -21,7 +22,7 @@ const MnemonicDisplay = withSuspense(
 const CreateAccount = observer(() => {
   const { t } = useTranslation();
   const { lockStore, qrlStore } = useStore();
-  const { encryptAccount, getWalletPassword } = lockStore;
+  const { encryptAccount } = lockStore;
   const { setActiveAccount } = qrlStore;
 
   const [account, setAccount] = useState<Web3BaseWalletAccount>();
@@ -79,24 +80,23 @@ const CreateAccount = observer(() => {
     // Fail closed before touching storage: the wallet can read as
     // unlocked (its decrypted keys self-healed from session storage
     // after a service-worker restart) while the memory-only wallet
-    // password is gone. Checking it first means a spent session never
-    // gets as far as setActiveAccount, so the new account is never left
-    // pointing at a keystore that was never written.
-    let password: string;
-    try {
-      password = await getWalletPassword();
-    } catch {
-      setFinalizeError(t("account.passwordUnavailable"));
-      release();
-      return;
-    }
+    // password is gone. The service worker stores the account under its
+    // own copy of that password and refuses when it has none, so a spent
+    // session never gets as far as setActiveAccount, and the new account
+    // is never left pointing at a keystore that was never written.
     setAccount(account);
     try {
-      await encryptAccount(account, password);
-    } catch {
-      // The password was there, so the session has not expired: storing
-      // the account failed, and whether any of it was written is unknown.
-      setFinalizeError(t("account.saveFailed"));
+      await encryptAccount(account);
+    } catch (error) {
+      // An expired session wrote nothing. Otherwise storing the account
+      // failed, and whether any of it was written is unknown.
+      setFinalizeError(
+        t(
+          error instanceof WalletSessionExpiredError
+            ? "account.passwordUnavailable"
+            : "account.saveFailed",
+        ),
+      );
       release();
       return;
     }

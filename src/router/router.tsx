@@ -59,6 +59,14 @@ const DAppConnectivity = withSuspense(
       ),
   ),
 );
+const ConnectedSites = withSuspense(
+  lazy(
+    () =>
+      import(
+        "@/components/QrlWeb3Wallet/ScreenLoader/Wallet/Body/ConnectedSites/ConnectedSites"
+      ),
+  ),
+);
 const EditDAppConnectedAccounts = withSuspense(
   lazy(
     () =>
@@ -234,6 +242,7 @@ export const ROUTES = {
   TOKEN_TRANSFER: "/token-transfer",
   ACCOUNT_LIST: "/account-list",
   DAPP_CONNECTIVITY: "/dapp-connectivity",
+  CONNECTED_SITES: "/connected-sites",
   EDIT_DAPP_CONNECTED_ACCOUNTS: "/edit-dapp-connected-accounts",
   EDIT_DAPP_CONNECTED_BLOCKCHAINS: "/edit-dapp-connected-blockchains",
   CHAIN_CONNECTIVITY: "/chain-connectivity",
@@ -307,6 +316,10 @@ const router = createMemoryRouter([
       {
         path: ROUTES.DAPP_CONNECTIVITY,
         element: <DAppConnectivity />,
+      },
+      {
+        path: ROUTES.CONNECTED_SITES,
+        element: <ConnectedSites />,
       },
       {
         path: ROUTES.EDIT_DAPP_CONNECTED_ACCOUNTS,

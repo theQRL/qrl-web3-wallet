@@ -46,6 +46,7 @@ vi.mock("webextension-polyfill", () => ({
       get: vi.fn((name: string) => Promise.resolve(alarmsStore[name] ?? null)),
     },
     runtime: {
+      id: "test-wallet",
       getURL: (path: string) => `chrome-extension://test-wallet/${path}`,
     },
   },
@@ -68,7 +69,10 @@ import LockManager, {
 } from "./lockManager";
 
 const VERSION_KEY = "STORAGE_SCHEMA_VERSION";
-const EXTENSION_PAGE = { url: "chrome-extension://test-wallet/popup.html" };
+const EXTENSION_PAGE = {
+  id: "test-wallet",
+  url: "chrome-extension://test-wallet/popup.html",
+};
 const OLD_WALLET = {
   KEYSTORES: JSON.stringify([{ address: "Qab" }]),
   ACCOUNTS: { ALL_ACCOUNTS: ["Qab"] },
@@ -157,7 +161,7 @@ describe("removing a wallet stored by an earlier build", () => {
     expect(
       await LockManager.lockManagerListener(
         { name: LOCK_MANAGER_MESSAGES.RESET_OUTDATED_STORAGE, data: undefined },
-        { url: "https://dapp.example" },
+        { id: "test-wallet", url: "https://dapp.example" },
       ),
     ).toBeUndefined();
     expect(localStore).toEqual(OLD_WALLET);
@@ -166,7 +170,7 @@ describe("removing a wallet stored by an earlier build", () => {
   it.each([
     LOCK_MANAGER_MESSAGES.IS_LOCKED,
     LOCK_MANAGER_MESSAGES.GET_DECRYPTED_KEYS,
-    LOCK_MANAGER_MESSAGES.GET_WALLET_PASSWORD,
+    LOCK_MANAGER_MESSAGES.VERIFY_PASSWORD_AND_GET_SEED,
     LOCK_MANAGER_MESSAGES.SET_DECRYPTED_KEYS,
     LOCK_MANAGER_MESSAGES.ENCRYPT_ACCOUNT,
   ])("refuses %s while the store is outdated", async (name) => {

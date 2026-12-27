@@ -13,7 +13,7 @@ describe("TokenListItemIcon", () => {
   const renderComponent = (
     mockedStoreValues = mockedStore(),
     mockedProps: ComponentProps<typeof TokenListItemIcon> = {
-      icon: "http://testIconUrl",
+      icon: "https://icons.example/icon.png",
       symbol: "Test Symbol",
     },
   ) =>
@@ -31,7 +31,7 @@ describe("TokenListItemIcon", () => {
     renderComponent();
 
     const img = screen.getByRole("img");
-    expect(img).toHaveAttribute("src", "http://testIconUrl");
+    expect(img).toHaveAttribute("src", "https://icons.example/icon.png");
     expect(img).toHaveAttribute("alt", "Test Symbol");
   });
 

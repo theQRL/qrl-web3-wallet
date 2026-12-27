@@ -8,13 +8,19 @@ import StorageUtil from "@/utilities/storageUtil";
 import { MAX_SAFE_CHAIN_ID } from "@/constants/blockchain";
 import { BlockchainDataType } from "@/configuration/qrlBlockchainConfig";
 import AddressUtil from "@/utilities/addressUtil";
+import { isSafeImageUrl } from "@/utilities/remoteUrlUtil";
+import { buildGrantPermissions } from "@/utilities/grantUtil";
+import { z } from "zod";
 import {
-  CAVEAT_TYPES,
   DAppRequestType,
   PARENT_CAPABILITIES,
-  Permission,
 } from "../middlewares/middlewareTypes";
-import { callDataProblem } from "./dappTransactionCallData";
+import {
+  callDataProblem,
+  withCallDataAsData,
+} from "./dappTransactionCallData";
+import { parseDAppTransaction } from "./dappTransactionRequest";
+import { readPersonalSignMessage } from "./personalSignMessage";
 import {
   isSupportedTransactionType,
   unsupportedTransactionTypeMessage,
@@ -41,16 +47,110 @@ const getFromAddress = (req: JsonRpcRequest<JsonRpcRequest>) => {
 export const checkAccountHasBeenAuthorized = async (
   req: JsonRpcRequest<JsonRpcRequest>,
 ) => {
-  const fromAddress = getFromAddress(req);
+  const fromAddress: unknown = getFromAddress(req);
   const urlOrigin = new URL(req?.senderData?.url ?? "").origin;
   const connectedAccounts =
     await StorageUtil.getDAppsConnectedAccountsData(urlOrigin);
-  const hasAddressConnected =
-    connectedAccounts?.accounts.includes(fromAddress) ?? false;
+  // Addresses are compared without regard to case: a site may name a granted
+  // account in lower case. The account is returned as the grant holds it, and
+  // that form is what the approval shows and signs with. CIPH-QRLWEXT-39.
+  const authorizedAccount =
+    typeof fromAddress === "string" && fromAddress !== ""
+      ? connectedAccounts?.accounts.find(
+          (account) =>
+            typeof account === "string" &&
+            account.toLowerCase() === fromAddress.toLowerCase(),
+        )
+      : undefined;
   return {
-    canProceed: hasAddressConnected,
+    canProceed: authorizedAccount !== undefined,
     proceedError: providerErrors.unauthorized({
-      message: `The requested account ${fromAddress} has not been authorized by the user.`,
+      message: `The requested account ${String(fromAddress)} has not been authorized by the user.`,
+    }),
+    authorizedAccount,
+  };
+};
+
+/**
+ * A send request is checked field by field and brought to one canonical
+ * form before the user is asked. `to`, `value`, `gas` and `data` that do not
+ * have the expected type are refused, as is a request that is neither a
+ * transfer, a contract call nor a deployment with code, and one that names a
+ * chain other than the one it is authorized for. CIPH-QRLWEXT-17.
+ */
+export const checkTransactionFields = (
+  req: JsonRpcRequest<JsonRpcRequest>,
+  options: { authorizedAccount?: string; authorizedChainId?: string } = {},
+) => {
+  // @ts-expect-error - params is typed as JsonRpcParams but is an array at runtime for this RPC method
+  const request: unknown = req.params?.[0];
+  const withData: unknown = withCallDataAsData(request);
+  // The sender is the account the grant holds, in the form it is stored:
+  // the site's spelling of it was matched without regard to case.
+  const parsed = parseDAppTransaction(
+    options.authorizedAccount !== undefined &&
+      typeof withData === "object" &&
+      withData !== null &&
+      !Array.isArray(withData)
+      ? { ...withData, from: options.authorizedAccount }
+      : withData,
+  );
+  if (!parsed.ok) {
+    return {
+      canProceed: false as const,
+      proceedError: rpcErrors.invalidParams({ message: parsed.problem }),
+    };
+  }
+  const requestedChainId: unknown =
+    typeof request === "object" && request !== null
+      ? Reflect.get(request, "chainId")
+      : undefined;
+  if (requestedChainId !== undefined && requestedChainId !== null) {
+    const normalized = normalizeChainId(requestedChainId);
+    if (
+      !normalized ||
+      (options.authorizedChainId !== undefined &&
+        normalized !== normalizeChainId(options.authorizedChainId))
+    ) {
+      return {
+        canProceed: false as const,
+        proceedError: rpcErrors.invalidParams({
+          message: `The transaction names chain ${JSON.stringify(requestedChainId)}, which is not the active wallet chain.`,
+        }),
+      };
+    }
+  }
+  return {
+    canProceed: true as const,
+    proceedError: undefined,
+    transaction: {
+      ...parsed.transaction,
+      // Exactly as the grant holds it: the wallet looks its key up by it.
+      from: options.authorizedAccount ?? parsed.transaction.from,
+    },
+    kind: parsed.kind,
+  };
+};
+
+/**
+ * `personal_sign` signs a string. Anything else, and a `0x` hex string of odd
+ * length, which encodes no bytes, is refused before the user is asked.
+ */
+export const checkPersonalSignMessage = (
+  req: JsonRpcRequest<JsonRpcRequest>,
+) => {
+  // @ts-expect-error - params is typed as JsonRpcParams but is an array at runtime for this RPC method
+  const message: unknown = req.params?.[0];
+  if (readPersonalSignMessage(message) !== undefined) {
+    return { canProceed: true, proceedError: undefined };
+  }
+  return {
+    canProceed: false,
+    proceedError: rpcErrors.invalidParams({
+      message:
+        typeof message === "string"
+          ? "The message is a hex string of odd length."
+          : "Expected the message to sign as a string.",
     }),
   };
 };
@@ -202,6 +302,7 @@ export const checkAccountAndChainHaveBeenAuthorized = async (
     canProceed: true,
     proceedError: undefined,
     authorizedChainId: effectiveChainId,
+    authorizedAccount: accountResult.authorizedAccount,
   };
 };
 
@@ -373,19 +474,46 @@ export const checkWalletAddQrlChainParams = async (
     };
   }
 
+  // Every RPC URL has to pass the URL policy, not only one of them: any of
+  // them can become the endpoint in use. CIPH-QRLWEXT-19.
   const rpcUrls = chainData?.rpcUrls;
   if (
     !rpcUrls ||
     !isStringList(rpcUrls) ||
     rpcUrls.length === 0 ||
-    !rpcUrls.find((rpcUrl) => isAcceptableUrl(rpcUrl))
+    // The wallet's own chain form stores the list as it is, so every URL in
+    // it has to pass. A site's request needs one URL that passes: the
+    // approval stores only the URLs that do, and shows the one in use.
+    (hasInternalKeys
+      ? !rpcUrls.every((rpcUrl) => isAcceptableUrl(rpcUrl))
+      : !rpcUrls.some((rpcUrl) => isAcceptableUrl(rpcUrl)))
   ) {
     return {
       canProceed: false,
       proceedError: rpcErrors.invalidParams({
-        message: `Expected an array with at least one valid string HTTPS url 'rpcUrls', Received: ${rpcUrls}`,
+        message: `Expected an array of valid string HTTPS urls 'rpcUrls' (HTTP only for localhost). Received: ${rpcUrls}`,
       }),
     };
+  }
+  // The wallet's own chain form names the endpoint in use. It has to pass the
+  // same policy and be one of the listed URLs.
+  if (hasInternalKeys) {
+    const defaultRpcUrl: unknown = chainData?.defaultRpcUrl;
+    const parsedDefault =
+      typeof defaultRpcUrl === "string"
+        ? parseAcceptableUrl(defaultRpcUrl)
+        : undefined;
+    if (
+      parsedDefault === undefined ||
+      !rpcUrls.some((rpcUrl) => parseAcceptableUrl(rpcUrl) === parsedDefault)
+    ) {
+      return {
+        canProceed: false,
+        proceedError: rpcErrors.invalidParams({
+          message: `Expected the default RPC url to be one of the valid HTTPS urls 'rpcUrls' (HTTP only for localhost). Received: ${String(defaultRpcUrl)}`,
+        }),
+      };
+    }
   }
 
   const nativeCurrency = chainData?.nativeCurrency;
@@ -438,6 +566,17 @@ export const checkWalletAddQrlChainParams = async (
         }),
       };
     }
+  }
+
+  // An icon URL is requested from the extension origin every time the chain
+  // is shown. One the wallet would not request (http:, a private or loopback
+  // host, another scheme) is dropped here, so it is neither shown in the
+  // approval nor stored. The wallet's own form may also name a packaged
+  // icon. CIPH-QRLWEXT-18.
+  if (Array.isArray(chainData.iconUrls)) {
+    chainData.iconUrls = chainData.iconUrls.filter((iconUrl) =>
+      isSafeImageUrl(iconUrl, { allowBundledAsset: hasInternalKeys }),
+    );
   }
 
   const ticker = nativeCurrency?.symbol;
@@ -557,18 +696,77 @@ export const checkWalletSwitchQrlChainParams = async (paramObject: {
   };
 };
 
-export const checkWalletWatchAssetParams = async (paramObject: {
-  type: string;
-  options: {
-    address: string;
-    symbol: string;
-    decimals: number;
-    image: string;
-  };
-}) => {
-  if (!paramObject || typeof paramObject !== "object") {
+const WatchAssetParamsSchema = z.object({
+  type: z
+    .string({ message: "Asset type should be QRC20." })
+    .refine((type) => type.toLowerCase() === "qrc20", {
+      message: "Asset type should be QRC20.",
+    }),
+  options: z.object(
+    {
+      address: z
+        .string({ message: "Invalid address: not a string." })
+        .refine((address) => AddressUtil.isQrlAddress(address), {
+          message: "Invalid address: not a QRL address.",
+        })
+        .transform((address) => AddressUtil.toChecksumQrlAddress(address)),
+      symbol: z
+        .string({ message: "Invalid symbol: not a string." })
+        .min(1, { message: "Must specify address, symbol, and decimals." })
+        .superRefine((symbol, context) => {
+          if (symbol.length > 11) {
+            context.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: `Invalid symbol '${symbol}': longer than 11 characters.`,
+            });
+          }
+        }),
+      // 0 is a valid number of decimals. A decimal string is accepted for
+      // the sites that send one, and stored as the number it stands for.
+      decimals: z
+        .union([z.number(), z.string().regex(/^\d{1,3}$/)], {
+          message: "Invalid decimals: not a whole number.",
+        })
+        .transform((decimals) => Number(decimals))
+        .superRefine((decimals, context) => {
+          if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) {
+            context.addIssue({
+              code: z.ZodIssueCode.custom,
+              message: `Invalid decimals '${decimals}': must be a whole number, 0 <= decimals <= 36.`,
+            });
+          }
+        }),
+      image: z
+        .string({ message: "Invalid image: not a string." })
+        .nullish()
+        // The image is requested from the extension origin every time the
+        // token is listed: only a public https: URL, an ipfs: reference or
+        // a data:image URL is accepted. CIPH-QRLWEXT-18.
+        .refine((image) => !image || isSafeImageUrl(image), {
+          message:
+            "Invalid image: expected an https: URL to a public host, an ipfs: URL or a data:image URL.",
+        })
+        .transform((image) => image ?? ""),
+    },
+    { message: "Must specify address, symbol, and decimals." },
+  ),
+});
+
+export type WatchAssetParams = z.infer<typeof WatchAssetParamsSchema>;
+
+/**
+ * Checks `wallet_watchAsset` parameters against a schema and returns them in
+ * the form the approval shows and stores: the address in checksum form and
+ * the decimals as an integer from 0 to 36. CIPH-QRLWEXT-15, CIPH-QRLWEXT-39.
+ */
+export const checkWalletWatchAssetParams = async (paramObject: unknown) => {
+  if (
+    !paramObject ||
+    typeof paramObject !== "object" ||
+    Array.isArray(paramObject)
+  ) {
     return {
-      canProceed: false,
+      canProceed: false as const,
       proceedError: rpcErrors.invalidParams({
         message: `Expected single, object parameter. Received: ${JSON.stringify(
           paramObject,
@@ -577,61 +775,50 @@ export const checkWalletWatchAssetParams = async (paramObject: {
     };
   }
 
-  if (!paramObject?.type || paramObject?.type?.toLowerCase() !== "qrc20") {
+  const assetType: unknown = Reflect.get(paramObject, "type");
+  if (typeof assetType !== "string" || assetType.toLowerCase() !== "qrc20") {
     return {
-      canProceed: false,
+      canProceed: false as const,
       proceedError: rpcErrors.invalidParams({
         message: "Asset type should be QRC20.",
       }),
     };
   }
 
+  const options: unknown = Reflect.get(paramObject, "options");
+  const isMissing = (value: unknown) =>
+    value === undefined || value === null || value === "";
   if (
-    !paramObject?.options?.address ||
-    !paramObject?.options?.decimals ||
-    !paramObject?.options?.symbol
+    typeof options === "object" &&
+    options !== null &&
+    (isMissing(Reflect.get(options, "address")) ||
+      isMissing(Reflect.get(options, "decimals")) ||
+      isMissing(Reflect.get(options, "symbol")))
   ) {
     return {
-      canProceed: false,
+      canProceed: false as const,
       proceedError: rpcErrors.invalidParams({
         message: "Must specify address, symbol, and decimals.",
       }),
     };
   }
 
-  if (typeof paramObject?.options?.symbol !== "string") {
+  const parsed = WatchAssetParamsSchema.safeParse(paramObject);
+  if (!parsed.success) {
     return {
-      canProceed: false,
+      canProceed: false as const,
       proceedError: rpcErrors.invalidParams({
-        message: "Invalid symbol: not a string.",
-      }),
-    };
-  }
-
-  if (paramObject?.options?.symbol?.length > 11) {
-    return {
-      canProceed: false,
-      proceedError: rpcErrors.invalidParams({
-        message: "Invalid symbol '${symbol}': longer than 11 characters.",
-      }),
-    };
-  }
-
-  if (
-    paramObject?.options?.decimals < 0 ||
-    paramObject?.options?.decimals > 36
-  ) {
-    return {
-      canProceed: false,
-      proceedError: rpcErrors.invalidParams({
-        message: "Invalid decimals '${decimals}': must be 0 <= 36.",
+        message:
+          parsed.error.issues[0]?.message ??
+          "The asset parameters are not valid.",
       }),
     };
   }
 
   return {
-    canProceed: true,
+    canProceed: true as const,
     proceedError: undefined,
+    watchAssetParams: parsed.data,
   };
 };
 
@@ -675,33 +862,20 @@ export const updateAccountsAndBlockchainsForUrlOrigin = async ({
   blockchains: BlockchainDataType[];
 }) => {
   const origin = new URL(urlOrigin ?? "").origin;
+  // A grant always names at least one account. A record with chains and no
+  // accounts would pre-authorize those chains for a later connection, and
+  // would make a site that was never connected look connected to
+  // wallet_getPermissions. Without accounts the grant is removed instead.
+  // CIPH-QRLWEXT-13.
+  if (!Array.isArray(accounts) || accounts.length === 0) {
+    await StorageUtil.clearDAppsConnectedAccountsData(origin);
+    return [];
+  }
   // Do not silently force-switch the globally-active chain when granting
   // permissions. The user approved the connect, not a chain change. If the
   // dApp needs a different chain, it can call wallet_switchQRLChain — which
   // will surface to the user via the popup (F-3).
-  const blockchainIds = blockchains.map((blockchain) => blockchain.chainId);
-  const permissions: Permission[] = [
-    {
-      invoker: origin,
-      parentCapability: PARENT_CAPABILITIES.QRL_ACCOUNTS,
-      caveats: [
-        {
-          type: CAVEAT_TYPES.RESTRICT_RETURNED_ACCOUNTS,
-          value: [...accounts],
-        },
-      ],
-    },
-    {
-      invoker: origin,
-      parentCapability: PARENT_CAPABILITIES.QRL_CHAINS,
-      caveats: [
-        {
-          type: CAVEAT_TYPES.RESTRICT_NETWORK_SWITCHING,
-          value: [...blockchainIds],
-        },
-      ],
-    },
-  ];
+  const permissions = buildGrantPermissions(origin, accounts, blockchains);
   await StorageUtil.setDAppsConnectedAccountsData({
     urlOrigin: origin,
     accounts: [...accounts],
@@ -721,6 +895,8 @@ export const includeChainForUrlOrigin = async ({
   const origin = new URL(urlOrigin ?? "").origin;
   const dAppConnectedData =
     await StorageUtil.getDAppsConnectedAccountsData(origin);
+  // Only an origin that holds a grant, with accounts, can be given a chain.
+  if (!dAppConnectedData?.accounts?.length) return;
   const allBlockchains = await StorageUtil.getAllBlockChains();
   const blockchain = allBlockchains.find(
     (chain) => chain?.chainId?.toLowerCase() === chainId?.toLowerCase(),
@@ -751,6 +927,7 @@ export const excludeChainForUrlOrigin = async ({
   const origin = new URL(urlOrigin ?? "").origin;
   const dAppConnectedData =
     await StorageUtil.getDAppsConnectedAccountsData(origin);
+  if (!dAppConnectedData?.accounts?.length) return;
   const updatedBlockchains =
     dAppConnectedData?.blockchains?.filter(
       (chain) => chain?.chainId?.toLowerCase() !== chainId.toLowerCase(),

@@ -28,7 +28,7 @@ describe("ActiveBrowserTab", () => {
           hasDAppConnected: true,
           currentTabData: {
             title: "Test Title",
-            favIconUrl: "http://testIconUrl",
+            favIconUrl: "https://icons.example/icon.png",
             urlOrigin: "Test URL origin",
           },
         },
@@ -37,7 +37,7 @@ describe("ActiveBrowserTab", () => {
 
     expect(screen.getByText("Active browser tab")).toBeInTheDocument();
     const img = screen.getByRole("img");
-    expect(img).toHaveAttribute("src", "http://testIconUrl");
+    expect(img).toHaveAttribute("src", "https://icons.example/icon.png");
     expect(img).toHaveAttribute("alt", "Test Title");
     expect(screen.getByText("Test URL origin")).toBeInTheDocument();
     expect(screen.getByText("Test Title")).toBeInTheDocument();

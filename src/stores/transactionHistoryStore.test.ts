@@ -428,4 +428,201 @@ describe("TransactionHistoryStore", () => {
     // No qrlInstance, so no polling should start
     expect(store.pendingTransactions).toEqual([pendingEntry]);
   });
+  // ── replacement outcomes in the poller (CIPH-QRLWEXT-7) ──
+
+  describe("replacement outcomes in the poller (CIPH-QRLWEXT-7)", () => {
+    const ACCOUNT = `Q${"ab".repeat(64)}`;
+
+    // Storage that applies the updates, as the real one does.
+    const storageWith = (entries: TransactionHistoryEntry[]) => {
+      let stored = entries.map((entry) => ({ ...entry }));
+      mockGetTransactionHistory.mockImplementation(async () =>
+        stored.map((entry) => ({ ...entry })),
+      );
+      mockUpdateTransactionHistoryEntry.mockImplementation(
+        async (...args: any[]) => {
+          const hash: string = args[1];
+          const updates: object = args[2];
+          stored = stored.map((entry) =>
+            entry.transactionHash === hash ? { ...entry, ...updates } : entry,
+          );
+        },
+      );
+      return () => stored;
+    };
+
+    const tick = async () => {
+      await vi.advanceTimersByTimeAsync(10000);
+    };
+
+    it("marks the original cancelled once the cancel has a receipt, without the history screen", async () => {
+      const stored = storageWith([
+        makeSampleEntry({
+          transactionHash: "0xoriginal",
+          pendingStatus: "pending",
+          replacementTransactionHash: "0xcancel",
+          replacedByAction: "cancel",
+        }),
+      ]);
+      const getTransactionReceipt = vi.fn(async (hash: string) =>
+        hash === "0xcancel" ? { status: 1n, blockNumber: 7n } : null,
+      );
+
+      const store = new TransactionHistoryStore();
+      await store.loadHistory(ACCOUNT, { getTransactionReceipt });
+      await tick();
+
+      expect(stored()[0].pendingStatus).toBe("cancelled");
+      expect(store.pendingTransactions).toEqual([]);
+
+      // Nothing is pending any more: the next tick stops the poller.
+      getTransactionReceipt.mockClear();
+      await tick();
+      await tick();
+      expect(getTransactionReceipt).not.toHaveBeenCalled();
+    });
+
+    it("marks the replacement dropped when the original was mined after all", async () => {
+      const stored = storageWith([
+        makeSampleEntry({
+          transactionHash: "0xoriginal",
+          pendingStatus: "pending",
+          blockNumber: "",
+          replacementTransactionHash: "0xfaster",
+          replacedByAction: "speed-up",
+        }),
+        makeSampleEntry({
+          transactionHash: "0xfaster",
+          pendingStatus: "pending",
+          blockNumber: "",
+        }),
+      ]);
+      const getTransactionReceipt = vi.fn(async (hash: string) =>
+        hash === "0xoriginal" ? { status: 1n, blockNumber: 9n } : null,
+      );
+
+      const store = new TransactionHistoryStore();
+      await store.loadHistory(ACCOUNT, { getTransactionReceipt });
+      await tick();
+      await tick();
+
+      const byHash = Object.fromEntries(
+        stored().map((entry) => [entry.transactionHash, entry.pendingStatus]),
+      );
+      expect(byHash).toEqual({
+        "0xoriginal": "confirmed",
+        "0xfaster": "dropped",
+      });
+    });
+
+    it("writes nothing while neither transaction has a receipt", async () => {
+      storageWith([
+        makeSampleEntry({
+          transactionHash: "0xoriginal",
+          pendingStatus: "pending",
+          replacementTransactionHash: "0xcancel",
+          replacedByAction: "cancel",
+        }),
+      ]);
+      const getTransactionReceipt = vi.fn(async () => null);
+
+      const store = new TransactionHistoryStore();
+      await store.loadHistory(ACCOUNT, { getTransactionReceipt });
+      await tick();
+
+      expect(getTransactionReceipt).toHaveBeenCalledWith("0xcancel");
+      expect(mockUpdateTransactionHistoryEntry).not.toHaveBeenCalled();
+      store.stopPolling();
+    });
+
+    it("asks about at most ten replacements per tick", async () => {
+      storageWith(
+        Array.from({ length: 14 }, (_, index) =>
+          makeSampleEntry({
+            transactionHash: `0xoriginal${String(index)}`,
+            pendingStatus: "pending",
+            replacementTransactionHash: `0xcancel${String(index)}`,
+            replacedByAction: "cancel",
+          }),
+        ),
+      );
+      const getTransactionReceipt = vi.fn(async (_hash: string) => null);
+
+      const store = new TransactionHistoryStore();
+      await store.loadHistory(ACCOUNT, { getTransactionReceipt });
+      await tick();
+
+      const askedReplacements = getTransactionReceipt.mock.calls
+        .map(([hash]) => hash)
+        .filter((hash) => hash.startsWith("0xcancel"));
+      expect(askedReplacements).toHaveLength(10);
+      store.stopPolling();
+    });
+
+    it("does not settle already settled entries again", async () => {
+      storageWith([
+        makeSampleEntry({
+          transactionHash: "0xold",
+          pendingStatus: "cancelled",
+          replacementTransactionHash: "0xoldcancel",
+        }),
+        makeSampleEntry({
+          transactionHash: "0xplain",
+          pendingStatus: "pending",
+        }),
+      ]);
+      const getTransactionReceipt = vi.fn(async () => null);
+
+      const store = new TransactionHistoryStore();
+      await store.loadHistory(ACCOUNT, { getTransactionReceipt });
+      await tick();
+
+      expect(getTransactionReceipt.mock.calls).toEqual([["0xplain"]]);
+      store.stopPolling();
+    });
+
+    it("starts the poller again when a pending entry is added after it stopped", async () => {
+      const getTransactionReceipt = vi.fn(async () => null);
+      const store = new TransactionHistoryStore();
+
+      // The wallet loads the history with its connection; nothing pending.
+      storageWith([makeSampleEntry({ pendingStatus: "confirmed" })]);
+      await store.loadHistory(ACCOUNT, { getTransactionReceipt });
+      await tick();
+      expect(getTransactionReceipt).not.toHaveBeenCalled();
+
+      // A send screen adds a pending entry: the reload has no connection.
+      storageWith([
+        makeSampleEntry({ transactionHash: "0xnew", pendingStatus: "pending" }),
+      ]);
+      await store.loadHistory(ACCOUNT);
+      await tick();
+
+      expect(getTransactionReceipt).toHaveBeenCalledWith("0xnew");
+      store.stopPolling();
+    });
+
+    it("runs one tick at a time", async () => {
+      storageWith([
+        makeSampleEntry({ transactionHash: "0xslow", pendingStatus: "pending" }),
+      ]);
+      let release: (value: null) => void = () => {};
+      const getTransactionReceipt = vi.fn(
+        () =>
+          new Promise<null>((resolve) => {
+            release = resolve;
+          }),
+      );
+
+      const store = new TransactionHistoryStore();
+      await store.loadHistory(ACCOUNT, { getTransactionReceipt });
+      await tick();
+      await tick();
+      await tick();
+
+      expect(getTransactionReceipt).toHaveBeenCalledTimes(1);
+      release(null);
+      store.stopPolling();
+    });
+  });
 });

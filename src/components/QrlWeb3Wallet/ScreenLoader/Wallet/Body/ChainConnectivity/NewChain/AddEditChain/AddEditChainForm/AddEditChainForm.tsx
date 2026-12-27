@@ -141,9 +141,12 @@ const AddEditChainForm = observer(({ chainToEdit }: AddEditChainFormType) => {
       defaultRpcUrl,
       defaultBlockExplorerUrl,
       defaultIconUrl,
-      isTestnet: false,
+      // An edit keeps what kind of chain it is: editing a built-in chain
+      // must not turn it into a custom one that can then be deleted.
+      // CIPH-QRLWEXT-19.
+      isTestnet: chainToEdit?.isTestnet ?? false,
       defaultWsRpcUrl: getSubscriptionRpcUrl(chainToEdit?.defaultWsRpcUrl),
-      isCustomChain: true,
+      isCustomChain: chainToEdit?.isCustomChain ?? true,
       qrnsRegistryAddress: normalizedQrnsRegistryAddress || undefined,
     };
     return chainData;
@@ -243,6 +246,7 @@ const AddEditChainForm = observer(({ chainToEdit }: AddEditChainFormType) => {
             <UrlSelections
               title={t('chain.rpcUrls')}
               canBeEmpty={false}
+              isRpcUrl
               urls={rpcUrls}
               setUrls={setRpcUrls}
               defaultUrl={defaultRpcUrl}

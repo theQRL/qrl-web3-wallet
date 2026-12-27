@@ -44,6 +44,10 @@ vi.mock("webextension-polyfill", () => ({
         }),
       },
     },
+    runtime: {
+      id: "test-wallet",
+      getURL: (path: string) => `chrome-extension://test-wallet/${path}`,
+    },
     alarms: {
       create: vi.fn((name: string, info: any) => {
         alarmsStore[name] = info;
@@ -70,12 +74,28 @@ vi.mock("@/functions/getMnemonicFromHexSeed", () => ({
 }));
 
 import browser from "webextension-polyfill";
-import { encrypt } from "./keystore";
+import { decrypt, encrypt } from "./keystore";
+import { KeystoreKdfMemoryError } from "./kdfFailure";
 import StorageUtil, { STORAGE_SCHEMA_VERSION } from "@/utilities/storageUtil";
-import LockManager, { LOCK_MANAGER_MESSAGES } from "./lockManager";
+import LockManager, {
+  LOCK_MANAGER_MESSAGES,
+  WALLET_LOCKED_MESSAGE,
+  WALLET_PASSWORD_UNAVAILABLE_MESSAGE,
+} from "./lockManager";
 import type { DecryptedKeyType } from "./lockManager";
 
+// The sender Chrome stamps on a message from one of the wallet's own pages.
+// The listener answers no other (CIPH-QRLWEXT-34).
+const EXTENSION_PAGE = {
+  id: "test-wallet",
+  url: "chrome-extension://test-wallet/index.html",
+};
+type ListenerMessage = Parameters<typeof LockManager.lockManagerListener>[0];
+const fromPage = (message: ListenerMessage) =>
+  LockManager.lockManagerListener(message, EXTENSION_PAGE);
+
 const mockEncrypt = encrypt as unknown as ReturnType<typeof vi.fn>;
+const mockDecrypt = decrypt as unknown as ReturnType<typeof vi.fn>;
 
 const mockAlarms = browser.alarms as any;
 
@@ -124,7 +144,8 @@ describe("LockManager – keep-alive & auto-lock", () => {
       await LockManager.startKeepAlive();
 
       expect(mockAlarms.create).toHaveBeenCalledWith(LockManager.KEEP_ALIVE_ALARM, {
-        periodInMinutes: 0.4,
+        // 30 seconds: the shortest period Chrome honours (CIPH-QRLWEXT-39).
+        periodInMinutes: 0.5,
       });
     });
   });
@@ -280,7 +301,7 @@ describe("LockManager – keep-alive & auto-lock", () => {
     it("should start keep-alive and alarm on SET_DECRYPTED_KEYS", async () => {
       localStore["SETTINGS"] = { autoLockMinutes: 10 };
 
-      const result = await LockManager.lockManagerListener({
+      const result = await fromPage({
         name: LOCK_MANAGER_MESSAGES.SET_DECRYPTED_KEYS,
         data: MOCK_KEYS,
       });
@@ -310,7 +331,7 @@ describe("LockManager – keep-alive & auto-lock", () => {
     it("should handle UPDATE_AUTO_LOCK by recreating alarm", async () => {
       localStore["SETTINGS"] = { autoLockMinutes: 30 };
 
-      const result = await LockManager.lockManagerListener({
+      const result = await fromPage({
         name: LOCK_MANAGER_MESSAGES.UPDATE_AUTO_LOCK,
         data: undefined,
       });
@@ -329,7 +350,7 @@ describe("LockManager – keep-alive & auto-lock", () => {
       await LockManager.setDecryptedKeysFromPopup(MOCK_KEYS);
       mockAlarms.create.mockClear();
 
-      await LockManager.lockManagerListener({
+      await fromPage({
         name: LOCK_MANAGER_MESSAGES.USER_ACTIVITY,
         data: undefined,
       });
@@ -349,7 +370,7 @@ describe("LockManager – keep-alive & auto-lock", () => {
       await LockManager.setDecryptedKeysFromPopup(MOCK_KEYS);
       mockAlarms.create.mockClear();
 
-      await LockManager.lockManagerListener({
+      await fromPage({
         action: "QRL_WALLET_DAPP_RESPONSE",
         data: undefined,
       });
@@ -371,7 +392,7 @@ describe("LockManager – keep-alive & auto-lock", () => {
       restartWorker();
       mockAlarms.create.mockClear();
 
-      await LockManager.lockManagerListener({
+      await fromPage({
         name: LOCK_MANAGER_MESSAGES.USER_ACTIVITY,
         data: undefined,
       });
@@ -392,7 +413,7 @@ describe("LockManager – keep-alive & auto-lock", () => {
       await LockManager.setDecryptedKeysFromPopup(MOCK_KEYS);
       mockAlarms.create.mockClear();
 
-      await LockManager.lockManagerListener({
+      await fromPage({
         name: LOCK_MANAGER_MESSAGES.IS_LOCKED,
         data: undefined,
       });
@@ -407,7 +428,7 @@ describe("LockManager – keep-alive & auto-lock", () => {
 
       mockAlarms.create.mockClear();
 
-      await LockManager.lockManagerListener({
+      await fromPage({
         name: LOCK_MANAGER_MESSAGES.IS_LOCKED,
         data: undefined,
       });
@@ -420,7 +441,7 @@ describe("LockManager – keep-alive & auto-lock", () => {
       localStore["ACCOUNTS"] = { ALL_ACCOUNTS: ["0x123"] };
       await LockManager.setDecryptedKeysFromPopup(MOCK_KEYS);
 
-      await LockManager.lockManagerListener({
+      await fromPage({
         name: LOCK_MANAGER_MESSAGES.LOCK,
         data: undefined,
       });
@@ -464,24 +485,22 @@ describe("LockManager – keep-alive & auto-lock", () => {
 
   describe("isLocked while the first keystore is being stored", () => {
     it("keeps the session of an account stored during its storage read", async () => {
-      // First start: no keystore yet, the account list is already written.
-      localStore["ACCOUNTS"] = { ALL_ACCOUNTS: ["Q20B714091cF2a62DADda2847803e3f1B9D2D3779"] };
+      // First start: no keystore yet.
       mockEncrypt.mockResolvedValueOnce({
         address: "Q20B714091cF2a62DADda2847803e3f1B9D2D3779",
       });
 
-      // A lock-state read that has seen "no keystores" and now waits for the
-      // account list.
-      let releaseAccounts: () => void = () => undefined;
-      const accountsRead = new Promise<void>((resolve) => {
-        releaseAccounts = resolve;
+      // A lock-state read that waits for the keystores, and will be given
+      // the list as it was before the first account was stored.
+      let releaseKeystores: () => void = () => undefined;
+      const keystoresRead = new Promise<void>((resolve) => {
+        releaseKeystores = resolve;
       });
-      const original = StorageUtil.getAllAccounts.bind(StorageUtil);
       const spy = vi
-        .spyOn(StorageUtil, "getAllAccounts")
+        .spyOn(StorageUtil, "getKeystores")
         .mockImplementationOnce(async () => {
-          await accountsRead;
-          return original();
+          await keystoresRead;
+          return [];
         });
       const staleRead = LockManager.isLocked();
 
@@ -495,47 +514,13 @@ describe("LockManager – keep-alive & auto-lock", () => {
         "correct horse battery staple",
       );
 
-      releaseAccounts();
+      releaseKeystores();
       expect(await staleRead).toEqual({ isLocked: false, hasPasswordSet: true });
       expect(LockManager.getWalletPassword()).toBe(
         "correct horse battery staple",
       );
       spy.mockRestore();
       await LockManager.lock();
-    });
-
-    it("keeps the session while the account list of a new wallet has not arrived", async () => {
-      // The popup writes the account list on its own; the keystore of the
-      // first account can be stored before it.
-      mockEncrypt.mockResolvedValueOnce({
-        address: "Q20B714091cF2a62DADda2847803e3f1B9D2D3779",
-      });
-      await LockManager.encryptAccount({
-        seed: "" as any,
-        password: "correct horse battery staple",
-      });
-
-      expect(await LockManager.isLocked()).toEqual({
-        isLocked: false,
-        hasPasswordSet: false,
-      });
-      expect(LockManager.getWalletPassword()).toBe(
-        "correct horse battery staple",
-      );
-      await LockManager.lock();
-    });
-
-    it("drops the session of keystores without an account list when this worker stored none of them", async () => {
-      localStore["KEYSTORES"] = JSON.stringify([{ address: "0x123" }]);
-      await LockManager.setDecryptedKeysFromPopup({
-        keys: MOCK_KEYS,
-        walletPassword: "correct horse battery staple",
-      });
-      expect(await LockManager.isLocked()).toEqual({
-        isLocked: true,
-        hasPasswordSet: false,
-      });
-      expect(() => LockManager.getWalletPassword()).toThrow();
     });
 
     it("still drops the session when storage really holds no wallet", async () => {
@@ -548,6 +533,101 @@ describe("LockManager – keep-alive & auto-lock", () => {
         hasPasswordSet: false,
       });
       expect(() => LockManager.getWalletPassword()).toThrow();
+    });
+  });
+
+  // CIPH-QRLWEXT-32: a keystore is a wallet, with or without an account list.
+  describe("a keystore without an account list", () => {
+    const ORPHAN = "Q20B714091cF2a62DADda2847803e3f1B9D2D3779";
+
+    it("is a wallet while the account list of a new wallet has not arrived", async () => {
+      // The popup writes the account list on its own; the keystore of the
+      // first account is stored before it.
+      mockEncrypt.mockResolvedValueOnce({ address: ORPHAN });
+      await LockManager.encryptAccount({
+        seed: "" as any,
+        password: "correct horse battery staple",
+      });
+
+      expect(await LockManager.isLocked()).toEqual({
+        isLocked: false,
+        hasPasswordSet: true,
+      });
+      expect(LockManager.getWalletPassword()).toBe(
+        "correct horse battery staple",
+      );
+      await LockManager.lock();
+    });
+
+    it("is offered the unlock, not the onboarding, in a worker that stored none of it", async () => {
+      // The first-run page went away between the keystore and the list.
+      localStore["KEYSTORES"] = JSON.stringify([{ address: ORPHAN }]);
+
+      expect(await LockManager.isLocked()).toEqual({
+        isLocked: true,
+        hasPasswordSet: true,
+      });
+      // The read removed nothing.
+      expect(JSON.parse(localStore["KEYSTORES"])).toEqual([{ address: ORPHAN }]);
+    });
+
+    it("gets its account list and active account back from the worker's unlock", async () => {
+      localStore["KEYSTORES"] = JSON.stringify([{ address: ORPHAN }]);
+      mockDecrypt.mockResolvedValueOnce({ address: ORPHAN, seed: "0xseed" });
+
+      expect(await LockManager.unlock("correct horse battery staple")).toBe(true);
+
+      expect(await StorageUtil.getAllAccounts()).toEqual([ORPHAN]);
+      expect(await StorageUtil.getActiveAccount()).toBe(ORPHAN);
+      expect(await LockManager.isLocked()).toEqual({
+        isLocked: false,
+        hasPasswordSet: true,
+      });
+      await LockManager.lock();
+    });
+
+    it("gets its account list back from the keys a window decrypted", async () => {
+      localStore["KEYSTORES"] = JSON.stringify([{ address: ORPHAN }]);
+
+      await LockManager.setDecryptedKeysFromPopup({
+        keys: [{ address: ORPHAN, seed: "0xseed", mnemonicPhrases: "words" }],
+        walletPassword: "correct horse battery staple",
+      });
+
+      expect(await StorageUtil.getAllAccounts()).toEqual([ORPHAN]);
+      expect(await StorageUtil.getActiveAccount()).toBe(ORPHAN);
+      await LockManager.lock();
+    });
+
+    it("leaves an account list that holds anything as it is", async () => {
+      localStore["KEYSTORES"] = JSON.stringify([{ address: ORPHAN }]);
+      await StorageUtil.setAllAccounts(["Qother"]);
+      await StorageUtil.setActiveAccount("Qother");
+
+      await LockManager.setDecryptedKeysFromPopup({
+        keys: [{ address: ORPHAN, seed: "0xseed", mnemonicPhrases: "words" }],
+        walletPassword: "correct horse battery staple",
+      });
+
+      expect(await StorageUtil.getAllAccounts()).toEqual(["Qother"]);
+      expect(await StorageUtil.getActiveAccount()).toBe("Qother");
+      await LockManager.lock();
+    });
+
+    it("stays unlocked when the list cannot be written", async () => {
+      localStore["KEYSTORES"] = JSON.stringify([{ address: ORPHAN }]);
+      const spy = vi
+        .spyOn(StorageUtil, "setAllAccounts")
+        .mockRejectedValueOnce(new Error("storage failed"));
+
+      await LockManager.setDecryptedKeysFromPopup({
+        keys: [{ address: ORPHAN, seed: "0xseed", mnemonicPhrases: "words" }],
+        walletPassword: "correct horse battery staple",
+      });
+
+      expect((await LockManager.isLocked()).isLocked).toBe(false);
+      spy.mockRestore();
+      await LockManager.lock();
     });
   });
 
@@ -594,9 +674,7 @@ describe("LockManager – keep-alive & auto-lock", () => {
           seed: "" as any,
           password: "correct horse battery staple",
         }),
-      ).rejects.toThrow(
-        "Refusing to store an account under a password that is not the wallet's",
-      );
+      ).rejects.toThrow(WALLET_LOCKED_MESSAGE);
       expect(mockEncrypt).not.toHaveBeenCalled();
     });
 
@@ -973,7 +1051,7 @@ describe("LockManager – keep-alive & auto-lock", () => {
       );
       // The same for the keys a window still holds.
       expect(
-        await LockManager.lockManagerListener({
+        await fromPage({
           name: LOCK_MANAGER_MESSAGES.RESTORE_DECRYPTED_KEYS,
           data: MOCK_KEYS,
         }),
@@ -1021,7 +1099,7 @@ describe("LockManager – keep-alive & auto-lock", () => {
           return 2000;
         });
 
-      const offering = LockManager.lockManagerListener({
+      const offering = fromPage({
         name: LOCK_MANAGER_MESSAGES.RESTORE_DECRYPTED_KEYS,
         data: MOCK_KEYS,
       });
@@ -1052,7 +1130,7 @@ describe("LockManager – keep-alive & auto-lock", () => {
         },
       );
 
-      const offering = LockManager.lockManagerListener({
+      const offering = fromPage({
         name: LOCK_MANAGER_MESSAGES.RESTORE_DECRYPTED_KEYS,
         data: MOCK_KEYS,
       });
@@ -1091,7 +1169,7 @@ describe("LockManager – keep-alive & auto-lock", () => {
       await LockManager.setDecryptedKeysFromPopup(MOCK_KEYS);
 
       expect(
-        await LockManager.lockManagerListener({
+        await fromPage({
           name: LOCK_MANAGER_MESSAGES.RESTORE_DECRYPTED_KEYS,
           data: MOCK_KEYS,
         }),
@@ -1132,7 +1210,7 @@ describe("LockManager – keep-alive & auto-lock", () => {
       await LockManager.lock();
       mockAlarms.create.mockClear();
 
-      const answer = await LockManager.lockManagerListener({
+      const answer = await fromPage({
         name: LOCK_MANAGER_MESSAGES.RESTORE_DECRYPTED_KEYS,
         data: { keys: MOCK_KEYS, walletPassword: "correct horse battery staple" },
       });
@@ -1153,7 +1231,7 @@ describe("LockManager – keep-alive & auto-lock", () => {
       await LockManager.lock();
       restartWorker();
 
-      const answer = await LockManager.lockManagerListener({
+      const answer = await fromPage({
         name: LOCK_MANAGER_MESSAGES.RESTORE_DECRYPTED_KEYS,
         data: { keys: MOCK_KEYS, walletPassword: "correct horse battery staple" },
       });
@@ -1182,7 +1260,7 @@ describe("LockManager – keep-alive & auto-lock", () => {
       );
 
       // A window that unlocked before the account was added offers its copy.
-      const answer = await LockManager.lockManagerListener({
+      const answer = await fromPage({
         name: LOCK_MANAGER_MESSAGES.RESTORE_DECRYPTED_KEYS,
         data: { keys: MOCK_KEYS, walletPassword: "correct horse battery staple" },
       });
@@ -1206,7 +1284,7 @@ describe("LockManager – keep-alive & auto-lock", () => {
       // memory is empty and the session copy holds the three keys.
       restartWorker();
 
-      const answer = await LockManager.lockManagerListener({
+      const answer = await fromPage({
         name: LOCK_MANAGER_MESSAGES.RESTORE_DECRYPTED_KEYS,
         data: MOCK_KEYS,
       });
@@ -1220,7 +1298,7 @@ describe("LockManager – keep-alive & auto-lock", () => {
       storeWallet();
 
       for (const data of [[], { keys: [], walletPassword: "pw" }, undefined]) {
-        const answer = await LockManager.lockManagerListener({
+        const answer = await fromPage({
           name: LOCK_MANAGER_MESSAGES.RESTORE_DECRYPTED_KEYS,
           data,
         });
@@ -1290,7 +1368,7 @@ describe("LockManager – keep-alive & auto-lock", () => {
       storeWallet();
       alarmsStore[LockManager.AUTO_LOCK_ALARM] = { delayInMinutes: 5 };
 
-      const answer = await LockManager.lockManagerListener({
+      const answer = await fromPage({
         name: LOCK_MANAGER_MESSAGES.RESTORE_DECRYPTED_KEYS,
         data: { keys: MOCK_KEYS, walletPassword: "correct horse battery staple" },
       });
@@ -1317,7 +1395,7 @@ describe("LockManager – keep-alive & auto-lock", () => {
       storeWallet();
       localStore["SETTINGS"] = { autoLockMinutes: 5 };
 
-      await LockManager.lockManagerListener({
+      await fromPage({
         name: LOCK_MANAGER_MESSAGES.RESTORE_DECRYPTED_KEYS,
         data: MOCK_KEYS,
       });
@@ -1372,7 +1450,7 @@ describe("LockManager – keep-alive & auto-lock", () => {
         },
       );
 
-      const unlocking = LockManager.lockManagerListener({
+      const unlocking = fromPage({
         name: LOCK_MANAGER_MESSAGES.SET_DECRYPTED_KEYS,
         data: MOCK_KEYS,
       });
@@ -1451,7 +1529,7 @@ describe("LockManager – keystore replacement", () => {
     put(["Qaaa", "Qbbb"]);
     const read = await StorageUtil.getKeystores();
 
-    const result = await LockManager.lockManagerListener({
+    const result = await fromPage({
       name: LOCK_MANAGER_MESSAGES.REPLACE_KEYSTORES,
       data: {
         keystores: [{ address: "Qaaa-upgraded" }, { address: "Qbbb" }],
@@ -1574,7 +1652,7 @@ describe("LockManager – pending dApp transactions", () => {
       .spyOn(StorageUtil, "setTransactionHistoryEntry")
       .mockResolvedValue(undefined);
 
-    const result = await LockManager.lockManagerListener({
+    const result = await fromPage({
       name: LOCK_MANAGER_MESSAGES.RECORD_PENDING_TRANSACTION,
       data: { accountAddress: "Qsender", entry },
     });
@@ -1596,5 +1674,386 @@ describe("LockManager – pending dApp transactions", () => {
       LockManager.recordPendingTransaction(data as any),
     ).rejects.toThrow("Refusing a pending transaction entry that is not one");
     expect(write).not.toHaveBeenCalled();
+  });
+});
+
+// CIPH-QRLWEXT-34: the listener answers a page of this extension and
+// nothing else, and a sender it cannot identify is not one.
+describe("LockManager – who the listener answers", () => {
+  const PASSWORD = "correct horse battery staple";
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    clearStore(localStore);
+    clearStore(sessionStore);
+    clearStore(alarmsStore);
+    localStore["STORAGE_SCHEMA_VERSION"] = STORAGE_SCHEMA_VERSION;
+    restartWorker();
+    localStore["KEYSTORES"] = JSON.stringify([{ address: MOCK_KEYS[0].address }]);
+    await LockManager.setDecryptedKeysFromPopup({
+      keys: MOCK_KEYS,
+      walletPassword: PASSWORD,
+    });
+  });
+  afterEach(async () => {
+    await LockManager.lock();
+  });
+
+  const NOT_A_PAGE: [string, unknown][] = [
+    ["no sender", undefined],
+    ["a sender without an id", { url: EXTENSION_PAGE.url }],
+    ["a sender without a URL", { id: EXTENSION_PAGE.id }],
+    ["another extension", { id: "another-extension", url: EXTENSION_PAGE.url }],
+    [
+      "another extension's page",
+      { id: "another-extension", url: "chrome-extension://another-extension/index.html" },
+    ],
+    [
+      "a content script of this extension on a web page",
+      { id: EXTENSION_PAGE.id, url: "https://dapp.example/", tab: { id: 1 } },
+    ],
+    [
+      "a web page whose URL only contains the extension's",
+      {
+        id: EXTENSION_PAGE.id,
+        url: "https://dapp.example/?chrome-extension://test-wallet/index.html",
+      },
+    ],
+    [
+      "an extension id that only starts like this one's",
+      { id: EXTENSION_PAGE.id, url: "chrome-extension://test-wallet-evil/index.html" },
+    ],
+    ["a URL that is not a string", { id: EXTENSION_PAGE.id, url: 42 }],
+  ];
+
+  it.each(NOT_A_PAGE)("gives %s no keys", async (_who, sender) => {
+    expect(
+      await LockManager.lockManagerListener(
+        { name: LOCK_MANAGER_MESSAGES.GET_DECRYPTED_KEYS, data: undefined },
+        sender as any,
+      ),
+    ).toBeUndefined();
+  });
+
+  it.each(NOT_A_PAGE)("lets %s neither lock nor replace the session", async (_who, sender) => {
+    for (const message of [
+      { name: LOCK_MANAGER_MESSAGES.LOCK, data: undefined },
+      {
+        name: LOCK_MANAGER_MESSAGES.SET_DECRYPTED_KEYS,
+        data: { keys: [], walletPassword: "theirs" },
+      },
+      {
+        name: LOCK_MANAGER_MESSAGES.VERIFY_PASSWORD_AND_GET_SEED,
+        data: { address: MOCK_KEYS[0].address, password: PASSWORD },
+      },
+      { name: LOCK_MANAGER_MESSAGES.USER_ACTIVITY, data: undefined },
+    ]) {
+      expect(
+        await LockManager.lockManagerListener(message, sender as any),
+      ).toBeUndefined();
+    }
+
+    expect(LockManager.getDecryptedKeys()).toEqual(MOCK_KEYS);
+    expect(LockManager.getWalletPassword()).toBe(PASSWORD);
+    expect(mockDecrypt).not.toHaveBeenCalled();
+  });
+
+  it("answers a page of this extension", async () => {
+    expect(
+      await LockManager.lockManagerListener(
+        { name: LOCK_MANAGER_MESSAGES.GET_DECRYPTED_KEYS, data: undefined },
+        EXTENSION_PAGE,
+      ),
+    ).toEqual(MOCK_KEYS);
+  });
+
+  it("answers no one when the extension's own id cannot be read", async () => {
+    const runtime = browser.runtime as unknown as { id?: string };
+    const id = runtime.id;
+    runtime.id = undefined;
+    try {
+      expect(
+        await LockManager.lockManagerListener(
+          { name: LOCK_MANAGER_MESSAGES.GET_DECRYPTED_KEYS, data: undefined },
+          { url: EXTENSION_PAGE.url } as any,
+        ),
+      ).toBeUndefined();
+    } finally {
+      runtime.id = id;
+    }
+  });
+});
+
+// CIPH-QRLWEXT-24: the wallet password stays in the service worker.
+describe("LockManager – the wallet password", () => {
+  const PASSWORD = "correct horse battery staple";
+  const ADDRESS = MOCK_KEYS[0].address;
+  const unlockWith = async (walletPassword?: string) => {
+    localStore["KEYSTORES"] = JSON.stringify([{ address: ADDRESS }]);
+    await LockManager.setDecryptedKeysFromPopup(
+      walletPassword ? { keys: MOCK_KEYS, walletPassword } : MOCK_KEYS,
+    );
+  };
+  const storedAddresses = () =>
+    (JSON.parse(localStore["KEYSTORES"]) as { address: string }[]).map(
+      (keystore) => keystore.address,
+    );
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearStore(localStore);
+    clearStore(sessionStore);
+    clearStore(alarmsStore);
+    localStore["STORAGE_SCHEMA_VERSION"] = STORAGE_SCHEMA_VERSION;
+    restartWorker();
+  });
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await LockManager.lock();
+  });
+
+  it("has no message that returns it", async () => {
+    await unlockWith(PASSWORD);
+
+    expect(Object.keys(LOCK_MANAGER_MESSAGES)).not.toContain(
+      "GET_WALLET_PASSWORD",
+    );
+    // The name an earlier build answered with the password.
+    for (const name of [
+      "LOCK_MANAGER_GET_WALLET_PASSWORD",
+      "GET_WALLET_PASSWORD",
+    ]) {
+      expect(await fromPage({ name, data: undefined })).toBeUndefined();
+    }
+    // And no answer of the listener carries it.
+    for (const name of Object.values(LOCK_MANAGER_MESSAGES)) {
+      if (
+        name === LOCK_MANAGER_MESSAGES.LOCK ||
+        name === LOCK_MANAGER_MESSAGES.SET_DECRYPTED_KEYS ||
+        name === LOCK_MANAGER_MESSAGES.RESET_OUTDATED_STORAGE
+      ) {
+        continue;
+      }
+      const answer = await fromPage({ name, data: undefined }).catch(
+        (error: unknown) => String(error),
+      );
+      expect(JSON.stringify(answer ?? null)).not.toContain(PASSWORD);
+    }
+  });
+
+  describe("ENCRYPT_ACCOUNT", () => {
+    it("stores a further account under the worker's own copy, with none sent", async () => {
+      await unlockWith(PASSWORD);
+      mockEncrypt.mockResolvedValueOnce({ address: "Qsecond" });
+
+      await fromPage({
+        name: LOCK_MANAGER_MESSAGES.ENCRYPT_ACCOUNT,
+        data: { seed: "0xseed" },
+      });
+
+      expect(mockEncrypt).toHaveBeenCalledWith("0xseed", PASSWORD);
+      expect(storedAddresses()).toEqual([ADDRESS, "Qsecond"]);
+    });
+
+    it("refuses a further account while the wallet is locked", async () => {
+      localStore["KEYSTORES"] = JSON.stringify([{ address: ADDRESS }]);
+
+      await expect(
+        fromPage({
+          name: LOCK_MANAGER_MESSAGES.ENCRYPT_ACCOUNT,
+          data: { seed: "0xseed" },
+        }),
+      ).rejects.toThrow(WALLET_LOCKED_MESSAGE);
+      expect(mockEncrypt).not.toHaveBeenCalled();
+      expect(storedAddresses()).toEqual([ADDRESS]);
+    });
+
+    it("refuses a further account when the worker restarted and lost the password, whatever is sent", async () => {
+      // The keys came back from the session copy; the password did not.
+      await unlockWith();
+
+      for (const data of [
+        { seed: "0xseed" },
+        { seed: "0xseed", password: PASSWORD },
+        { seed: "0xseed", password: "" },
+      ]) {
+        await expect(
+          fromPage({ name: LOCK_MANAGER_MESSAGES.ENCRYPT_ACCOUNT, data }),
+        ).rejects.toThrow(WALLET_PASSWORD_UNAVAILABLE_MESSAGE);
+      }
+      expect(mockEncrypt).not.toHaveBeenCalled();
+      expect(storedAddresses()).toEqual([ADDRESS]);
+    });
+
+    it("takes the password of the first account from the onboarding", async () => {
+      mockEncrypt.mockResolvedValueOnce({ address: "Qfirst" });
+
+      await fromPage({
+        name: LOCK_MANAGER_MESSAGES.ENCRYPT_ACCOUNT,
+        data: { seed: "0xseed", password: PASSWORD },
+      });
+
+      expect(mockEncrypt).toHaveBeenCalledWith("0xseed", PASSWORD);
+      expect(storedAddresses()).toEqual(["Qfirst"]);
+      expect(LockManager.getWalletPassword()).toBe(PASSWORD);
+    });
+
+    it("refuses a first account without a password", async () => {
+      for (const data of [
+        { seed: "0xseed" },
+        { seed: "0xseed", password: "" },
+        { seed: "0xseed", password: 42 },
+      ]) {
+        await expect(
+          fromPage({ name: LOCK_MANAGER_MESSAGES.ENCRYPT_ACCOUNT, data: data as any }),
+        ).rejects.toThrow("Refusing to encrypt an account without a password");
+      }
+      expect(mockEncrypt).not.toHaveBeenCalled();
+      expect(localStore["KEYSTORES"]).toBeUndefined();
+    });
+  });
+
+  describe("VERIFY_PASSWORD_AND_GET_SEED", () => {
+    const ask = (data: unknown) =>
+      fromPage({
+        name: LOCK_MANAGER_MESSAGES.VERIFY_PASSWORD_AND_GET_SEED,
+        data: data as any,
+      });
+    // The keystore of ADDRESS opens with PASSWORD only.
+    const keystoreOpensWith = (password: string) => {
+      mockDecrypt.mockImplementation(async (_keystore: unknown, typed: string) => {
+        if (typed !== password) throw new Error("Decryption failed");
+        return { address: ADDRESS, seed: "0xtheseed" };
+      });
+    };
+
+    it("returns the seed of the account for the right password", async () => {
+      await unlockWith(PASSWORD);
+      keystoreOpensWith(PASSWORD);
+
+      expect(await ask({ address: ADDRESS.toLowerCase(), password: PASSWORD })).toEqual({
+        verified: true,
+        seed: "0xtheseed",
+      });
+      expect(mockDecrypt).toHaveBeenCalledWith({ address: ADDRESS }, PASSWORD);
+    });
+
+    it("checks the password against the stored keystore, not against what the worker or a window holds", async () => {
+      // A worker that restarted holds no password at all, and still checks.
+      await unlockWith();
+      keystoreOpensWith(PASSWORD);
+
+      expect(await ask({ address: ADDRESS, password: PASSWORD })).toEqual({
+        verified: true,
+        seed: "0xtheseed",
+      });
+      expect(await ask({ address: ADDRESS, password: "guess" })).toEqual({
+        verified: false,
+      });
+    });
+
+    it("returns no seed for a wrong password", async () => {
+      await unlockWith(PASSWORD);
+      keystoreOpensWith(PASSWORD);
+
+      const answer = await ask({ address: ADDRESS, password: "wrong" });
+
+      expect(answer).toEqual({ verified: false });
+      expect(JSON.stringify(answer)).not.toContain("0xtheseed");
+    });
+
+    it("normalises the typed password as the unlock does", async () => {
+      await unlockWith("café");
+      keystoreOpensWith("café");
+
+      expect(await ask({ address: ADDRESS, password: "cafe\u0301" })).toEqual({
+        verified: true,
+        seed: "0xtheseed",
+      });
+    });
+
+    it("returns no seed for an address without a keystore, and derives nothing", async () => {
+      await unlockWith(PASSWORD);
+      keystoreOpensWith(PASSWORD);
+
+      expect(await ask({ address: "Qunknown", password: PASSWORD })).toEqual({
+        verified: false,
+      });
+      expect(mockDecrypt).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["no payload", undefined],
+      ["no password", { address: ADDRESS }],
+      ["an empty password", { address: ADDRESS, password: "" }],
+      ["a password that is not a string", { address: ADDRESS, password: 42 }],
+      ["no address", { password: PASSWORD }],
+      ["an address that is not a string", { address: 42, password: PASSWORD }],
+    ])("returns no seed for %s", async (_what, data) => {
+      await unlockWith(PASSWORD);
+      keystoreOpensWith(PASSWORD);
+
+      expect(await ask(data)).toEqual({ verified: false });
+      expect(mockDecrypt).not.toHaveBeenCalled();
+    });
+
+    it("refuses while the wallet is locked, even with the right password", async () => {
+      localStore["KEYSTORES"] = JSON.stringify([{ address: ADDRESS }]);
+      keystoreOpensWith(PASSWORD);
+
+      await expect(ask({ address: ADDRESS, password: PASSWORD })).rejects.toThrow(
+        WALLET_LOCKED_MESSAGE,
+      );
+      expect(mockDecrypt).not.toHaveBeenCalled();
+    });
+
+    it("returns no seed when the wallet is locked while the password is being checked", async () => {
+      await unlockWith(PASSWORD);
+      let finish: (value: { address: string; seed: string }) => void = () =>
+        undefined;
+      mockDecrypt.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+
+      const asking = ask({ address: ADDRESS, password: PASSWORD });
+      await vi.waitFor(() => {
+        expect(mockDecrypt).toHaveBeenCalled();
+      });
+      await LockManager.lock();
+      finish({ address: ADDRESS, seed: "0xtheseed" });
+
+      await expect(asking).rejects.toThrow(WALLET_LOCKED_MESSAGE);
+    });
+
+    it("reports a derivation that could not run as that, not as a wrong password", async () => {
+      await unlockWith(PASSWORD);
+      mockDecrypt.mockRejectedValueOnce(new KeystoreKdfMemoryError());
+
+      await expect(ask({ address: ADDRESS, password: PASSWORD })).rejects.toThrow(
+        KeystoreKdfMemoryError,
+      );
+    });
+
+    it.each([
+      ["a wrong password", "guess"],
+      ["the right password", PASSWORD],
+    ])(
+      "does not postpone the auto-lock with %s: a guess is not user activity",
+      async (_label, password) => {
+        await unlockWith(PASSWORD);
+        keystoreOpensWith(PASSWORD);
+        mockAlarms.create.mockClear();
+
+        await ask({ address: ADDRESS, password });
+
+        expect(mockAlarms.create).not.toHaveBeenCalledWith(
+          LockManager.AUTO_LOCK_ALARM,
+          expect.anything(),
+        );
+      },
+    );
   });
 });

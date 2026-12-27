@@ -1,7 +1,7 @@
 import { mockedStore } from "@/__mocks__/mockedStore";
 import { StoreProvider } from "@/stores/store";
-import { describe, expect, it, vi } from "vitest";
-import { act, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import QrlWeb3Wallet from "./QrlWeb3Wallet";
 
@@ -18,12 +18,21 @@ vi.mock("@/utilities/storageUtil", async () => {
           tabId: 1,
           title: "Mocked Page Title",
           url: "http://localhost/",
-          favIconUrl: "http://localhost/mocked-fav-icon.svg",
+          favIconUrl: "https://dapp.example/mocked-fav-icon.svg",
         },
       },
     })),
   };
 });
+// The update notice asks the releases API: no test reaches the network.
+vi.mock("@/utilities/versionCheck", () => ({
+  RELEASES_PAGE_URL: "https://releases.example/",
+  checkForUpdate: vi.fn(async () => ({
+    currentVersion: "1.0.0",
+    latestVersion: "1.0.1",
+    updateAvailable: true,
+  })),
+}));
 vi.mock("@/components/QrlWeb3Wallet/RouteMonitor/RouteMonitor", () => ({
   default: () => <div>Mocked Route Monitor</div>,
 }));
@@ -32,6 +41,8 @@ vi.mock("@/components/QrlWeb3Wallet/ScreenLoader/ScreenLoader", () => ({
 }));
 
 describe("QrlWeb3Wallet", () => {
+  afterEach(cleanup);
+
   const renderComponent = (mockedStoreValues = mockedStore()) =>
     render(
       <StoreProvider value={mockedStoreValues}>
@@ -48,5 +59,16 @@ describe("QrlWeb3Wallet", () => {
       expect(screen.getByText("Mocked Route Monitor")).toBeInTheDocument();
       expect(screen.getByText("Mocked Screen Loader")).toBeInTheDocument();
     });
+  });
+
+  it("should show the update notice above the screen loader", async () => {
+    renderComponent();
+
+    const notice = await screen.findByTestId("update-notice");
+    const screenLoader = screen.getByText("Mocked Screen Loader");
+    expect(
+      notice.compareDocumentPosition(screenLoader) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 });
