@@ -1,4 +1,5 @@
 import { QRL_ZERO_ADDRESS } from "@/constants/address";
+import { NOT_QRC_721_ERROR } from "@/constants/nftToken";
 import {
   DECODED_CALL_KINDS,
   formatTokenAmount,
@@ -19,7 +20,8 @@ type DecodedCallNoticeProps = {
 type TokenUnits = { symbol: string; decimals: number };
 
 // What the contract answered when asked whether it is an NFT collection.
-// "pending" until it answers, "unknown" when the question itself failed.
+// "pending" until it answers, "unknown" when the question could not be
+// asked or its answer could not be read.
 type NftLookup = "pending" | "nft" | "notNft" | "unknown";
 
 const isApprove = (decodedCall: DecodedCall) =>
@@ -75,10 +77,15 @@ const DecodedCallNotice = observer(
       if (!contractAddress || !needsStandard) return;
       void (async () => {
         try {
-          const { collection } =
+          const { collection, error } =
             await qrlStore.getNftCollectionDetails(contractAddress);
-          if (lookup.isCurrent) {
-            setNftLookup(collection !== undefined ? "nft" : "notNft");
+          if (!lookup.isCurrent) return;
+          if (collection !== undefined) {
+            setNftLookup("nft");
+          } else {
+            // Only the contract's own "no" counts as one. A lookup that
+            // failed for any other reason leaves the standard unknown.
+            setNftLookup(error === NOT_QRC_721_ERROR ? "notNft" : "unknown");
           }
         } catch {
           if (lookup.isCurrent) setNftLookup("unknown");

@@ -8,6 +8,7 @@ import {
   ERC_721_INTERFACE_ID,
   ERC_721_ENUMERABLE_INTERFACE_ID,
   NFT_UNITS_OF_GAS,
+  NOT_QRC_721_ERROR,
 } from "@/constants/nftToken";
 import {
   QRC_20_CONTRACT_ABI,
@@ -105,6 +106,18 @@ type QrlAccountsType = {
   accounts: QrlAccountType[];
   isLoading: boolean;
 };
+
+// The library's code for a call the contract reverted
+// (ContractExecutionError, ERR_CONTRACT_EXECUTION_REVERTED). Read from the
+// error's `code` and not with `instanceof`: more than one copy of the errors
+// package is installed.
+const CONTRACT_EXECUTION_REVERTED_CODE = 310;
+
+const isContractRevert = (error: unknown): boolean =>
+  typeof error === "object" &&
+  error !== null &&
+  "code" in error &&
+  error.code === CONTRACT_EXECUTION_REVERTED_CODE;
 
 class QrlStore {
   qrlInstance?: Web3QRLInterface;
@@ -599,12 +612,23 @@ class QrlStore {
         );
 
         // Verify it supports ERC-721 interface
-        const isErc721 = (await contract.methods
-          .supportsInterface(ERC_721_INTERFACE_ID)
-          .call()) as boolean;
+        let isErc721: boolean;
+        try {
+          isErc721 = (await contract.methods
+            .supportsInterface(ERC_721_INTERFACE_ID)
+            .call()) as boolean;
+        } catch (error) {
+          // A revert is the contract's own answer: it has no ERC-165, which
+          // QRC-721 requires. Anything else (the node did not answer, the
+          // reply could not be read) is no answer and is reported below.
+          if (isContractRevert(error)) {
+            return { ...result, error: NOT_QRC_721_ERROR };
+          }
+          throw error;
+        }
 
         if (!isErc721) {
-          return { ...result, error: "Contract does not support QRC-721" };
+          return { ...result, error: NOT_QRC_721_ERROR };
         }
 
         const name = (await contract.methods.name().call()) as string;

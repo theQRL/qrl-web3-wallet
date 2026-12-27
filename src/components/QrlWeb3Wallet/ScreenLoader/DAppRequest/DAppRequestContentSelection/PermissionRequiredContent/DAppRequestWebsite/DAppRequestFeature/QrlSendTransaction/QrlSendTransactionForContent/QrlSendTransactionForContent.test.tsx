@@ -1,3 +1,4 @@
+import { NOT_QRC_721_ERROR } from "@/constants/nftToken";
 import { mockedStore } from "@/__mocks__/mockedStore";
 import { StoreProvider } from "@/stores/store";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -1970,7 +1971,15 @@ describe("QrlSendTransactionForContent", () => {
       renderComponent(
         createStoreWithCallback({
           requestParams: { ...contractInteractionRequest, data },
-          qrlStore: { getQrc20TokenDetails: tokenDetails },
+          qrlStore: {
+            getQrc20TokenDetails: tokenDetails,
+            // The contract's own answer that it is no NFT collection, as a
+            // token gives it.
+            getNftCollectionDetails: async () => ({
+              collection: undefined,
+              error: NOT_QRC_721_ERROR,
+            }),
+          },
         }),
       );
     const notice = () => screen.findByTestId("decoded-call-notice");
@@ -2061,10 +2070,15 @@ describe("QrlSendTransactionForContent", () => {
 
       await waitFor(async () => {
         expect(await notice()).toHaveTextContent(
-          "Withdraws the permission of any other address to move the NFT with ID 7",
+          "Withdraws the approval of a single address to move the NFT with ID 7",
         );
       });
-      expect(await notice()).not.toHaveTextContent("Allows");
+      const box = await notice();
+      expect(box).not.toHaveTextContent("Allows");
+      // It does not claim more than the call does.
+      expect(box).toHaveTextContent(
+        "An operator you approved for the whole collection can still move it.",
+      );
     });
 
     it.each([
@@ -2072,6 +2086,14 @@ describe("QrlSendTransactionForContent", () => {
       [
         "could not be asked",
         () => Promise.reject(new Error("node unreachable")),
+      ],
+      [
+        "could not be asked, as the store reports it,",
+        async () => ({
+          collection: undefined,
+          error:
+            "Could not retrieve the NFT collection with the entered contract address",
+        }),
       ],
     ])(
       "should not word an approve as an allowance while the contract %s whether it is an NFT collection",

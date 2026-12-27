@@ -358,7 +358,7 @@
   "dapp.decodedCall.approve": "Allows {{spender}} to spend up to {{amount}} of this token from your account.",
   "dapp.decodedCall.approveUnlimited": "Allows {{spender}} to spend an UNLIMITED amount of this token from your account, now and later.",
   "dapp.decodedCall.approveNft": "Allows {{spender}} to move the NFT with ID {{tokenId}} of this collection out of your account.",
-  "dapp.decodedCall.revokeNft": "Withdraws the permission of any other address to move the NFT with ID {{tokenId}} of this collection out of your account.",
+  "dapp.decodedCall.revokeNft": "Withdraws the approval of a single address to move the NFT with ID {{tokenId}} of this collection. An operator you approved for the whole collection can still move it.",
   "dapp.decodedCall.approveUnknown": "Allows {{spender}} to spend this token from your account, or to move one NFT of this collection out of it. Amount, or NFT ID: {{amount}}.",
   "dapp.decodedCall.increaseAllowance": "Raises by {{amount}} the amount of this token that {{spender}} may spend from your account.",
   "dapp.decodedCall.transfer": "Sends {{amount}} of this token to {{recipient}}.",

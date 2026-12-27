@@ -358,7 +358,7 @@
   "dapp.decodedCall.approve": "Erlaubt {{spender}}, bis zu {{amount}} dieses Tokens von Ihrem Konto auszugeben.",
   "dapp.decodedCall.approveUnlimited": "Erlaubt {{spender}}, eine UNBEGRENZTE Menge dieses Tokens von Ihrem Konto auszugeben, jetzt und später.",
   "dapp.decodedCall.approveNft": "Erlaubt {{spender}}, das NFT mit der ID {{tokenId}} dieser Sammlung aus Ihrem Konto zu verschieben.",
-  "dapp.decodedCall.revokeNft": "Entzieht jeder anderen Adresse die Erlaubnis, das NFT mit der ID {{tokenId}} dieser Sammlung aus Ihrem Konto zu verschieben.",
+  "dapp.decodedCall.revokeNft": "Entzieht die Erlaubnis einer einzelnen Adresse, das NFT mit der ID {{tokenId}} dieser Sammlung zu verschieben. Ein Operator, den Sie für die gesamte Sammlung zugelassen haben, kann es weiterhin verschieben.",
   "dapp.decodedCall.approveUnknown": "Erlaubt {{spender}}, diesen Token von Ihrem Konto auszugeben oder ein NFT dieser Sammlung daraus zu verschieben. Menge oder NFT-ID: {{amount}}.",
   "dapp.decodedCall.increaseAllowance": "Erhöht um {{amount}} die Menge dieses Tokens, die {{spender}} von Ihrem Konto ausgeben darf.",
   "dapp.decodedCall.transfer": "Sendet {{amount}} dieses Tokens an {{recipient}}.",

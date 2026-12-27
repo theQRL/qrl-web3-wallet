@@ -5,7 +5,11 @@ import { hexToBytes } from "@theqrl/web3-utils";
 import { runInAction } from "mobx";
 import { DEFAULT_BLOCKCHAIN } from "@/configuration/qrlBlockchainConfig";
 import { QRL_EXAMPLE_ADDRESS } from "@/constants/address";
-import { NFT_UNITS_OF_GAS, QRC_721_CONTRACT_ABI } from "@/constants/nftToken";
+import {
+  NFT_UNITS_OF_GAS,
+  NOT_QRC_721_ERROR,
+  QRC_721_CONTRACT_ABI,
+} from "@/constants/nftToken";
 import { QRC_20_CONTRACT_ABI } from "@/constants/qrc20Token";
 import { MAX_UNCONFIRMED_FEE_PLANCK } from "@/functions/transactionFeeGuard";
 import StorageUtil from "@/utilities/storageUtil";
@@ -1112,5 +1116,62 @@ describe("QrlStore active account", () => {
     await store.setActiveAccount(undefined);
     expect(update).not.toHaveBeenCalled();
     expect(write).not.toHaveBeenCalled();
+  });
+});
+
+describe("QrlStore NFT collection lookup", () => {
+  const contractAddress = `Q${"ef".repeat(64)}`;
+
+  beforeEach(() => {
+    vi.spyOn(QrlStore.prototype, "initializeBlockchain").mockResolvedValue();
+  });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  // A store whose node answers the interface check as given.
+  const storeWhoseInterfaceCheck = (call: () => Promise<boolean>) => {
+    const store = new QrlStore();
+    runInAction(() => {
+      store.qrlInstance = {
+        Contract: class {
+          methods = { supportsInterface: () => ({ call }) };
+        },
+      } as any;
+    });
+    return store;
+  };
+
+  it("reports the contract's own no when the interface check returns false", async () => {
+    const store = storeWhoseInterfaceCheck(async () => false);
+
+    expect(await store.getNftCollectionDetails(contractAddress)).toEqual({
+      error: NOT_QRC_721_ERROR,
+    });
+  });
+
+  it("reports the contract's own no when the interface check reverts", async () => {
+    // What the library throws for a reverted call: a contract without
+    // ERC-165, as most QRC-20 tokens are.
+    const store = storeWhoseInterfaceCheck(() =>
+      Promise.reject(
+        Object.assign(new Error("execution reverted"), { code: 310 }),
+      ),
+    );
+
+    expect(await store.getNftCollectionDetails(contractAddress)).toEqual({
+      error: NOT_QRC_721_ERROR,
+    });
+  });
+
+  it("does not report a no when the node could not be asked", async () => {
+    const store = storeWhoseInterfaceCheck(() =>
+      Promise.reject(Object.assign(new Error("fetch failed"), { code: 500 })),
+    );
+
+    const { collection, error } =
+      await store.getNftCollectionDetails(contractAddress);
+    expect(collection).toBeUndefined();
+    expect(error).not.toBe(NOT_QRC_721_ERROR);
+    expect(error).not.toBe("");
   });
 });
