@@ -698,8 +698,11 @@ class LockManager {
 
   static async encryptAccount(accountData: EncryptAccountType) {
     const { password: offeredPassword, seed } = accountData;
-    const password = await this.passwordForNewAccount(offeredPassword);
+    // Noted before the first await: a lock while the stored keystores are
+    // read ends this session too, and the first account of a new wallet is
+    // then stored with the wallet left locked.
     const session = this.session;
+    const password = await this.passwordForNewAccount(offeredPassword);
     // The password was checked above, before the derivation is paid for,
     // and is checked once more below against the wallet as it is when the
     // keystore is written.

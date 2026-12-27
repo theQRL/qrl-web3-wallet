@@ -741,6 +741,32 @@ describe("TransactionHistoryStore", () => {
       expect(getTransactionReceipt).toHaveBeenCalledTimes(1);
     });
 
+    it("lets a restarted poller ask while a lookup of the stopped one is still out", async () => {
+      storageWith([
+        makeSampleEntry({ transactionHash: "0xslow", pendingStatus: "pending" }),
+      ]);
+      // The stopped poller's lookup never comes back.
+      const stuck = vi.fn(() => new Promise<null>(() => {}));
+      const store = new TransactionHistoryStore();
+      await store.loadHistory(ACCOUNT, { getTransactionReceipt: stuck });
+      await tick();
+      expect(stuck).toHaveBeenCalledTimes(1);
+
+      const getTransactionReceipt = vi.fn(async () => ({
+        status: 1n,
+        blockNumber: 7n,
+      }));
+      await store.loadHistory(ACCOUNT, { getTransactionReceipt });
+      await tick();
+
+      expect(getTransactionReceipt).toHaveBeenCalledWith("0xslow");
+      expect(mockUpdateTransactionHistoryEntry).toHaveBeenCalledWith(
+        ACCOUNT,
+        "0xslow",
+        expect.objectContaining({ pendingStatus: "confirmed" }),
+      );
+    });
+
     it("does not restart a stopped poller from the reload after a write", async () => {
       storageWith([
         makeSampleEntry({ transactionHash: "0xa", pendingStatus: "pending" }),

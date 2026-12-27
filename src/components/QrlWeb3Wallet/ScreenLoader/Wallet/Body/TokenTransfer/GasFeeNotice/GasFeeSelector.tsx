@@ -186,14 +186,19 @@ export const GasFeeSelector = observer(
     // kept from the fetch before are not the ones on screen) or the
     // advanced fields are open.
     useEffect(() => {
-      if (!hasValuesForGasCalculation || isLoadingCosts) {
+      if (!hasValuesForGasCalculation) {
         onFeeQuoteChange?.(undefined);
         return;
       }
       if (showAdvanced) {
-        // The advanced fields are what the user sees; the signer checks the
-        // values typed there against the fee bound.
+        // The advanced fields are what the user sees, whether or not the
+        // tier costs have arrived; the signer checks the values typed there
+        // against the fee bound.
         onGasFeeCalculated?.("");
+        onFeeQuoteChange?.(undefined);
+        return;
+      }
+      if (isLoadingCosts) {
         onFeeQuoteChange?.(undefined);
         return;
       }

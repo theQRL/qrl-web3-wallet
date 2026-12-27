@@ -2035,6 +2035,75 @@ describe("QrlSendTransactionForContent", () => {
       expect(await notice()).not.toHaveTextContent("to spend up to");
     });
 
+    it("should say that approving the zero address withdraws an NFT's approval", async () => {
+      renderComponent(
+        createStoreWithCallback({
+          requestParams: {
+            ...contractInteractionRequest,
+            data: call(
+              "approve",
+              ["address", "uint256"],
+              [`Q${"0".repeat(128)}`, "7"],
+            ),
+          },
+          qrlStore: {
+            getQrc20TokenDetails: async () => ({
+              token: undefined,
+              error: "no token",
+            }),
+            getNftCollectionDetails: async () => ({
+              collection: { name: "Collection", symbol: "NFT", balance: 1 },
+              error: "",
+            }),
+          },
+        }),
+      );
+
+      await waitFor(async () => {
+        expect(await notice()).toHaveTextContent(
+          "Withdraws the permission of any other address to move the NFT with ID 7",
+        );
+      });
+      expect(await notice()).not.toHaveTextContent("Allows");
+    });
+
+    it.each([
+      ["has not answered yet", () => new Promise<never>(() => {})],
+      [
+        "could not be asked",
+        () => Promise.reject(new Error("node unreachable")),
+      ],
+    ])(
+      "should not word an approve as an allowance while the contract %s whether it is an NFT collection",
+      async (_name, getNftCollectionDetails) => {
+        renderComponent(
+          createStoreWithCallback({
+            requestParams: {
+              ...contractInteractionRequest,
+              data: call("approve", ["address", "uint256"], [SPENDER, "0"]),
+            },
+            qrlStore: {
+              // The contract answers as a token would.
+              getQrc20TokenDetails: async () => ({
+                token: { symbol: "TKN", decimals: 18n, name: "Token" },
+                error: "",
+              }),
+              getNftCollectionDetails,
+            },
+          }),
+        );
+
+        const box = await notice();
+        expect(box).toHaveTextContent("Amount, or NFT ID: 0.");
+        // Give the token lookup time to answer: the wording must not change.
+        await act(async () => {
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(await notice()).not.toHaveTextContent("to spend up to");
+      },
+    );
+
     it("should not call a large NFT ID an unlimited allowance", async () => {
       const tokenId = ((1n << 256n) - 1n).toString();
       renderNftApprove(tokenId);

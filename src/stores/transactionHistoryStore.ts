@@ -52,7 +52,10 @@ class TransactionHistoryStore {
   // poller with them when a pending entry appeared and it had stopped.
   private pollingAccount = "";
   private pollingInstance: QrlInstance | null = null;
-  private isPollTickRunning = false;
+  // The generation of the tick that is running, or null when none is. One
+  // tick runs at a time within a generation; a tick of a generation that was
+  // stopped does not hold up the ticks of the one started after it.
+  private runningTickGeneration: number | null = null;
   // Changes whenever the poller is stopped or started: a tick that began
   // before the change writes nothing more and restarts nothing.
   private pollingGeneration = 0;
@@ -69,14 +72,14 @@ class TransactionHistoryStore {
       TransactionHistoryStore,
       | "pollingAccount"
       | "pollingInstance"
-      | "isPollTickRunning"
+      | "runningTickGeneration"
       | "pollingGeneration"
       | "replacementCursor"
       | "requestedAccount"
     >(this, {
       pollingAccount: false,
       pollingInstance: false,
-      isPollTickRunning: false,
+      runningTickGeneration: false,
       pollingGeneration: false,
       replacementCursor: false,
       requestedAccount: false,
@@ -263,7 +266,8 @@ class TransactionHistoryStore {
   /**
    * One tick of the poller: asks for the receipt of every pending entry,
    * then settles the entries that have a replacement (cancel / speed-up).
-   * One tick runs at a time; the poller stops when nothing is pending.
+   * One tick of a generation runs at a time; the poller stops when nothing
+   * is pending.
    * A tick that is still running when the poller is stopped or started
    * again (`generation` is no longer the current one) ends without writing.
    */
@@ -272,7 +276,7 @@ class TransactionHistoryStore {
     qrlInstance: QrlInstance,
     generation: number,
   ) {
-    if (this.isPollTickRunning) return;
+    if (this.runningTickGeneration === generation) return;
     const pending = this.pendingTransactions;
     if (pending.length === 0) {
       // The connection is kept: a pending entry added later (a reload
@@ -282,7 +286,7 @@ class TransactionHistoryStore {
     }
 
     const isStopped = () => generation !== this.pollingGeneration;
-    this.isPollTickRunning = true;
+    this.runningTickGeneration = generation;
     try {
       for (const tx of pending) {
         try {
@@ -318,7 +322,10 @@ class TransactionHistoryStore {
         isStopped,
       );
     } finally {
-      this.isPollTickRunning = false;
+      // Only its own mark: a newer generation's tick may be running by now.
+      if (this.runningTickGeneration === generation) {
+        this.runningTickGeneration = null;
+      }
     }
   }
 
@@ -386,6 +393,8 @@ class TransactionHistoryStore {
   stopPolling() {
     this.clearPollingInterval();
     this.pollingGeneration++;
+    // A tick still running belongs to the generation that just ended.
+    this.runningTickGeneration = null;
     this.pollingAccount = "";
     this.pollingInstance = null;
   }

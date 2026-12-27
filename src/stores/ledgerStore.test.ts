@@ -549,6 +549,15 @@ describe("LedgerStore", () => {
       expect(store.isLoadingAccounts).toBe(false);
     });
 
+    it("should follow a connection the service dropped while the page was fetched", async () => {
+      mockGetAccounts.mockRejectedValue(new Error("Device error"));
+      mockServiceIsConnected.mockReturnValue(false);
+
+      await expect(store.fetchPageAccounts(5, 0)).rejects.toThrow("Device error");
+      expect(store.connectionState).toBe("disconnected");
+      expect(store.deviceInfo).toBeNull();
+    });
+
     it("clearPageAccounts empties the page only", async () => {
       mockGetAccounts.mockResolvedValue(pageOf(0));
       await store.fetchPageAccounts(5, 0);

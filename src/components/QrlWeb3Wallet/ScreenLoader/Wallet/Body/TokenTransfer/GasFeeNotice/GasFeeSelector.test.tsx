@@ -445,6 +445,25 @@ describe("GasFeeSelector", () => {
       expect(onFeeQuoteChange).not.toHaveBeenCalledWith(quoteFor(2n));
     });
 
+    it("should clear the reported cost when Advanced is opened before the costs arrive", async () => {
+      const onGasFeeCalculated = vi.fn<any>();
+      // The tier costs never arrive.
+      const pendingQuotes = () => new Promise<never>(() => {});
+      renderComponent(
+        mockedStore({
+          qrlStore: { getNativeTokenFeeQuote: pendingQuotes } as any,
+        }),
+        { onGasFeeCalculated },
+      );
+      expect(onGasFeeCalculated).not.toHaveBeenCalled();
+
+      await userEvent.click(screen.getByText("Advanced"));
+
+      await waitFor(() => {
+        expect(onGasFeeCalculated).toHaveBeenLastCalledWith("");
+      });
+    });
+
     it("should report no fee values when Advanced was opened while the costs were loading", async () => {
       const onFeeQuoteChange = vi.fn<any>();
       let release: () => void = () => {};

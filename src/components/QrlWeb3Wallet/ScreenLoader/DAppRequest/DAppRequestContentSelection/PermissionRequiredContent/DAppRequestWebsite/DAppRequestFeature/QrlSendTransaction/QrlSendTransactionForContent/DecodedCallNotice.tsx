@@ -1,3 +1,4 @@
+import { QRL_ZERO_ADDRESS } from "@/constants/address";
 import {
   DECODED_CALL_KINDS,
   formatTokenAmount,
@@ -17,6 +18,10 @@ type DecodedCallNoticeProps = {
 
 type TokenUnits = { symbol: string; decimals: number };
 
+// What the contract answered when asked whether it is an NFT collection.
+// "pending" until it answers, "unknown" when the question itself failed.
+type NftLookup = "pending" | "nft" | "notNft" | "unknown";
+
 const isApprove = (decodedCall: DecodedCall) =>
   decodedCall.kind === DECODED_CALL_KINDS.APPROVE;
 
@@ -31,7 +36,7 @@ const DecodedCallNotice = observer(
     const { t } = useTranslation();
     const { qrlStore } = useStore();
     const [tokenUnits, setTokenUnits] = useState<TokenUnits>();
-    const [isNftCollection, setIsNftCollection] = useState(false);
+    const [nftLookup, setNftLookup] = useState<NftLookup>("pending");
     const needsStandard = isApprove(decodedCall);
 
     // The token's symbol and decimals come from the contract, when it
@@ -61,18 +66,22 @@ const DecodedCallNotice = observer(
     // approve(address,uint256) is the call of a QRC-20 token and of an NFT
     // collection alike: the second argument is an amount for the one and a
     // token ID for the other. The contract is asked which it is, and until
-    // it answers the statement names both readings.
+    // it answers, or when it could not be asked, the statement names both
+    // readings: the allowance wording needs the answer "not an NFT
+    // collection", and the token's units alone do not stand in for it.
     useEffect(() => {
       const lookup = { isCurrent: true };
-      setIsNftCollection(false);
+      setNftLookup("pending");
       if (!contractAddress || !needsStandard) return;
       void (async () => {
         try {
           const { collection } =
             await qrlStore.getNftCollectionDetails(contractAddress);
-          if (lookup.isCurrent) setIsNftCollection(collection !== undefined);
+          if (lookup.isCurrent) {
+            setNftLookup(collection !== undefined ? "nft" : "notNft");
+          }
         } catch {
-          // The standard stays unknown.
+          if (lookup.isCurrent) setNftLookup("unknown");
         }
       })();
       return () => {
@@ -89,12 +98,18 @@ const DecodedCallNotice = observer(
     let isHighRisk = false;
     switch (decodedCall.kind) {
       case DECODED_CALL_KINDS.APPROVE:
-        if (isNftCollection && !tokenUnits) {
-          // A token ID, however large, is one NFT and no allowance.
-          statement = t("dapp.decodedCall.approveNft", {
-            spender: decodedCall.spender,
-            tokenId: decodedCall.amount.toString(),
-          });
+        if (nftLookup === "nft" && !tokenUnits) {
+          // A token ID, however large, is one NFT and no allowance. Approving
+          // the zero address is how an NFT's approval is withdrawn.
+          statement =
+            decodedCall.spender.toLowerCase() === QRL_ZERO_ADDRESS.toLowerCase()
+              ? t("dapp.decodedCall.revokeNft", {
+                  tokenId: decodedCall.amount.toString(),
+                })
+              : t("dapp.decodedCall.approveNft", {
+                  spender: decodedCall.spender,
+                  tokenId: decodedCall.amount.toString(),
+                });
         } else if (decodedCall.isUnlimited) {
           // Without a known standard a value this large is read as the
           // worse of the two: an unlimited allowance.
@@ -102,7 +117,7 @@ const DecodedCallNotice = observer(
           statement = t("dapp.decodedCall.approveUnlimited", {
             spender: decodedCall.spender,
           });
-        } else if (tokenUnits && !isNftCollection) {
+        } else if (tokenUnits && nftLookup === "notNft") {
           statement = t("dapp.decodedCall.approve", {
             spender: decodedCall.spender,
             amount: amountText(decodedCall.amount),

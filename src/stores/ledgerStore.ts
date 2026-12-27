@@ -394,6 +394,7 @@ class LedgerStore {
         startIndex
       );
     } catch (error) {
+      this.syncConnectionState();
       console.error("[LedgerStore] Failed to fetch page accounts:", error);
       throw error;
     } finally {
@@ -530,6 +531,7 @@ class LedgerStore {
       console.log("[LedgerStore] Added account:", newAccount.address);
       return newAccount;
     } catch (error) {
+      this.syncConnectionState();
       console.error("[LedgerStore] Failed to add account:", error);
       throw error;
     } finally {

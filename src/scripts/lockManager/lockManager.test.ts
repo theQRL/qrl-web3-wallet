@@ -1470,6 +1470,39 @@ describe("LockManager – keep-alive & auto-lock", () => {
       );
     });
 
+    it("stores a first account and stays locked when a lock arrives while the stored keystores are read", async () => {
+      // The first read of the keystores, the one that picks the password,
+      // is held back until the wallet has been locked.
+      let finishRead: (keystores: never[]) => void = () => undefined;
+      const read = vi.spyOn(StorageUtil, "getKeystores").mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishRead = resolve;
+          }),
+      );
+      mockEncrypt.mockImplementationOnce(() =>
+        Promise.resolve({ address: "Qnew" }),
+      );
+
+      const adding = LockManager.encryptAccount({
+        seed: "" as any,
+        password: "correct horse battery staple",
+      });
+      await settle();
+      await LockManager.lock();
+      finishRead([]);
+      await adding;
+      read.mockRestore();
+
+      const stored: { address: string }[] = JSON.parse(localStore["KEYSTORES"]);
+      expect(stored.map((keystore) => keystore.address)).toEqual(["Qnew"]);
+      expect(() => LockManager.getDecryptedKeys()).toThrow(
+        "QRL Web3 Wallet is locked",
+      );
+      expect(Reflect.get(LockManager, "walletPassword")).toBeUndefined();
+      expect(sessionStore[SESSION_COPY]).toBeUndefined();
+    });
+
     it("stores a first account and stays locked when a lock arrives while it is being encrypted", async () => {
       await LockManager.setDecryptedKeysFromPopup({
         keys: MOCK_KEYS,
