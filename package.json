@@ -136,7 +136,7 @@
     "tailwind-merge": "2.6.2",
     "uuid": "14.0.3",
     "webextension-polyfill": "0.12.0",
-    "zod": "3.25.76"
+    "zod": "4.6.6"
   },
   "overrides": {
     "extension-port-stream": "5.0.3",
