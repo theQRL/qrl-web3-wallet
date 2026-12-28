@@ -3,7 +3,7 @@ import { LEDGER_ERROR_MESSAGES } from "@/constants/ledger";
 
 vi.mock("@ledgerhq/hw-transport-webhid", () => ({
   __esModule: true,
-  default: { create: vi.fn<any>() },
+  default: { create: vi.fn() },
 }));
 
 import TransportWebHID from "@ledgerhq/hw-transport-webhid";
@@ -13,11 +13,11 @@ import { LedgerTransportService } from "./ledgerTransport";
 const device = () => {
   const listeners: Record<string, (() => void) | undefined> = {};
   return {
-    on: vi.fn<any>((event: string, listener: () => void) => {
+    on: vi.fn((event: string, listener: () => void) => {
       listeners[event] = listener;
     }),
-    close: vi.fn<any>(async () => undefined),
-    send: vi.fn<any>(async () => Buffer.from([0x90, 0x00])),
+    close: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+    send: vi.fn<() => Promise<Buffer>>().mockResolvedValue(Buffer.from([0x90, 0x00])),
     unplug: () => listeners.disconnect?.(),
   };
 };
@@ -113,7 +113,7 @@ describe("LedgerTransportService connection id", () => {
     create.mockResolvedValueOnce(first as never).mockResolvedValueOnce(
       second as never,
     );
-    const onDisconnect = vi.fn<any>();
+    const onDisconnect = vi.fn();
     service.onDisconnect(onDisconnect);
     await service.connect();
     await service.disconnect();

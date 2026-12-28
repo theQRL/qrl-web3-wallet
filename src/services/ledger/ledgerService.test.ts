@@ -4,45 +4,45 @@ import { LEDGER_CONFIG, LEDGER_ERROR_MESSAGES } from "@/constants/ledger";
 // Mock ledgerTransport
 vi.mock("./ledgerTransport", () => ({
   ledgerTransport: {
-    isSupported: vi.fn<any>(),
-    isConnected: vi.fn<any>(() => true),
-    getConnectionId: vi.fn<any>(() => 1),
-    connect: vi.fn<any>(),
-    disconnect: vi.fn<any>(),
-    send: vi.fn<any>(),
-    onDisconnect: vi.fn<any>(),
+    isSupported: vi.fn(),
+    isConnected: vi.fn(() => true),
+    getConnectionId: vi.fn(() => 1),
+    connect: vi.fn(),
+    disconnect: vi.fn(),
+    send: vi.fn(),
+    onDisconnect: vi.fn(),
   },
 }));
 
 // Mock ledgerApdu functions
 vi.mock("./ledgerApdu", () => ({
-  packDerivationPath: vi.fn<any>(() => Buffer.alloc(21)),
-  getDerivationPath: vi.fn<any>((index: number) => `m/44'/238'/0'/0/${index}`),
-  splitIntoChunks: vi.fn<any>((data: Buffer) => [data]),
-  combineSignatureChunks: vi.fn<any>((chunks: Buffer[]) => Buffer.concat(chunks)),
-  parseQrlAddress: vi.fn<any>(() => "Q" + "ab".repeat(24)),
-  parsePublicKeyResponse: vi.fn<any>(() => ({
+  packDerivationPath: vi.fn(() => Buffer.alloc(21)),
+  getDerivationPath: vi.fn((index: number) => `m/44'/238'/0'/0/${index}`),
+  splitIntoChunks: vi.fn((data: Buffer) => [data]),
+  combineSignatureChunks: vi.fn((chunks: Buffer[]) => Buffer.concat(chunks)),
+  parseQrlAddress: vi.fn(() => "Q" + "ab".repeat(24)),
+  parsePublicKeyResponse: vi.fn(() => ({
     address: "Q" + "ab".repeat(24),
     publicKey: "0x" + "cc".repeat(100),
   })),
-  parseAppVersion: vi.fn<any>(() => "1.2.3"),
-  parseAppName: vi.fn<any>(() => "QRL v2.0"),
-  checkStatusWord: vi.fn<any>(),
-  extractResponseData: vi.fn<any>((response: Buffer) =>
+  parseAppVersion: vi.fn(() => "1.2.3"),
+  parseAppName: vi.fn(() => "QRL v2.0"),
+  checkStatusWord: vi.fn(),
+  extractResponseData: vi.fn((response: Buffer) =>
     response.subarray(0, response.length - 2)
   ),
-  isUserRejection: vi.fn<any>((code: number) => code === 0x6985),
-  isWrongApp: vi.fn<any>((code: number) => code === 0x6e00),
-  hexToBuffer: vi.fn<any>((hex: string) =>
+  isUserRejection: vi.fn((code: number) => code === 0x6985),
+  isWrongApp: vi.fn((code: number) => code === 0x6e00),
+  hexToBuffer: vi.fn((hex: string) =>
     Buffer.from(hex.replace(/^0x/, ""), "hex")
   ),
-  bufferToHex: vi.fn<any>((buffer: Buffer) => "0x" + buffer.toString("hex")),
+  bufferToHex: vi.fn((buffer: Buffer) => "0x" + buffer.toString("hex")),
 }));
 
 // The key-to-address check has its own tests (ledgerPublicKey.test.ts); the
 // placeholder keys used here are not real ML-DSA-87 keys.
 vi.mock("./ledgerPublicKey", () => ({
-  publicKeyMatchesAddress: vi.fn<any>(() => true),
+  publicKeyMatchesAddress: vi.fn(() => true),
 }));
 
 // Note: We import modules dynamically in tests after applying mocks
@@ -61,44 +61,44 @@ describe("LedgerService", () => {
     // Re-apply mocks after reset
     vi.doMock("./ledgerTransport", () => ({
       ledgerTransport: {
-        isSupported: vi.fn<any>(),
-        isConnected: vi.fn<any>(() => true),
-        getConnectionId: vi.fn<any>(() => 1),
-        connect: vi.fn<any>(),
-        disconnect: vi.fn<any>(),
-        send: vi.fn<any>(),
-        onDisconnect: vi.fn<any>(),
+        isSupported: vi.fn(),
+        isConnected: vi.fn(() => true),
+        getConnectionId: vi.fn(() => 1),
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+        send: vi.fn(),
+        onDisconnect: vi.fn(),
       },
     }));
 
     vi.doMock("./ledgerApdu", () => ({
-      packDerivationPath: vi.fn<any>(() => Buffer.alloc(21)),
-      getDerivationPath: vi.fn<any>((index: number) => `m/44'/238'/0'/0/${index}`),
-      splitIntoChunks: vi.fn<any>((data: Buffer) => [data]),
-      combineSignatureChunks: vi.fn<any>((chunks: Buffer[]) =>
+      packDerivationPath: vi.fn(() => Buffer.alloc(21)),
+      getDerivationPath: vi.fn((index: number) => `m/44'/238'/0'/0/${index}`),
+      splitIntoChunks: vi.fn((data: Buffer) => [data]),
+      combineSignatureChunks: vi.fn((chunks: Buffer[]) =>
         Buffer.concat(chunks)
       ),
-      parseQrlAddress: vi.fn<any>(() => "Q" + "ab".repeat(24)),
-      parsePublicKeyResponse: vi.fn<any>(() => ({
+      parseQrlAddress: vi.fn(() => "Q" + "ab".repeat(24)),
+      parsePublicKeyResponse: vi.fn(() => ({
         address: "Q" + "ab".repeat(24),
         publicKey: "0x" + "cc".repeat(100),
       })),
-      parseAppVersion: vi.fn<any>(() => "1.2.3"),
-      parseAppName: vi.fn<any>(() => "QRL v2.0"),
-      checkStatusWord: vi.fn<any>(),
-      extractResponseData: vi.fn<any>((response: Buffer) =>
+      parseAppVersion: vi.fn(() => "1.2.3"),
+      parseAppName: vi.fn(() => "QRL v2.0"),
+      checkStatusWord: vi.fn(),
+      extractResponseData: vi.fn((response: Buffer) =>
         response.subarray(0, response.length - 2)
       ),
-      isUserRejection: vi.fn<any>((code: number) => code === 0x6985),
-      isWrongApp: vi.fn<any>((code: number) => code === 0x6e00),
-      hexToBuffer: vi.fn<any>((hex: string) =>
+      isUserRejection: vi.fn((code: number) => code === 0x6985),
+      isWrongApp: vi.fn((code: number) => code === 0x6e00),
+      hexToBuffer: vi.fn((hex: string) =>
         Buffer.from(hex.replace(/^0x/, ""), "hex")
       ),
-      bufferToHex: vi.fn<any>((buffer: Buffer) => "0x" + buffer.toString("hex")),
+      bufferToHex: vi.fn((buffer: Buffer) => "0x" + buffer.toString("hex")),
     }));
 
     vi.doMock("./ledgerPublicKey", () => ({
-      publicKeyMatchesAddress: vi.fn<any>(() => true),
+      publicKeyMatchesAddress: vi.fn(() => true),
     }));
 
     // Import fresh instance
@@ -503,7 +503,7 @@ describe("LedgerService", () => {
     });
 
     it("should call signing status callbacks on success", async () => {
-      const onSigningStatusChange = vi.fn<any>();
+      const onSigningStatusChange = vi.fn();
       ledgerService.setCallbacks({ onSigningStatusChange });
 
 
@@ -552,7 +552,7 @@ describe("LedgerService", () => {
 
     it("should call rejected callback on user rejection", async () => {
       const { ledgerTransport: transport } = await import("./ledgerTransport");
-      const onSigningStatusChange = vi.fn<any>();
+      const onSigningStatusChange = vi.fn();
       ledgerService.setCallbacks({ onSigningStatusChange });
 
       (transport.send as any)
@@ -569,7 +569,7 @@ describe("LedgerService", () => {
 
     it("should call error callback on non-rejection error with callbacks", async () => {
       const { ledgerTransport: transport } = await import("./ledgerTransport");
-      const onSigningStatusChange = vi.fn<any>();
+      const onSigningStatusChange = vi.fn();
       ledgerService.setCallbacks({ onSigningStatusChange });
 
       (transport.send as any).mockRejectedValue(new Error("Signing failed"));
@@ -595,7 +595,7 @@ describe("LedgerService", () => {
 
   describe("setCallbacks", () => {
     it("should register callbacks", async () => {
-      const onConnect = vi.fn<any>();
+      const onConnect = vi.fn();
 
       ledgerService.setCallbacks({ onConnect });
 
@@ -615,7 +615,7 @@ describe("LedgerService", () => {
   describe("disconnect callback", () => {
     it("should call onDisconnect callback when device disconnects", async () => {
       const { ledgerTransport: transport } = await import("./ledgerTransport");
-      const onDisconnect = vi.fn<any>();
+      const onDisconnect = vi.fn();
 
       ledgerService.setCallbacks({ onDisconnect });
 
@@ -760,7 +760,7 @@ describe("LedgerService", () => {
             ? new Promise<Buffer>(() => undefined)
             : Promise.resolve(signatureResponse(p1, p2))
         );
-        const onSigningStatusChange = vi.fn<any>();
+        const onSigningStatusChange = vi.fn();
         ledgerService.setCallbacks({ onSigningStatusChange });
 
         const signing = ledgerService.signTransaction(

@@ -156,7 +156,7 @@ describe("QrlSendTransactionForContent", () => {
               rawTransaction: "0xsignedraw",
             }),
           },
-          sendSignedTransaction: vi.fn<any>().mockReturnValue(createMockPromiEvent({
+          sendSignedTransaction: vi.fn().mockReturnValue(createMockPromiEvent({
             transactionHash: "0xtxhash",
           })),
         } as any,
@@ -336,10 +336,10 @@ describe("QrlSendTransactionForContent", () => {
   });
 
   it("should sign contract interaction with the value shown in the UI", async () => {
-    const mockSignTransaction = vi.fn<any>().mockResolvedValue({
+    const mockSignTransaction = vi.fn().mockResolvedValue({
       rawTransaction: "0xsignedinteract",
     });
-    const mockSendSignedTransaction = vi.fn<any>().mockReturnValue(createMockPromiEvent({
+    const mockSendSignedTransaction = vi.fn().mockReturnValue(createMockPromiEvent({
       transactionHash: "0xinteracttxhash",
     }));
     const interactionWithValue = {
@@ -415,7 +415,7 @@ describe("QrlSendTransactionForContent", () => {
 
   describe("sendZndTransfer", () => {
     it("should send QRL transfer via regular account (mnemonic)", async () => {
-      const mockSendSignedTransaction = vi.fn<any>().mockReturnValue(createMockPromiEvent({
+      const mockSendSignedTransaction = vi.fn().mockReturnValue(createMockPromiEvent({
         transactionHash: "0xtxhash",
       }));
       const mockAddToResponseData = vi.fn();
@@ -450,11 +450,11 @@ describe("QrlSendTransactionForContent", () => {
     });
 
     it("should send QRL transfer via Ledger account", async () => {
-      const mockSendSignedTransaction = vi.fn<any>().mockReturnValue(createMockPromiEvent({
+      const mockSendSignedTransaction = vi.fn().mockReturnValue(createMockPromiEvent({
         transactionHash: "0xledgertxhash",
       }));
       const mockAddToResponseData = vi.fn();
-      const mockSignAndSerialize = vi.fn<any>().mockResolvedValue("0xledgersigned");
+      const mockSignAndSerialize = vi.fn().mockResolvedValue("0xledgersigned");
 
       renderComponent(
         createStoreWithCallback({
@@ -491,10 +491,10 @@ describe("QrlSendTransactionForContent", () => {
     ])(
       "should sign a QRL transfer as type 0x2 when the request %s",
       async (_label, fields) => {
-        const mockSignTransaction = vi.fn<any>().mockResolvedValue({
+        const mockSignTransaction = vi.fn().mockResolvedValue({
           rawTransaction: "0xsignedtransfer",
         });
-        const mockSendSignedTransaction = vi.fn<any>().mockReturnValue(createMockPromiEvent({
+        const mockSendSignedTransaction = vi.fn().mockReturnValue(createMockPromiEvent({
           transactionHash: "0xtxhash",
         }));
         const mockAddToResponseData = vi.fn();
@@ -594,7 +594,7 @@ describe("QrlSendTransactionForContent", () => {
         /* never resolves within this test */
       });
       const mockSendSignedTransaction = vi
-        .fn<any>()
+        .fn()
         .mockImplementation(() =>
           attachEmitter(receiptPromise, "0xpendingtxhash"),
         );
@@ -651,7 +651,7 @@ describe("QrlSendTransactionForContent", () => {
       // this component's point of view. Either way, no hash exists to give
       // the dApp.
       const mockSendSignedTransaction = vi
-        .fn<any>()
+        .fn()
         .mockImplementation(() =>
           createMockRejectingPromiEvent(new Error("execution reverted")),
         );
@@ -695,7 +695,7 @@ describe("QrlSendTransactionForContent", () => {
         },
       );
       const mockSendSignedTransaction = vi
-        .fn<any>()
+        .fn()
         .mockImplementation(() =>
           attachEmitter(receiptPromise, "0xslowhistoryhash"),
         );
@@ -775,7 +775,7 @@ describe("QrlSendTransactionForContent", () => {
         },
       );
       const mockSendSignedTransaction = vi
-        .fn<any>()
+        .fn()
         .mockImplementation(() =>
           attachEmitter(receiptPromise, "0xminedtxhash"),
         );
@@ -869,7 +869,7 @@ describe("QrlSendTransactionForContent", () => {
                 }),
               },
               sendSignedTransaction: vi
-                .fn<any>()
+                .fn()
                 .mockImplementation(() =>
                   attachEmitter(receiptPromise, "0xrevertedhash"),
                 ),
@@ -918,7 +918,7 @@ describe("QrlSendTransactionForContent", () => {
 
   describe("deployContractOrInteract", () => {
     it("should deploy contract via regular account (mnemonic)", async () => {
-      const mockSendSignedTransaction = vi.fn<any>().mockReturnValue(createMockPromiEvent({
+      const mockSendSignedTransaction = vi.fn().mockReturnValue(createMockPromiEvent({
         transactionHash: "0xdeploytxhash",
       }));
       const mockAddToResponseData = vi.fn();
@@ -953,11 +953,11 @@ describe("QrlSendTransactionForContent", () => {
     });
 
     it("should deploy contract via Ledger account", async () => {
-      const mockSendSignedTransaction = vi.fn<any>().mockReturnValue(createMockPromiEvent({
+      const mockSendSignedTransaction = vi.fn().mockReturnValue(createMockPromiEvent({
         transactionHash: "0xledgerdeployhash",
       }));
       const mockAddToResponseData = vi.fn();
-      const mockSignAndSerialize = vi.fn<any>().mockResolvedValue("0xledgerdeploy");
+      const mockSignAndSerialize = vi.fn().mockResolvedValue("0xledgerdeploy");
 
       renderComponent(
         createStoreWithCallback({
@@ -989,11 +989,11 @@ describe("QrlSendTransactionForContent", () => {
     });
 
     it("should interact with contract via Ledger account (with to address)", async () => {
-      const mockSendSignedTransaction = vi.fn<any>().mockReturnValue(createMockPromiEvent({
+      const mockSendSignedTransaction = vi.fn().mockReturnValue(createMockPromiEvent({
         transactionHash: "0xledgerinteracthash",
       }));
       const mockAddToResponseData = vi.fn();
-      const mockSignAndSerialize = vi.fn<any>().mockResolvedValue("0xledgerinteract");
+      const mockSignAndSerialize = vi.fn().mockResolvedValue("0xledgerinteract");
 
       renderComponent(
         createStoreWithCallback({
@@ -1029,10 +1029,10 @@ describe("QrlSendTransactionForContent", () => {
     ])(
       "should give a Ledger account type 0x2 fee fields when a deployment request %s",
       async (_label, fields) => {
-        const mockSendSignedTransaction = vi.fn<any>().mockReturnValue(createMockPromiEvent({
+        const mockSendSignedTransaction = vi.fn().mockReturnValue(createMockPromiEvent({
           transactionHash: "0xhash",
         }));
-        const mockSignAndSerialize = vi.fn<any>().mockResolvedValue("0xsigned");
+        const mockSignAndSerialize = vi.fn().mockResolvedValue("0xsigned");
 
         renderComponent(
           createStoreWithCallback({
@@ -1071,10 +1071,10 @@ describe("QrlSendTransactionForContent", () => {
     ])(
       "should sign a contract interaction as type 0x2 when the request %s",
       async (_label, fields) => {
-        const mockSignTransaction = vi.fn<any>().mockResolvedValue({
+        const mockSignTransaction = vi.fn().mockResolvedValue({
           rawTransaction: "0xsignedinteract",
         });
-        const mockSendSignedTransaction = vi.fn<any>().mockReturnValue(createMockPromiEvent({
+        const mockSendSignedTransaction = vi.fn().mockReturnValue(createMockPromiEvent({
           transactionHash: "0xinteracttxhash",
         }));
 
@@ -1148,8 +1148,8 @@ describe("QrlSendTransactionForContent", () => {
     ])(
       "should answer %s with an error and sign nothing",
       async (_label, transactionType, request) => {
-        const mockSignTransaction = vi.fn<any>();
-        const mockSendSignedTransaction = vi.fn<any>();
+        const mockSignTransaction = vi.fn();
+        const mockSendSignedTransaction = vi.fn();
         const mockAddToResponseData = vi.fn();
 
         renderComponent(
@@ -1197,8 +1197,8 @@ describe("QrlSendTransactionForContent", () => {
     ])(
       "should answer %s with an error and sign nothing",
       async (_label, transactionType, request) => {
-        const mockSignTransaction = vi.fn<any>();
-        const mockSendSignedTransaction = vi.fn<any>();
+        const mockSignTransaction = vi.fn();
+        const mockSendSignedTransaction = vi.fn();
         const mockAddToResponseData = vi.fn();
 
         renderComponent(
@@ -1292,7 +1292,7 @@ describe("QrlSendTransactionForContent", () => {
       expect(fromLibrary.input).toMatch(/^0x3a72a5d1/);
       expect(fromLibrary.data).toBeUndefined();
       expect(fromLibrary.type).toBeUndefined();
-      const mockSendSignedTransaction = vi.fn<any>().mockReturnValue(createMockPromiEvent({
+      const mockSendSignedTransaction = vi.fn().mockReturnValue(createMockPromiEvent({
         transactionHash: "0xtxhash",
       }));
       const mockAddToResponseData = vi.fn();
@@ -1353,7 +1353,7 @@ describe("QrlSendTransactionForContent", () => {
         // A throwaway account, made for this test run.
         const account = web3.qrl.accounts.create();
         const to = `Q${"cd".repeat(64)}`;
-        const mockSendSignedTransaction = vi.fn<any>().mockReturnValue(createMockPromiEvent({
+        const mockSendSignedTransaction = vi.fn().mockReturnValue(createMockPromiEvent({
           transactionHash: "0xtxhash",
         }));
         const mockAddToResponseData = vi.fn();
@@ -1424,7 +1424,7 @@ describe("QrlSendTransactionForContent", () => {
       } as any);
       // A throwaway account, made for this test run.
       const account = web3.qrl.accounts.create();
-      const mockSendSignedTransaction = vi.fn<any>();
+      const mockSendSignedTransaction = vi.fn();
       const mockAddToResponseData = vi.fn();
       const logged = vi.spyOn(console, "error").mockImplementation(() => {});
 
@@ -1465,7 +1465,7 @@ describe("QrlSendTransactionForContent", () => {
     }, 30000);
 
     it("should give the signer the authorized chain ID", async () => {
-      const mockSignTransaction = vi.fn<any>().mockResolvedValue({
+      const mockSignTransaction = vi.fn().mockResolvedValue({
         rawTransaction: "0xsigned",
       });
 
@@ -1475,7 +1475,7 @@ describe("QrlSendTransactionForContent", () => {
             qrlInstance: {
               getTransactionCount: async () => 0,
               accounts: { signTransaction: mockSignTransaction },
-              sendSignedTransaction: vi.fn<any>().mockReturnValue(
+              sendSignedTransaction: vi.fn().mockReturnValue(
                 createMockPromiEvent({ transactionHash: "0xtxhash" }),
               ),
             } as any,
@@ -1492,7 +1492,7 @@ describe("QrlSendTransactionForContent", () => {
     });
 
     it("should give the Ledger the authorized chain ID, not one the node reports", async () => {
-      const mockSignAndSerialize = vi.fn<any>().mockResolvedValue("0xledgersigned");
+      const mockSignAndSerialize = vi.fn().mockResolvedValue("0xledgersigned");
       const getChainId = vi.fn(async () => 999);
 
       renderComponent(
@@ -1501,7 +1501,7 @@ describe("QrlSendTransactionForContent", () => {
             qrlInstance: {
               getTransactionCount: async () => 0,
               getChainId,
-              sendSignedTransaction: vi.fn<any>().mockReturnValue(
+              sendSignedTransaction: vi.fn().mockReturnValue(
                 createMockPromiEvent({ transactionHash: "0xtxhash" }),
               ),
             } as any,
@@ -1547,7 +1547,7 @@ describe("QrlSendTransactionForContent", () => {
 
     it("should sign nothing with the software signer when the request has no valid authorized chain ID", async () => {
       const logged = vi.spyOn(console, "error").mockImplementation(() => {});
-      const mockSignTransaction = vi.fn<any>().mockResolvedValue({
+      const mockSignTransaction = vi.fn().mockResolvedValue({
         rawTransaction: "0xsigned",
       });
       const mockAddToResponseData = vi.fn();
@@ -1558,7 +1558,7 @@ describe("QrlSendTransactionForContent", () => {
             qrlInstance: {
               getTransactionCount: async () => 0,
               accounts: { signTransaction: mockSignTransaction },
-              sendSignedTransaction: vi.fn<any>(),
+              sendSignedTransaction: vi.fn(),
             } as any,
           },
           addToResponseData: mockAddToResponseData,
@@ -1588,7 +1588,7 @@ describe("QrlSendTransactionForContent", () => {
       maxFeePerGas?: bigint;
       extra?: Record<string, any>;
     }) => {
-      const mockSignTransaction = vi.fn<any>().mockResolvedValue({
+      const mockSignTransaction = vi.fn().mockResolvedValue({
         rawTransaction: "0xsigned",
       });
       const setCanProceed = vi.fn();
@@ -1604,7 +1604,7 @@ describe("QrlSendTransactionForContent", () => {
             ...(estimateGas ? { estimateGas } : {}),
             getTransactionCount: async () => 0,
             accounts: { signTransaction: mockSignTransaction },
-            sendSignedTransaction: vi.fn<any>().mockReturnValue(
+            sendSignedTransaction: vi.fn().mockReturnValue(
               createMockPromiEvent({ transactionHash: "0xtxhash" }),
             ),
           } as any,
@@ -2240,7 +2240,7 @@ describe("QrlSendTransactionForContent", () => {
       ["a value that is no quantity", { ...zndTransferRequest, value: "all of it" }],
       ["a recipient that is no address", { ...zndTransferRequest, to: "Qnobody" }],
     ])("should show the problem and sign nothing for %s", async (_label, request) => {
-      const mockSignTransaction = vi.fn<any>();
+      const mockSignTransaction = vi.fn();
       const mockAddToResponseData = vi.fn();
       const setCanProceed = vi.fn();
       const logged = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -2274,7 +2274,7 @@ describe("QrlSendTransactionForContent", () => {
 
   describe("onPermissionCallBack", () => {
     it("should not execute transaction when hasApproved is false", async () => {
-      const mockSendSignedTransaction = vi.fn<any>();
+      const mockSendSignedTransaction = vi.fn();
 
       renderComponent(
         createStoreWithCallback({
@@ -2297,7 +2297,7 @@ describe("QrlSendTransactionForContent", () => {
 
   describe("copyData", () => {
     it("should copy data to clipboard when copy button is clicked", async () => {
-      const mockWriteText = vi.fn<any>();
+      const mockWriteText = vi.fn();
       Object.assign(navigator, {
         clipboard: { writeText: mockWriteText },
       });

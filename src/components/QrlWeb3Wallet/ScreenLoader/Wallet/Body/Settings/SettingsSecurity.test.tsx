@@ -40,7 +40,7 @@ describe("SettingsSecurity", () => {
   });
 
   it("should call setAutoLockMinutes when selecting an option", async () => {
-    const setAutoLockMinutes = vi.fn<any>(() => Promise.resolve());
+    const setAutoLockMinutes = vi.fn(() => Promise.resolve());
     renderComponent(mockedStore({ settingsStore: { setAutoLockMinutes } }));
 
     await userEvent.click(
@@ -52,7 +52,7 @@ describe("SettingsSecurity", () => {
   });
 
   it("should call setAutoLockMinutes with 0 for Never", async () => {
-    const setAutoLockMinutes = vi.fn<any>(() => Promise.resolve());
+    const setAutoLockMinutes = vi.fn(() => Promise.resolve());
     renderComponent(mockedStore({ settingsStore: { setAutoLockMinutes } }));
 
     await userEvent.click(
@@ -78,9 +78,9 @@ describe("SettingsSecurity", () => {
   });
 
   it("should call setShowBalanceAndPrice when toggling checkbox", async () => {
-    const setShowBalanceAndPrice = vi.fn<any>(() => Promise.resolve());
-    const fetchPrices = vi.fn<any>(() => Promise.resolve());
-    const startAutoRefresh = vi.fn<any>();
+    const setShowBalanceAndPrice = vi.fn(() => Promise.resolve());
+    const fetchPrices = vi.fn(() => Promise.resolve());
+    const startAutoRefresh = vi.fn();
     renderComponent(
       mockedStore({
         settingsStore: { showBalanceAndPrice: true, setShowBalanceAndPrice },
@@ -97,9 +97,9 @@ describe("SettingsSecurity", () => {
   });
 
   it("should start auto-refresh when enabling balance display", async () => {
-    const setShowBalanceAndPrice = vi.fn<any>(() => Promise.resolve());
-    const fetchPrices = vi.fn<any>(() => Promise.resolve());
-    const startAutoRefresh = vi.fn<any>();
+    const setShowBalanceAndPrice = vi.fn(() => Promise.resolve());
+    const fetchPrices = vi.fn(() => Promise.resolve());
+    const startAutoRefresh = vi.fn();
     renderComponent(
       mockedStore({
         settingsStore: { showBalanceAndPrice: false, setShowBalanceAndPrice },
@@ -118,8 +118,8 @@ describe("SettingsSecurity", () => {
   });
 
   it("should stop auto-refresh when disabling balance display", async () => {
-    const setShowBalanceAndPrice = vi.fn<any>(() => Promise.resolve());
-    const stopAutoRefresh = vi.fn<any>();
+    const setShowBalanceAndPrice = vi.fn(() => Promise.resolve());
+    const stopAutoRefresh = vi.fn();
     renderComponent(
       mockedStore({
         settingsStore: { showBalanceAndPrice: true, setShowBalanceAndPrice },
@@ -208,7 +208,7 @@ describe("SettingsSecurity", () => {
     });
 
     it("should call changePassword and show success on correct password", async () => {
-      const changePassword = vi.fn<any>(() => Promise.resolve(true));
+      const changePassword = vi.fn(() => Promise.resolve(true));
       renderComponent(
         mockedStore({ lockStore: { changePassword } }),
       );
@@ -236,7 +236,7 @@ describe("SettingsSecurity", () => {
     });
 
     it("should show error when current password is incorrect", async () => {
-      const changePassword = vi.fn<any>(() => Promise.resolve(false));
+      const changePassword = vi.fn(() => Promise.resolve(false));
       renderComponent(
         mockedStore({ lockStore: { changePassword } }),
       );
@@ -270,7 +270,7 @@ describe("SettingsSecurity", () => {
       ],
       ["Service worker unreachable", "The password could not be changed. Please try again."],
     ])("should show an error when the change throws %s", async (thrown, shown) => {
-      const changePassword = vi.fn<any>(() => Promise.reject(new Error(thrown)));
+      const changePassword = vi.fn(() => Promise.reject(new Error(thrown)));
       renderComponent(mockedStore({ lockStore: { changePassword } }));
 
       await userEvent.click(

@@ -79,8 +79,8 @@ describe("ActiveAccount", () => {
     await openMenu();
     const copyItem = screen.getByRole("menuitem", { name: "Copy Address" });
     await userEvent.click(copyItem);
-    expect(mockedWriteText).toBeCalledTimes(1);
-    expect(mockedWriteText).toBeCalledWith(
+    expect(mockedWriteText).toHaveBeenCalledTimes(1);
+    expect(mockedWriteText).toHaveBeenCalledWith(
       "Q0000000000000000000000000000000000000000000000000000000020fb08Ff1f1376a14C055E9F56dF80563E16722b00000000000000000000000000000000",
     );
   });
@@ -120,7 +120,7 @@ describe("ActiveAccount", () => {
   });
 
   it("should call setLabel on save", async () => {
-    const setLabel = vi.fn<any>(() => Promise.resolve());
+    const setLabel = vi.fn(() => Promise.resolve());
     const labels: Record<string, string> = {
       Q0000000000000000000000000000000000000000000000000000000020fb08Ff1f1376a14C055E9F56dF80563E16722b00000000000000000000000000000000: "Old Name",
     };
@@ -187,7 +187,7 @@ describe("ActiveAccount", () => {
   });
 
   it("should save on Enter key", async () => {
-    const setLabel = vi.fn<any>(() => Promise.resolve());
+    const setLabel = vi.fn(() => Promise.resolve());
     const labels: Record<string, string> = {
       Q0000000000000000000000000000000000000000000000000000000020fb08Ff1f1376a14C055E9F56dF80563E16722b00000000000000000000000000000000: "Old Name",
     };
@@ -304,8 +304,8 @@ describe("ActiveAccount", () => {
   });
 
   it("should call hideAccount and setActiveAccount when Hide is clicked", async () => {
-    const hideAccount = vi.fn<any>(() => Promise.resolve());
-    const setActiveAccount = vi.fn<any>(() => Promise.resolve());
+    const hideAccount = vi.fn(() => Promise.resolve());
+    const setActiveAccount = vi.fn(() => Promise.resolve());
     renderComponent(
       mockedStore({
         qrlStore: {

@@ -126,7 +126,7 @@ describe("TransactionHistory", () => {
   });
 
   it("should call setFilter when tab is clicked", async () => {
-    const mockSetFilter = vi.fn<any>();
+    const mockSetFilter = vi.fn();
     renderComponent(
       mockedStore({
         transactionHistoryStore: {
@@ -159,7 +159,7 @@ describe("TransactionHistory", () => {
       transactions: TransactionHistoryEntry[],
       receipts: Record<string, unknown>,
     ) => {
-      const updateTransaction = vi.fn<any>().mockResolvedValue(undefined);
+      const updateTransaction = vi.fn().mockResolvedValue(undefined);
       const getTransactionReceipt = vi.fn(
         async (hash: string) => receipts[hash] ?? null,
       );

@@ -64,14 +64,14 @@ const createFormSchema = (t: TFunction) =>
   z
     .object({
       receiverAddress: z.string().min(1, t("validation.receiverRequired")),
-      amount: z.coerce.number().gt(0, t("validation.amountPositive")),
+      amount: z.coerce.number<number>().gt(0, t("validation.amountPositive")),
     })
     .refine(
       (fields) =>
         AddressUtil.isQrlAddress(fields.receiverAddress.trim()) ||
         isQrnsName(fields.receiverAddress),
       {
-        message: t("validation.addressInvalid"),
+        error: t("validation.addressInvalid"),
         path: ["receiverAddress"],
       },
     )
@@ -79,7 +79,7 @@ const createFormSchema = (t: TFunction) =>
     .refine(
       (fields) => !AddressUtil.isZeroAddress(fields.receiverAddress),
       {
-        message: t("validation.zeroAddress"),
+        error: t("validation.zeroAddress"),
         path: ["receiverAddress"],
       },
     );

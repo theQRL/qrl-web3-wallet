@@ -39,10 +39,10 @@ type AddEditChainFormType = {
 
 const FormSchema = z.object({
   chainName: z.string().min(1, "Chain name is required"),
-  chainId: z.coerce.number().gt(0, "Chain ID should be positive"),
+  chainId: z.coerce.number<number>().gt(0, "Chain ID should be positive"),
   currencyName: z.string().min(1, "Currency name is required"),
   currencySymbol: z.string().min(1, "Currency symbol is required"),
-  currencyDecimals: z.coerce.number().gt(0, "Decimals should be positive"),
+  currencyDecimals: z.coerce.number<number>().gt(0, "Decimals should be positive"),
 });
 
 const AddEditChainForm = observer(({ chainToEdit }: AddEditChainFormType) => {

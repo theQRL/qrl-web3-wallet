@@ -38,9 +38,9 @@ const MAX_UINT64 = (1n << 64n) - 1n;
 
 const address = (name: string) =>
   z
-    .string({ message: `"${name}" has to be a Q-prefixed address string` })
+    .string({ error: `"${name}" has to be a Q-prefixed address string` })
     .refine((value) => AddressUtil.isQrlAddress(value), {
-      message: `"${name}" is not a valid QRL address`,
+      error: `"${name}" is not a valid QRL address`,
     })
     .transform((value) => AddressUtil.toChecksumQrlAddress(value));
 
@@ -57,12 +57,12 @@ const quantity = (name: string, max: bigint) =>
           .refine((value) => Number.isSafeInteger(value)),
       ],
       {
-        message: `"${name}" has to be a 0x-prefixed hex quantity or a non-negative integer`,
+        error: `"${name}" has to be a 0x-prefixed hex quantity or a non-negative integer`,
       },
     )
     .transform((value) => BigInt(value))
     .refine((value) => value <= max, {
-      message: `"${name}" is out of range`,
+      error: `"${name}" is out of range`,
     });
 
 const DAppTransactionSchema = z
@@ -72,19 +72,19 @@ const DAppTransactionSchema = z
     value: quantity("value", MAX_UINT256).nullish(),
     gas: quantity("gas", MAX_UINT64)
       .refine((value) => value > 0n, {
-        message: '"gas" has to be greater than zero',
+        error: '"gas" has to be greater than zero',
       })
       .nullish(),
     data: z
-      .string({ message: '"data" has to be a hex string' })
+      .string({ error: '"data" has to be a hex string' })
       .regex(/^0x([0-9a-f]{2})*$/i, {
-        message: '"data" has to be 0x-prefixed hex bytes',
+        error: '"data" has to be 0x-prefixed hex bytes',
       })
       .transform((value) => value.toLowerCase())
       .nullish(),
     type: z.unknown().optional(),
   })
-  .passthrough();
+  .loose();
 
 const toHexQuantity = (value: bigint) => `0x${value.toString(16)}`;
 
