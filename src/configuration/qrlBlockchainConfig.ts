@@ -125,9 +125,11 @@ export const reconcileBlockchains = (
     const urls = Array.isArray(savedUrls)
       ? savedUrls.filter((url): url is string => typeof url === "string")
       : undefined;
+    // Whole-URL equality on each list entry, never a substring test.
+    const isRetired = (url: string) => url === RETIRED_BLOCK_EXPLORER_URL;
     const listsRetired =
-      saved.defaultBlockExplorerUrl === RETIRED_BLOCK_EXPLORER_URL ||
-      urls?.includes(RETIRED_BLOCK_EXPLORER_URL) === true;
+      isRetired(saved.defaultBlockExplorerUrl) ||
+      urls?.some(isRetired) === true;
     if (!listsRetired) return saved;
     return {
       ...saved,

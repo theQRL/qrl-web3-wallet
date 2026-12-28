@@ -7,13 +7,13 @@ import {
 import { Separator } from "@/components/UI/Separator";
 import { ROUTES } from "@/router/router";
 import { useStore } from "@/stores/store";
+import { getInstalledVersion } from "@/utilities/versionCheck";
 import { ExternalLink, MoveLeft } from "lucide-react";
 import { observer } from "mobx-react-lite";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import CircuitBackground from "../../../Shared/CircuitBackground/CircuitBackground";
 
-const WALLET_VERSION = "0.1.1";
 const REPO_URL = "https://github.com/theQRL/qrl-web3-wallet";
 
 const SettingsAbout = observer(() => {
@@ -24,6 +24,8 @@ const SettingsAbout = observer(() => {
   const networkName = qrlConnection.blockchain.chainName;
   const chainId = parseInt(qrlConnection.blockchain.chainId, 16);
   const accountCount = qrlAccounts.accounts.length;
+  // The version of the running build, from its manifest.
+  const walletVersion = getInstalledVersion() || t("common.unavailable");
 
   return (
     <div className="w-full">
@@ -46,7 +48,7 @@ const SettingsAbout = observer(() => {
             <div className="flex flex-col gap-2 text-sm">
               <div className="flex justify-between">
                 <span className="text-muted-foreground">{t("settings.about.version")}</span>
-                <span>{WALLET_VERSION}</span>
+                <span>{walletVersion}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-muted-foreground">{t("settings.about.network")}</span>

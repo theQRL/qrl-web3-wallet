@@ -1,9 +1,14 @@
 import { mockedStore } from "@/__mocks__/mockedStore";
 import { StoreProvider } from "@/stores/store";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import SettingsAbout from "./SettingsAbout";
+
+const installedVersion = vi.hoisted(() => vi.fn(() => "1.2.3"));
+vi.mock("@/utilities/versionCheck", () => ({
+  getInstalledVersion: installedVersion,
+}));
 
 describe("SettingsAbout", () => {
   afterEach(cleanup);
@@ -50,6 +55,21 @@ describe("SettingsAbout", () => {
     expect(screen.getByText("QRL Testnet")).toBeInTheDocument();
     expect(screen.getByText("1")).toBeInTheDocument();
     expect(screen.getByText("2")).toBeInTheDocument();
+  });
+
+  it("should show the version of the running build, from its manifest", () => {
+    installedVersion.mockReturnValueOnce("1.2.3");
+    renderComponent();
+
+    expect(screen.getByText("1.2.3")).toBeInTheDocument();
+    expect(screen.queryByText("0.1.1")).not.toBeInTheDocument();
+  });
+
+  it("should say the version is unavailable when the manifest cannot be read", () => {
+    installedVersion.mockReturnValueOnce("");
+    renderComponent();
+
+    expect(screen.getByText("Unavailable")).toBeInTheDocument();
   });
 
   it("should display the GitHub Repository link", () => {
