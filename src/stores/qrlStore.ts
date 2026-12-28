@@ -672,7 +672,7 @@ class QrlStore {
           contractAddress,
         );
 
-        const balance = Number(
+        let balance = Number(
           (await contract.methods
             .balanceOf(owner)
             .call()) as bigint,
@@ -704,6 +704,16 @@ class QrlStore {
           // Pin the transfer scan and ownership checks to the same block.
           const head = await qrl.getBlock("latest");
           if (head.number == null || !head.hash) return [];
+          // The balance above was read at whatever block was latest then.
+          // Read it again at the pinned block: it decides when the snapshot
+          // is complete, so it has to belong to the block the transfers and
+          // owners are read at.
+          balance = Number(
+            (await contract.methods
+              .balanceOf(owner)
+              .call({}, head.number)) as bigint,
+          );
+          if (!(balance > 0)) return [];
           const key = [owner, contractAddress].join(":").toLowerCase();
           const cache = nftHoldings.get(qrl) ?? new Map<string, NftSnapshot>();
           nftHoldings.set(qrl, cache);
