@@ -1,6 +1,8 @@
 import StorageUtil from "@/utilities/storageUtil";
 
-const WALLET_VERSION = "0.1.1";
+// The format of the backup file, not the version of the wallet: the import
+// in walletFile.ts accepts exactly this value. Do not raise it with releases.
+const BACKUP_FORMAT_VERSION = "0.1.1";
 
 /**
  * Downloads the stored keystores, still encrypted, with the account list as a
@@ -13,7 +15,7 @@ export const exportWalletBackup = async () => {
   const activeChain = await StorageUtil.getActiveBlockChain();
 
   const backup = {
-    version: WALLET_VERSION,
+    version: BACKUP_FORMAT_VERSION,
     exportedAt: new Date().toISOString(),
     keystores,
     accounts,

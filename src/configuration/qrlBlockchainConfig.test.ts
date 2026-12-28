@@ -137,6 +137,17 @@ describe("reconcileBlockchains", () => {
     ]);
   });
 
+  it("keeps an explorer URL that only contains the retired URL", () => {
+    const retired = "https://www.theqrl.org/markets/";
+    const savedTestnet = {
+      ...testnet,
+      blockExplorerUrls: [`${retired}x`, `https://other.example/?next=${retired}`],
+      defaultBlockExplorerUrl: `https://other.example/?next=${retired}`,
+    };
+    const [, reconciled] = reconcileBlockchains([mainnet, savedTestnet]);
+    expect(reconciled).toBe(savedTestnet);
+  });
+
   it("drops an incomplete custom chain", () => {
     const { defaultRpcUrl: _omitted, ...incomplete } = custom;
     expect(reconcileBlockchains([mainnet, testnet, incomplete])).toEqual([
