@@ -33,7 +33,7 @@ const address = z
 const nativeFile = z
   .object({
     address,
-    id: z.string().uuid(),
+    id: z.uuid(),
     version: z.literal(1),
     crypto: z
       .object({
@@ -95,7 +95,7 @@ const encryptedFile = z.union([
       version: z.literal(1),
       wallet: latchFile,
       // Public transport metadata is untrusted and deliberately discarded.
-      metadata: z.record(z.unknown()).optional(),
+      metadata: z.record(z.string(), z.unknown()).optional(),
     })
     .strict()
     .transform(({ wallet }) => wallet),

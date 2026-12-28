@@ -37,8 +37,8 @@ describe("GasFeeSelector", () => {
     to: "Q0000000000000000000000000000000000000000000000000000000020fB08fF1f1376A14C055E9F56df80563E16722b00000000000000000000000000000000",
     value: 1.5,
     disabled: false,
-    onOverridesChange: vi.fn<any>(),
-    onGasFeeCalculated: vi.fn<any>(),
+    onOverridesChange: vi.fn(),
+    onGasFeeCalculated: vi.fn(),
   };
 
   const renderComponent = (
@@ -73,7 +73,7 @@ describe("GasFeeSelector", () => {
   });
 
   it("should render estimated costs for each tier", async () => {
-    const getNativeTokenGas = vi.fn<any>(async () => "0.042");
+    const getNativeTokenGas = vi.fn(async () => "0.042");
     renderComponent(
       mockedStore({ qrlStore: { getNativeTokenGas } }),
     );
@@ -84,7 +84,7 @@ describe("GasFeeSelector", () => {
   });
 
   it("should call onOverridesChange when selecting a tier", async () => {
-    const onOverridesChange = vi.fn<any>();
+    const onOverridesChange = vi.fn();
     renderComponent(undefined, { onOverridesChange });
 
     await act(async () => {
@@ -95,7 +95,7 @@ describe("GasFeeSelector", () => {
   });
 
   it("should call onOverridesChange with aggressive tier", async () => {
-    const onOverridesChange = vi.fn<any>();
+    const onOverridesChange = vi.fn();
     renderComponent(undefined, { onOverridesChange });
 
     await act(async () => {
@@ -124,7 +124,7 @@ describe("GasFeeSelector", () => {
   });
 
   it("should pre-fill advanced inputs with market values", async () => {
-    const getGasFeeData = vi.fn<any>(async () => ({
+    const getGasFeeData = vi.fn(async () => ({
       baseFeePerGas: BigInt(1000),
       maxPriorityFeePerGas: BigInt(300),
       maxFeePerGas: BigInt(1300),
@@ -144,7 +144,7 @@ describe("GasFeeSelector", () => {
   });
 
   it("should collapse advanced and revert to selected tier", async () => {
-    const onOverridesChange = vi.fn<any>();
+    const onOverridesChange = vi.fn();
     renderComponent(undefined, { onOverridesChange });
 
     // First select Low
@@ -177,7 +177,7 @@ describe("GasFeeSelector", () => {
   });
 
   it("should emit advanced overrides when typing in inputs", async () => {
-    const onOverridesChange = vi.fn<any>();
+    const onOverridesChange = vi.fn();
     renderComponent(undefined, { onOverridesChange });
 
     await act(async () => {
@@ -215,7 +215,7 @@ describe("GasFeeSelector", () => {
   });
 
   it("should use defaultGasTier from settings as initial selection", async () => {
-    const onOverridesChange = vi.fn<any>();
+    const onOverridesChange = vi.fn();
     renderComponent(
       mockedStore({
         settingsStore: { defaultGasTier: "aggressive" as const },
@@ -241,8 +241,8 @@ describe("GasFeeSelector", () => {
   });
 
   it("should call onGasFeeCalculated when tier is selected and costs are loaded", async () => {
-    const onGasFeeCalculated = vi.fn<any>();
-    const getNativeTokenGas = vi.fn<any>(async () => "0.042");
+    const onGasFeeCalculated = vi.fn();
+    const getNativeTokenGas = vi.fn(async () => "0.042");
     renderComponent(
       mockedStore({ qrlStore: { getNativeTokenGas } }),
       { onGasFeeCalculated },
@@ -260,7 +260,7 @@ describe("GasFeeSelector", () => {
   });
 
   it("should handle gas calculation errors gracefully", async () => {
-    const getNativeTokenGas = vi.fn<any>(async () => {
+    const getNativeTokenGas = vi.fn(async () => {
       throw new Error("RPC error");
     });
     renderComponent(
@@ -277,8 +277,8 @@ describe("GasFeeSelector", () => {
   });
 
   it("should open advanced with fallback when getGasFeeData throws", async () => {
-    const onOverridesChange = vi.fn<any>();
-    const getGasFeeData = vi.fn<any>(async () => {
+    const onOverridesChange = vi.fn();
+    const getGasFeeData = vi.fn(async () => {
       throw new Error("RPC error");
     });
     renderComponent(
@@ -303,7 +303,7 @@ describe("GasFeeSelector", () => {
   });
 
   it("should handle typing in maxFeePerGas and gasLimit advanced inputs", async () => {
-    const onOverridesChange = vi.fn<any>();
+    const onOverridesChange = vi.fn();
     renderComponent(undefined, { onOverridesChange });
 
     await act(async () => {
@@ -335,7 +335,7 @@ describe("GasFeeSelector", () => {
   });
 
   it("should calculate gas for QRC-20 tokens", async () => {
-    const getQrc20TokenGas = vi.fn<any>(async () => "1.5");
+    const getQrc20TokenGas = vi.fn(async () => "1.5");
     renderComponent(
       mockedStore({ qrlStore: { getQrc20TokenGas } }),
       {
@@ -365,7 +365,7 @@ describe("GasFeeSelector", () => {
     };
 
     it("should report the fee values of the displayed cost of the selected tier", async () => {
-      const onFeeQuoteChange = vi.fn<any>();
+      const onFeeQuoteChange = vi.fn();
       renderComponent(
         mockedStore({ qrlStore: { getNativeTokenFeeQuote } as any }),
         { onFeeQuoteChange },
@@ -382,7 +382,7 @@ describe("GasFeeSelector", () => {
     });
 
     it("should report no fee values while the advanced fields are open", async () => {
-      const onFeeQuoteChange = vi.fn<any>();
+      const onFeeQuoteChange = vi.fn();
       renderComponent(
         mockedStore({ qrlStore: { getNativeTokenFeeQuote } as any }),
         { onFeeQuoteChange },
@@ -399,8 +399,8 @@ describe("GasFeeSelector", () => {
     });
 
     it("should report no fee values when the costs could not be fetched", async () => {
-      const onFeeQuoteChange = vi.fn<any>();
-      const failing = vi.fn<any>(async () => {
+      const onFeeQuoteChange = vi.fn();
+      const failing = vi.fn(async () => {
         throw new Error("RPC request failed");
       });
       renderComponent(
@@ -416,8 +416,8 @@ describe("GasFeeSelector", () => {
     });
 
     it("should report the tier selected while the costs were loading", async () => {
-      const onFeeQuoteChange = vi.fn<any>();
-      const onGasFeeCalculated = vi.fn<any>();
+      const onFeeQuoteChange = vi.fn();
+      const onGasFeeCalculated = vi.fn();
       let release: () => void = () => {};
       const gate = new Promise<void>((resolve) => {
         release = resolve;
@@ -446,7 +446,7 @@ describe("GasFeeSelector", () => {
     });
 
     it("should clear the reported cost when Advanced is opened before the costs arrive", async () => {
-      const onGasFeeCalculated = vi.fn<any>();
+      const onGasFeeCalculated = vi.fn();
       // The tier costs never arrive.
       const pendingQuotes = () => new Promise<never>(() => {});
       renderComponent(
@@ -465,7 +465,7 @@ describe("GasFeeSelector", () => {
     });
 
     it("should report no fee values when Advanced was opened while the costs were loading", async () => {
-      const onFeeQuoteChange = vi.fn<any>();
+      const onFeeQuoteChange = vi.fn();
       let release: () => void = () => {};
       const gate = new Promise<void>((resolve) => {
         release = resolve;
@@ -497,7 +497,7 @@ describe("GasFeeSelector", () => {
     });
 
     it("should report no fee values of the previous costs while new costs load", async () => {
-      const onFeeQuoteChange = vi.fn<any>();
+      const onFeeQuoteChange = vi.fn();
       let release: () => void = () => {};
       const gate = new Promise<void>((resolve) => {
         release = resolve;
@@ -562,7 +562,7 @@ describe("GasFeeSelector", () => {
     });
 
     it("should fetch the costs again when the refresh key changes", async () => {
-      const quotes = vi.fn<any>(getNativeTokenFeeQuote);
+      const quotes = vi.fn(getNativeTokenFeeQuote);
       const store = mockedStore({
         qrlStore: { getNativeTokenFeeQuote: quotes } as any,
       });

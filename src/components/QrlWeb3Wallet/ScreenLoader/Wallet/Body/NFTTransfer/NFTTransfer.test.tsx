@@ -187,19 +187,21 @@ describe("NFTTransfer", () => {
   });
 
   it("should sign NFT transfer with Ledger account", async () => {
-    const mockSignNftTransfer = vi.fn<any>();
+    const mockSignNftTransfer = vi.fn();
     const mockSignAndSerializeTransaction = vi
-      .fn<any>()
+      .fn()
       .mockResolvedValue("0x02f8a00180843b9aca00843b9aca0082520894");
-    const mockAddTransaction = vi.fn<any>().mockResolvedValue(undefined);
-    const mockSafeTransferFrom = vi.fn<any>().mockReturnValue({
+    const mockAddTransaction = vi.fn().mockResolvedValue(undefined);
+    const mockSafeTransferFrom = vi.fn().mockReturnValue({
       encodeABI: () => "0x42842e0e",
     });
-    const MockContract = vi.fn<any>().mockImplementation(() => ({
-      methods: {
-        safeTransferFrom: mockSafeTransferFrom,
-      },
-    }));
+    const MockContract = vi.fn(function () {
+      return {
+        methods: {
+          safeTransferFrom: mockSafeTransferFrom,
+        },
+      };
+    });
 
     renderComponent(
       defaultState,
@@ -220,7 +222,7 @@ describe("NFTTransfer", () => {
             maxPriorityFeePerGas: BigInt(2250000000),
           }),
           signNftTransfer: mockSignNftTransfer,
-          sendRawTransaction: vi.fn<any>().mockResolvedValue(undefined),
+          sendRawTransaction: vi.fn().mockResolvedValue(undefined),
         },
         transactionHistoryStore: {
           addTransaction: mockAddTransaction,
@@ -294,7 +296,7 @@ describe("NFTTransfer", () => {
     };
 
     it("refuses the zero address as the receiver (CIPH-QRLWEXT-29)", async () => {
-      const signNftTransfer = vi.fn<any>();
+      const signNftTransfer = vi.fn();
       renderComponent(defaultState, mockedStore({ qrlStore: { signNftTransfer } }));
 
       await pasteReceiver(`Q${"0".repeat(128)}`);
@@ -346,7 +348,7 @@ describe("NFTTransfer", () => {
     });
 
     it("signs nothing when the fee cannot be displayed (CIPH-QRLWEXT-3)", async () => {
-      const signNftTransfer = vi.fn<any>();
+      const signNftTransfer = vi.fn();
       renderComponent(
         defaultState,
         mockedStore({
@@ -384,7 +386,7 @@ describe("NFTTransfer", () => {
       const quote = { ...MOCKED_FEE_QUOTE, gasLimit: 150000 };
       // The first quote does not arrive; the refreshed one does.
       const getNftTransferFeeQuote = vi
-        .fn<any>()
+        .fn()
         .mockImplementationOnce(() => new Promise(() => {}))
         .mockResolvedValue({ quote, fee: "0.001" });
       renderComponent(
@@ -427,7 +429,7 @@ describe("NFTTransfer", () => {
 
     it("can send again, without changing the receiver, after the fee changed at signing", async () => {
       const signNftTransfer = vi
-        .fn<any>()
+        .fn()
         .mockResolvedValueOnce({
           error: "The network fee changed",
           errorCode: "FEE_CHANGED",
@@ -437,7 +439,7 @@ describe("NFTTransfer", () => {
           rawTransaction: "0xraw",
           error: "",
         });
-      const getNftTransferFeeQuote = vi.fn<any>(async () => ({
+      const getNftTransferFeeQuote = vi.fn(async () => ({
         quote: { ...MOCKED_FEE_QUOTE, gasLimit: 150000 },
         fee: "0.001",
       }));
@@ -476,7 +478,7 @@ describe("NFTTransfer", () => {
     it("asks for a second confirmation of a fee above the bound (CIPH-QRLWEXT-3)", async () => {
       const refusedMaxFee = 9n * 10n ** 18n;
       const signNftTransfer = vi
-        .fn<any>()
+        .fn()
         .mockResolvedValueOnce({
           error: "Transaction could not be signed.",
           errorCode: "FEE_ABOVE_BOUND",
@@ -488,7 +490,7 @@ describe("NFTTransfer", () => {
           error: "",
           chainId: "0x7e7e",
         });
-      const addTransaction = vi.fn<any>().mockResolvedValue(undefined);
+      const addTransaction = vi.fn().mockResolvedValue(undefined);
       renderComponent(
         defaultState,
         mockedStore({
@@ -524,7 +526,7 @@ describe("NFTTransfer", () => {
 
     it("signs a Ledger transfer for the wallet's chain with the displayed gas limit (CIPH-QRLWEXT-1, -3)", async () => {
       const signAndSerializeTransaction = vi
-        .fn<any>()
+        .fn()
         .mockResolvedValue("0x02f8a00180843b9aca00843b9aca0082520894");
       const getChainId = vi.fn(async () => 1);
       renderComponent(
@@ -536,11 +538,13 @@ describe("NFTTransfer", () => {
           } as any,
           qrlStore: {
             qrlInstance: {
-              Contract: vi.fn<any>().mockImplementation(() => ({
-                methods: {
-                  safeTransferFrom: () => ({ encodeABI: () => "0x42842e0e" }),
-                },
-              })),
+              Contract: vi.fn(function () {
+                return {
+                  methods: {
+                    safeTransferFrom: () => ({ encodeABI: () => "0x42842e0e" }),
+                  },
+                };
+              }),
               getTransactionCount: async () => 2,
               // The node says mainnet.
               getChainId,
@@ -551,7 +555,7 @@ describe("NFTTransfer", () => {
               quote: { ...MOCKED_FEE_QUOTE, gasLimit: 120000 },
               fee: "0.00144",
             }),
-            sendRawTransaction: vi.fn<any>().mockResolvedValue(undefined),
+            sendRawTransaction: vi.fn().mockResolvedValue(undefined),
           },
         }),
       );

@@ -5,45 +5,45 @@ import type { LedgerAccount, LedgerDeviceInfo } from "@/services/ledger/ledgerTy
 describe("LedgerStore", () => {
   // Mock functions - using 'any' to avoid complex generic typing issues with Jest mocks
   // Transport mocks
-  const mockConnect = vi.fn<any>();  // Used for both transport and service connect
-  const mockDisconnect = vi.fn<any>();
-  const mockIsConnected = vi.fn<any>();
-  const mockOnDisconnect = vi.fn<any>();
+  const mockConnect = vi.fn();  // Used for both transport and service connect
+  const mockDisconnect = vi.fn();
+  const mockIsConnected = vi.fn();
+  const mockOnDisconnect = vi.fn();
 
   // Service mocks
-  const mockGetAccounts = vi.fn<any>();
-  const mockGetAddress = vi.fn<any>();
-  const mockGetPublicKey = vi.fn<any>();
-  const mockVerifyAddress = vi.fn<any>();
-  const mockSignTransaction = vi.fn<any>();
+  const mockGetAccounts = vi.fn();
+  const mockGetAddress = vi.fn();
+  const mockGetPublicKey = vi.fn();
+  const mockVerifyAddress = vi.fn();
+  const mockSignTransaction = vi.fn();
 
-  const mockServiceIsConnected = vi.fn<any>();
+  const mockServiceIsConnected = vi.fn();
   // The key-to-address check. The fixtures are not real ML-DSA-87 keys: a
   // key belongs to an address here when it is `pk:<address in lower case>`.
   const pk = (address: string) => `pk:${address.toLowerCase()}`;
-  const mockPublicKeyMatchesAddress = vi.fn<any>();
-  const mockCommonCustom = vi.fn<any>();
-  const mockGetActiveBlockChain = vi.fn<any>();
+  const mockPublicKeyMatchesAddress = vi.fn();
+  const mockCommonCustom = vi.fn();
+  const mockGetActiveBlockChain = vi.fn();
 
   // Storage mocks. The Ledger account list is held here as storage holds
   // it: what the store writes is what the next read returns.
   let storedLedgerAccounts: LedgerAccount[] = [];
-  const mockGetLedgerAccounts = vi.fn<any>();
-  const mockSetLedgerAccounts = vi.fn<any>();
-  const mockUpdateLedgerAccounts = vi.fn<any>();
-  const mockAddLedgerAccountToAllAccounts = vi.fn<any>();
-  const mockRemoveLedgerAccountFromAllAccounts = vi.fn<any>();
-  const mockRemoveAccountFromAllGrants = vi.fn<any>();
+  const mockGetLedgerAccounts = vi.fn();
+  const mockSetLedgerAccounts = vi.fn();
+  const mockUpdateLedgerAccounts = vi.fn();
+  const mockAddLedgerAccountToAllAccounts = vi.fn();
+  const mockRemoveLedgerAccountFromAllAccounts = vi.fn();
+  const mockRemoveAccountFromAllGrants = vi.fn();
 
   // FeeMarketEIP1559Transaction mocks
-  const mockSerialize = vi.fn<any>();
-  const mockRaw = vi.fn<any>();
-  const mockGetMessageToSign = vi.fn<any>();
-  const mockFromTxData = vi.fn<any>();
-  const mockFromValuesArray = vi.fn<any>();
+  const mockSerialize = vi.fn();
+  const mockRaw = vi.fn();
+  const mockGetMessageToSign = vi.fn();
+  const mockFromTxData = vi.fn();
+  const mockFromValuesArray = vi.fn();
   // Recovery agrees with whatever `from` the test signs for; the guard's
   // rejection path is covered in signedTransactionGuard.test.ts.
-  const mockRecoverTransaction = vi.fn<any>();
+  const mockRecoverTransaction = vi.fn();
 
   // Store instance will be dynamically imported
   let LedgerStore: typeof import("./ledgerStore").default;

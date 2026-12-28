@@ -22,7 +22,7 @@ describe("ContactForm", () => {
   });
 
   it("should call onCancel when Cancel is clicked", async () => {
-    const onCancel = vi.fn<any>();
+    const onCancel = vi.fn();
     render(<ContactForm onSave={vi.fn()} onCancel={onCancel} />);
 
     await userEvent.click(screen.getByText("Cancel"));
@@ -30,7 +30,7 @@ describe("ContactForm", () => {
   });
 
   it("should call onSave with form data on valid submit", async () => {
-    const onSave = vi.fn<any>();
+    const onSave = vi.fn();
     render(<ContactForm onSave={onSave} onCancel={vi.fn()} />);
 
     const nameInput = screen.getByPlaceholderText("Contact name");
@@ -143,7 +143,7 @@ describe("ContactForm", () => {
   });
 
   it("should allow editing contact without triggering duplicate for own address", async () => {
-    const onSave = vi.fn<any>();
+    const onSave = vi.fn();
     render(
       <ContactForm
         initialContact={{
@@ -177,7 +177,7 @@ describe("ContactForm", () => {
   });
 
   it("should refuse the zero address as a contact (CIPH-QRLWEXT-29)", async () => {
-    const onSave = vi.fn<any>();
+    const onSave = vi.fn();
     const user = userEvent.setup();
     render(<ContactForm onSave={onSave} onCancel={vi.fn()} />);
 

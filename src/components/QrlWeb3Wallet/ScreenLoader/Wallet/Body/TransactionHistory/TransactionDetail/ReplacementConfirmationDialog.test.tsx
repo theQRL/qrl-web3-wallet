@@ -6,7 +6,7 @@ import ReplacementConfirmationDialog from "./ReplacementConfirmationDialog";
 
 vi.mock("@theqrl/web3", () => ({
   utils: {
-    fromPlanck: vi.fn<any>(
+    fromPlanck: vi.fn(
       (value: number | bigint, _unit: string) => String(Number(value) / 1e18),
     ),
   },

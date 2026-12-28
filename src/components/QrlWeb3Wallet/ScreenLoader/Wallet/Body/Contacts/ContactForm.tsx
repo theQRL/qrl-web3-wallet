@@ -31,13 +31,13 @@ const createContactFormSchema = (existingAddresses: string[], t: TFunction) =>
       address: z.string().trim().min(1, "Address is required"),
     })
     .refine((fields) => AddressUtil.isQrlAddress(fields.address), {
-      message: "Address is invalid",
+      error: "Address is invalid",
       path: ["address"],
     })
     // Nobody holds the key of the zero address: a contact for it would only
     // be a way to lose funds.
     .refine((fields) => !AddressUtil.isZeroAddress(fields.address), {
-      message: t('contacts.errorZeroAddress'),
+      error: t('contacts.errorZeroAddress'),
       path: ["address"],
     })
     .refine(
@@ -46,7 +46,7 @@ const createContactFormSchema = (existingAddresses: string[], t: TFunction) =>
           (a) => a.toLowerCase() === fields.address.toLowerCase(),
         ),
       {
-        message: "Contact with this address already exists",
+        error: "Contact with this address already exists",
         path: ["address"],
       },
     );

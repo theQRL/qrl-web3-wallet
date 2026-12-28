@@ -46,7 +46,7 @@ describe("RecipientPicker", () => {
   afterEach(cleanup);
 
   const renderComponent = (
-    onSelect = vi.fn<any>(),
+    onSelect = vi.fn(),
     mockedStoreValues = mockedStore(),
   ) =>
     render(
@@ -264,7 +264,7 @@ describe("RecipientPicker", () => {
   });
 
   it("should call onSelect when an address is clicked", async () => {
-    const onSelect = vi.fn<any>();
+    const onSelect = vi.fn();
     const labels: Record<string, string> = {
       Q0000000000000000000000000000000000000000000000000000000020B714091cF2a62DADda2847803e3f1B9D2D377900000000000000000000000000000000: "Account 1",
       Q0000000000000000000000000000000000000000000000000000000020fB08fF1f1376A14C055E9F56df80563E16722b00000000000000000000000000000000: "Account 2",
@@ -309,7 +309,7 @@ describe("RecipientPicker", () => {
   });
 
   it("should call onSelect when a contact is clicked", async () => {
-    const onSelect = vi.fn<any>();
+    const onSelect = vi.fn();
     renderComponent(
       onSelect,
       mockedStore({
@@ -334,7 +334,7 @@ describe("RecipientPicker", () => {
   });
 
   it("should call onSelect when a recent address is clicked", async () => {
-    const onSelect = vi.fn<any>();
+    const onSelect = vi.fn();
     renderComponent(
       onSelect,
       mockedStore({

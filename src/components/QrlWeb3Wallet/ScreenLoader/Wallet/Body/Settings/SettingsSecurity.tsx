@@ -58,7 +58,7 @@ const createChangePasswordSchema = (t: TFunction) =>
     .refine(
       (fields) => fields.newPassword === fields.confirmNewPassword,
       {
-        message: t("onboarding.password.validationMismatch"),
+        error: t("onboarding.password.validationMismatch"),
         path: ["confirmNewPassword"],
       },
     );

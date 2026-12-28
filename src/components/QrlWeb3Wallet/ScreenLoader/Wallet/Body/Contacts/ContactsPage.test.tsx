@@ -93,7 +93,7 @@ describe("ContactsPage", () => {
   });
 
   it("should call removeContact when delete button is clicked", async () => {
-    const removeContact = vi.fn<any>(() => Promise.resolve());
+    const removeContact = vi.fn(() => Promise.resolve());
     renderComponent(
       mockedStore({
         contactsStore: {
@@ -116,7 +116,7 @@ describe("ContactsPage", () => {
   });
 
   it("should call addContact when saving a new contact", async () => {
-    const addContact = vi.fn<any>(() => Promise.resolve());
+    const addContact = vi.fn(() => Promise.resolve());
     renderComponent(
       mockedStore({
         contactsStore: {
@@ -155,7 +155,7 @@ describe("ContactsPage", () => {
   });
 
   it("should call updateContact when saving an edited contact", async () => {
-    const updateContact = vi.fn<any>(() => Promise.resolve());
+    const updateContact = vi.fn(() => Promise.resolve());
     renderComponent(
       mockedStore({
         contactsStore: {

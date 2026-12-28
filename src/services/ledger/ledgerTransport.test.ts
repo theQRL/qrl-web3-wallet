@@ -3,10 +3,10 @@ import { LEDGER_CONFIG, LEDGER_ERROR_MESSAGES } from "@/constants/ledger";
 import type Transport from "@ledgerhq/hw-transport";
 
 // Mock transport instance
-const mockOn = vi.fn<any>();
-const mockClose = vi.fn<any>();
-const mockSend = vi.fn<any>();
-const mockExchange = vi.fn<any>();
+const mockOn = vi.fn();
+const mockClose = vi.fn();
+const mockSend = vi.fn();
+const mockExchange = vi.fn();
 
 const mockTransportInstance = {
   on: mockOn,
@@ -19,7 +19,7 @@ const mockTransportInstance = {
 vi.mock("@ledgerhq/hw-transport-webhid", () => ({
   __esModule: true,
   default: {
-    create: vi.fn<any>(),
+    create: vi.fn(),
   },
 }));
 
@@ -127,12 +127,12 @@ vi.mock("./ledgerTransport", () => ({
   __esModule: true,
   LedgerTransportService: class MockedLedgerTransportService {},
   ledgerTransport: {
-    isSupported: vi.fn<any>(),
-    isConnected: vi.fn<any>(),
-    connect: vi.fn<any>(),
-    disconnect: vi.fn<any>(),
-    send: vi.fn<any>(),
-    onDisconnect: vi.fn<any>(),
+    isSupported: vi.fn(),
+    isConnected: vi.fn(),
+    connect: vi.fn(),
+    disconnect: vi.fn(),
+    send: vi.fn(),
+    onDisconnect: vi.fn(),
   },
 }));
 
@@ -288,7 +288,7 @@ describe("LedgerTransportService", () => {
       (mockedTransportWebHID.create as any).mockResolvedValue(
         mockTransportInstance
       );
-      const onDisconnect = vi.fn<any>();
+      const onDisconnect = vi.fn();
 
       service.onDisconnect(onDisconnect);
       await service.connect();
@@ -404,7 +404,7 @@ describe("LedgerTransportService", () => {
 
   describe("onDisconnect", () => {
     it("should register callback", () => {
-      const callback = vi.fn<any>();
+      const callback = vi.fn();
 
       service.onDisconnect(callback);
 

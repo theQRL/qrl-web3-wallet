@@ -35,7 +35,7 @@ const createFormSchema = (t: TFunction) =>
         .min(12, t("onboarding.password.validationMinLength")),
     })
     .refine((fields) => fields.password === fields.reEnteredPassword, {
-      message: t("onboarding.password.validationMismatch"),
+      error: t("onboarding.password.validationMismatch"),
       path: ["reEnteredPassword"],
     });
 

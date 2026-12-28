@@ -26,8 +26,8 @@ vi.mock("webextension-polyfill", () => ({
 vi.mock("@/utilities/storageUtil", () => ({
   __esModule: true,
   default: {
-    isLedgerAccount: vi.fn<any>().mockResolvedValue(false),
-    getActiveBlockChain: vi.fn<any>().mockResolvedValue({ chainId: "0x1" }),
+    isLedgerAccount: vi.fn().mockResolvedValue(false),
+    getActiveBlockChain: vi.fn().mockResolvedValue({ chainId: "0x1" }),
   },
 }));
 
@@ -177,7 +177,7 @@ describe("TransactionDetail", () => {
   });
 
   it("should copy value to clipboard on copy button click", async () => {
-    const writeText = vi.fn<any>().mockResolvedValue(undefined);
+    const writeText = vi.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText } });
 
     renderComponent(sampleTransaction);
@@ -319,7 +319,7 @@ describe("TransactionDetail", () => {
     const StorageUtil = (await import("@/utilities/storageUtil")).default;
     (StorageUtil.isLedgerAccount as Mock<any>).mockResolvedValueOnce(true);
 
-    const mockSendRawTransaction = vi.fn<any>();
+    const mockSendRawTransaction = vi.fn();
     const store = mockedStore({
       qrlStore: {
         sendRawTransaction: mockSendRawTransaction,
@@ -345,12 +345,12 @@ describe("TransactionDetail", () => {
   });
 
   it("should not call signAndSendReplacement when seed is empty", async () => {
-    const mockSign = vi.fn<any>().mockResolvedValue({
+    const mockSign = vi.fn().mockResolvedValue({
       transactionHash: undefined,
       rawTransaction: undefined,
       error: "",
     });
-    const mockGetAccountSeed = vi.fn<any>().mockResolvedValue("");
+    const mockGetAccountSeed = vi.fn().mockResolvedValue("");
     const store = mockedStore({
       lockStore: {
         getAccountSeed: mockGetAccountSeed,
@@ -383,8 +383,8 @@ describe("TransactionDetail", () => {
   });
 
   it("should not call sendRawTransaction when signAndSend returns error", async () => {
-    const mockSendRaw = vi.fn<any>();
-    const mockSign = vi.fn<any>().mockResolvedValue({
+    const mockSendRaw = vi.fn();
+    const mockSign = vi.fn().mockResolvedValue({
       transactionHash: undefined,
       rawTransaction: undefined,
       error: "Insufficient funds for gas",
@@ -426,8 +426,8 @@ describe("TransactionDetail", () => {
       .map(([, , updates]) => updates as Record<string, unknown>);
 
   it("should handle successful replacement flow", async () => {
-    const mockUpdateTransaction = vi.fn<any>().mockResolvedValue(undefined);
-    const mockAddTransaction = vi.fn<any>().mockResolvedValue(undefined);
+    const mockUpdateTransaction = vi.fn().mockResolvedValue(undefined);
+    const mockAddTransaction = vi.fn().mockResolvedValue(undefined);
     let mined: (receipt: unknown) => void = () => {};
 
     const store = mockedStore({
@@ -491,8 +491,8 @@ describe("TransactionDetail", () => {
   });
 
   it("never marks a transaction cancelled when the cancel is not accepted (CIPH-QRLWEXT-7)", async () => {
-    const mockUpdateTransaction = vi.fn<any>().mockResolvedValue(undefined);
-    const mockAddTransaction = vi.fn<any>().mockResolvedValue(undefined);
+    const mockUpdateTransaction = vi.fn().mockResolvedValue(undefined);
+    const mockAddTransaction = vi.fn().mockResolvedValue(undefined);
     vi.spyOn(console, "error").mockImplementation(() => {});
     const store = mockedStore({
       qrlStore: {
@@ -542,7 +542,7 @@ describe("TransactionDetail", () => {
   });
 
   it("marks a transaction cancelled only from the cancel's receipt (CIPH-QRLWEXT-7)", async () => {
-    const mockUpdateTransaction = vi.fn<any>().mockResolvedValue(undefined);
+    const mockUpdateTransaction = vi.fn().mockResolvedValue(undefined);
     let mined: (receipt: unknown) => void = () => {};
     const store = mockedStore({
       qrlStore: {
@@ -581,7 +581,7 @@ describe("TransactionDetail", () => {
   });
 
   it("records a speed-up that was not accepted on both entries (CIPH-QRLWEXT-7)", async () => {
-    const mockUpdateTransaction = vi.fn<any>().mockResolvedValue(undefined);
+    const mockUpdateTransaction = vi.fn().mockResolvedValue(undefined);
     vi.spyOn(console, "error").mockImplementation(() => {});
     const store = mockedStore({
       qrlStore: {
@@ -628,7 +628,7 @@ describe("TransactionDetail", () => {
       maxPriorityFeePerGas: 110_000_000_000n,
     };
     const getReplacementFeeQuote = vi.fn(async () => quote);
-    const mockSign = vi.fn<any>().mockResolvedValue({
+    const mockSign = vi.fn().mockResolvedValue({
       transactionHash: "0xnewtx123",
       rawTransaction: "0xraw123",
       error: "",
@@ -664,7 +664,7 @@ describe("TransactionDetail", () => {
   });
 
   it("signs nothing while the replacement fee could not be estimated (CIPH-QRLWEXT-30)", async () => {
-    const mockSign = vi.fn<any>();
+    const mockSign = vi.fn();
     const store = mockedStore({
       qrlStore: {
         getReplacementFeeQuote: async () => {
@@ -695,10 +695,10 @@ describe("TransactionDetail", () => {
       maxPriorityFeePerGas: 2_000_000_000n,
     };
     const getReplacementFeeQuote = vi
-      .fn<any>()
+      .fn()
       .mockRejectedValueOnce(new Error("RPC request failed"))
       .mockResolvedValue(quote);
-    const mockSign = vi.fn<any>().mockResolvedValue({
+    const mockSign = vi.fn().mockResolvedValue({
       transactionHash: "0xnew",
       error: "",
     });
@@ -914,7 +914,7 @@ describe("TransactionDetail", () => {
   });
 
   it("should keep the call data, value, gas limit and new fees in the replacement entry", async () => {
-    const mockAddTransaction = vi.fn<any>().mockResolvedValue(undefined);
+    const mockAddTransaction = vi.fn().mockResolvedValue(undefined);
     const tokenTransfer: TransactionHistoryEntry = {
       ...pendingTransaction,
       isQrc20Token: true,
@@ -935,7 +935,7 @@ describe("TransactionDetail", () => {
         sendRawTransaction: () => new Promise(() => {}),
       },
       transactionHistoryStore: {
-        updateTransaction: vi.fn<any>().mockResolvedValue(undefined),
+        updateTransaction: vi.fn().mockResolvedValue(undefined),
         addTransaction: mockAddTransaction,
       },
     });
