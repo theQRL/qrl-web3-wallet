@@ -34,7 +34,7 @@ describe("DAppConnected", () => {
 
     expect(
       screen.getByText(
-        "The following accounts are connected, and can interact with this website.",
+        "The following accounts are connected and can interact with this website.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("Q00000")).toBeInTheDocument();

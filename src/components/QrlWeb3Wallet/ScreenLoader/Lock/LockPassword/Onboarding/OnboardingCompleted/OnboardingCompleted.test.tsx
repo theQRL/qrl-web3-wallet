@@ -36,11 +36,11 @@ describe("OnboardingCompleted", () => {
     renderComponent();
 
     expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent(
-      "That's All",
+      "All done",
     );
     expect(
       screen.getByText(
-        "The QRL Web3 Wallet is now ready for use. You can open it from the browser extensions.",
+        "The QRL Web3 Wallet is ready to use. Open it from your browser's extensions menu.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByTestId("onboarding-completed")).toBeInTheDocument();

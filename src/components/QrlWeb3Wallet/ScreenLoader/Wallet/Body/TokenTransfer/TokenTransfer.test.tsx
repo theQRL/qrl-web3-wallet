@@ -259,7 +259,7 @@ describe("TokenTransfer", () => {
       await userEvent.type(amountField, "-2.5");
     });
     expect(
-      screen.getByText("Amount should be more than 0"),
+      screen.getByText("Amount must be more than 0"),
     ).toBeInTheDocument();
   });
 
@@ -1024,7 +1024,7 @@ describe("TokenTransfer", () => {
     await waitFor(
       () => {
         expect(
-          screen.getByText("Insufficient QRL for gas fee"),
+          screen.getByText("Insufficient QRL for the gas fee"),
         ).toBeInTheDocument();
       },
       { timeout: 5000 },

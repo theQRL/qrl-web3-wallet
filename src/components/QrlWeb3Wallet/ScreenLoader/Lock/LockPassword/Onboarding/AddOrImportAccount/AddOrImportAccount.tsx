@@ -1,4 +1,7 @@
-import { importRecoveryText } from "@/functions/importRecoveryText";
+import {
+  importRecoveryText,
+  isHexSeedText,
+} from "@/functions/importRecoveryText";
 import { Button } from "@/components/UI/Button";
 import {
   Card,
@@ -91,6 +94,8 @@ const AddOrImportAccount = observer(
       Web3BaseWalletAccount | undefined
     >();
     const [confirming, setConfirming] = useState(false);
+    // Whether the account was entered as a hex seed, not as recovery words.
+    const [enteredHexSeed, setEnteredHexSeed] = useState(false);
 
     const form = useForm<z.infer<typeof FormSchema>>({
       resolver: zodResolver(FormSchema),
@@ -280,6 +285,7 @@ const AddOrImportAccount = observer(
                       disabled={creating}
                       onClick={() => {
                         form.reset();
+                        setEnteredHexSeed(false);
                         setPendingAccount(undefined);
                         setOpen(true);
                       }}
@@ -287,20 +293,26 @@ const AddOrImportAccount = observer(
                       <Download className="mr-2 h-4 w-4" />
                       {t("onboarding.account.importButton")}
                     </Button>
-                    <DialogContent className="max-h-[90vh] w-80 overflow-y-auto rounded-md">
+                    <DialogContent className="max-h-[90vh] w-80 max-w-[calc(100vw-2rem)] grid-cols-1 overflow-y-auto rounded-md">
                       <DialogHeader className="text-left">
                         <DialogTitle>{t("onboarding.account.importDialogTitle")}</DialogTitle>
                       </DialogHeader>
                       {pendingAccount ? (
                         <>
                           <DialogDescription>
-                            {t("importAccount.confirmDescription")}
+                            {t(
+                              enteredHexSeed
+                                ? "importAccount.confirmDescriptionHexSeed"
+                                : "importAccount.confirmDescription",
+                            )}
                           </DialogDescription>
                           <FullAddress
                             address={pendingAccount.address}
                             className="font-mono text-xs"
                           />
-                          <DialogFooter className="flex flex-row gap-2">
+                          {/* Stacked, the confirming button first: side by
+                              side the two labels do not fit the dialog. */}
+                          <DialogFooter className="flex-col-reverse gap-2 sm:flex-col-reverse sm:space-x-0">
                             <Button
                               className="w-full"
                               type="button"
@@ -336,6 +348,12 @@ const AddOrImportAccount = observer(
                               <Input
                                 {...field}
                                 onChange={(event) => {
+                                  // The field shows the words either way; remember
+                                  // what was entered, so the confirmation
+                                  // names it.
+                                  setEnteredHexSeed(
+                                    isHexSeedText(event.target.value),
+                                  );
                                   field.onChange(importRecoveryText(event.target.value));
                                 }}
                                 aria-label={field.name}

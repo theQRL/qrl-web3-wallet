@@ -51,7 +51,7 @@ describe("SwitchQrlChainContent", () => {
 
     expect(screen.getByText("Switch chain")).toBeInTheDocument();
     expect(
-      screen.getByText("Here is a request to switch the current blockchain."),
+      screen.getByText("This is a request to switch the wallet's active blockchain."),
     ).toBeInTheDocument();
     expect(
       screen.getByText("Mocked Switch Qrl Chain Info"),

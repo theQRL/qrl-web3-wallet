@@ -72,7 +72,7 @@ describe("WatchAssetContent", () => {
     expect(screen.getByText("Mocked Chain Badge")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Here is a request to add a QRC-20 token to the wallet.",
+        "This is a request to add a QRC-20 token to the wallet.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("Mocked Watch Asset Info")).toBeInTheDocument();

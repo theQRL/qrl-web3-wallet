@@ -64,7 +64,7 @@ describe("AddQrlChainContent", () => {
     expect(screen.getByText("Add new chain")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Here is a request to add the following blockchain to the wallet.",
+        "This is a request to add the following blockchain to the wallet.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("Mocked Add Qrl Chain Info")).toBeInTheDocument();

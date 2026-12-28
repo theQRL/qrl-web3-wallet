@@ -60,7 +60,7 @@ describe("HexSeedListing", () => {
       "101",
     ];
 
-    expect(screen.getByText("Hex Seed")).toBeInTheDocument();
+    expect(screen.getByText("Hex seed")).toBeInTheDocument();
     expectedHexSeedSegments.forEach((segment) => {
       expect(screen.getByText(segment)).toBeInTheDocument();
     });

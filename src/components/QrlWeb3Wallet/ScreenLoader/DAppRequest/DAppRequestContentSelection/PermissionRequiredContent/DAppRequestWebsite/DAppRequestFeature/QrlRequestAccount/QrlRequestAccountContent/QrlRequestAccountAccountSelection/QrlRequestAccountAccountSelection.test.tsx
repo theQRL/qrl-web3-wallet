@@ -49,7 +49,7 @@ describe("QrlRequestAccountAccountSelection", () => {
 
     expect(
       screen.getByText(
-        "Select the accounts you want this site to connect with",
+        "Select the accounts you want to connect to this site",
       ),
     ).toBeInTheDocument();
     const checkBox = screen.getByRole("checkbox", {
