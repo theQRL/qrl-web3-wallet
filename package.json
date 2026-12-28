@@ -31,7 +31,7 @@
     "@types/semver": "7.8.0",
     "@types/uuid": "10.0.0",
     "@types/w3c-web-hid": "1.0.7",
-    "@types/webextension-polyfill": "0.10.7",
+    "@types/webextension-polyfill": "0.12.6",
     "@vitejs/plugin-react-swc": "4.3.3",
     "@vitest/coverage-v8": "5.1.2",
     "autoprefixer": "10.7.1",
