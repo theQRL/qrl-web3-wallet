@@ -1,3 +1,9 @@
+## [1.1.3](https://github.com/theQRL/qrl-web3-wallet/compare/v1.1.2...v1.1.3) (2026-12-28)
+
+### Bug Fixes
+
+* update webextension-polyfill types and narrow untyped messages ([#89](https://github.com/theQRL/qrl-web3-wallet/issues/89)) ([13092a5](https://github.com/theQRL/qrl-web3-wallet/commit/13092a5cd0d5a5d4e1994ae82e013f09749f7cc8)), closes [#57](https://github.com/theQRL/qrl-web3-wallet/issues/57) [#58](https://github.com/theQRL/qrl-web3-wallet/issues/58) [#87](https://github.com/theQRL/qrl-web3-wallet/issues/87)
+
 ## [1.1.2](https://github.com/theQRL/qrl-web3-wallet/compare/v1.1.1...v1.1.2) (2026-12-27)
 
 ### Bug Fixes
