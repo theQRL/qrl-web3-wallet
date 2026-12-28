@@ -7,6 +7,9 @@ import { getMnemonicFromHexSeed } from "@/functions/getMnemonicFromHexSeed";
 import { EXTENSION_MESSAGES } from "../constants/streamConstants";
 import browser from "webextension-polyfill";
 
+const isMessageObject = (message: unknown): message is MessageType =>
+  typeof message === "object" && message !== null;
+
 type MessageType = {
   name?: string;
   // A dApp approval/rejection response uses this `action` field as its
@@ -877,9 +880,12 @@ class LockManager {
   }
 
   static async lockManagerListener(
-    message: MessageType,
+    received: unknown,
     sender?: browser.Runtime.MessageSender,
   ) {
+    // A message is whatever the sender put on the channel. Anything that is
+    // not an object has no name and matches none of the messages below.
+    const message: MessageType = isMessageObject(received) ? received : {};
     // Only an extension page (popup, options, side panel, tab) of this
     // extension is answered. Content scripts are part of the same extension
     // but run with `sender.url === <page-url>`; the only legitimate callers

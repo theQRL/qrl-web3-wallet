@@ -3,7 +3,7 @@ import { JsonRpcEngine } from "@theqrl/qrl-wallet-provider/json-rpc-engine";
 import { createEngineStream } from "@theqrl/qrl-wallet-provider/json-rpc-middleware-stream";
 import { ExtensionPortStream } from "extension-port-stream";
 import { pipeline } from "readable-stream";
-import browser from "webextension-polyfill";
+import browser, { type Runtime } from "webextension-polyfill";
 import {
   EXTENSION_MESSAGES,
   QRL_POST_MESSAGE_STREAM,
@@ -30,6 +30,29 @@ import { isExtensionPageSender } from "./utils/senderUtils";
 import { setupMultiplex } from "./utils/streamUtils";
 import { asDuplexStream } from "./utils/streamTypeUtils";
 
+// A request from a wallet page to raise a transaction notification. The
+// fields are the page's own and are only used as notification text.
+type TxNotificationMessage = {
+  name?: unknown;
+  data?: {
+    status?: unknown;
+    amount?: unknown;
+    tokenSymbol?: unknown;
+    txHash?: unknown;
+  };
+};
+
+const asTxNotificationMessage = (
+  message: unknown,
+): TxNotificationMessage | undefined =>
+  typeof message === "object" && message !== null ? message : undefined;
+
+// Text or a number as text; anything else is left out of the notification.
+const notificationText = (value: unknown): string | undefined =>
+  typeof value === "string" || typeof value === "number"
+    ? String(value)
+    : undefined;
+
 const prepareListeners = () => {
   // Listening to storage for displaying the badge in the extension.
   browser.storage.onChanged.addListener(async () => {
@@ -47,7 +70,9 @@ const prepareListeners = () => {
   // Listening for transaction notification requests from the popup.
   // IMPORTANT: Must NOT be async — returning a Promise from onMessage claims the
   // message channel and prevents lockManagerListener from responding.
-  browser.runtime.onMessage.addListener((message, sender) => {
+  browser.runtime.onMessage.addListener(
+    (received: unknown, sender: Runtime.MessageSender) => {
+    const message = asTxNotificationMessage(received);
     if (message?.name !== LOCK_MANAGER_MESSAGES.SEND_TX_NOTIFICATION) {
       return;
     }
@@ -61,7 +86,10 @@ const prepareListeners = () => {
       if (!settings.notificationsEnabled && settings.notificationsEnabled !== undefined) {
         return;
       }
-      const { status, amount, tokenSymbol, txHash } = message.data ?? {};
+      const { status } = message.data ?? {};
+      const amount = notificationText(message.data?.amount);
+      const tokenSymbol = notificationText(message.data?.tokenSymbol);
+      const txHash = notificationText(message.data?.txHash);
       const isConfirmed = status === "confirmed";
       const title = isConfirmed ? "Transaction Confirmed" : "Transaction Failed";
       const body =

@@ -22,6 +22,14 @@ import browser from "webextension-polyfill";
 
 const PORT_RECONNECT_DELAY = 1000;
 
+// What the service worker answers to IS_LOCKED. The polyfill's types give a
+// message's reply as `unknown`; this names the reply the lock manager sends.
+type LockStateReply = { isLocked: boolean; hasPasswordSet: boolean };
+const requestLockState = () =>
+  browser.runtime.sendMessage<unknown, LockStateReply>({
+    name: LOCK_MANAGER_MESSAGES.IS_LOCKED,
+  });
+
 // Storage keys written by automated background traffic: a storage change
 // limited to these keys must not trigger readLockState() (which pings the
 // SW and can run the RESTORE_DECRYPTED_KEYS path), or the periodic price
@@ -210,9 +218,7 @@ class LockStore {
     for (let i = 0; i < 10; i++) {
       try {
         const { isLocked, hasPasswordSet } =
-          await browser.runtime.sendMessage({
-            name: LOCK_MANAGER_MESSAGES.IS_LOCKED,
-          });
+          await requestLockState();
         runInAction(() => {
           this.isLocked = isLocked;
           this.hasPasswordSet = hasPasswordSet;
@@ -473,9 +479,7 @@ class LockStore {
 
   async readLockState() {
     try {
-      let { isLocked, hasPasswordSet } = await browser.runtime.sendMessage({
-        name: LOCK_MANAGER_MESSAGES.IS_LOCKED,
-      });
+      let { isLocked, hasPasswordSet } = await requestLockState();
 
       // If the SW lost its in-memory keys (e.g. Chrome restarted it) but we
       // still have a cached copy from the last successful unlock, re-send them
@@ -500,9 +504,7 @@ class LockStore {
               data: this.cachedKeys,
             });
             if (wasTaken(offer)) {
-              const recheck = await browser.runtime.sendMessage({
-                name: LOCK_MANAGER_MESSAGES.IS_LOCKED,
-              });
+              const recheck = await requestLockState();
               isLocked = recheck.isLocked;
               hasPasswordSet = recheck.hasPasswordSet;
             } else {
@@ -539,9 +541,7 @@ class LockStore {
       if (!isCleanupReport(error)) throw error;
       console.error("QrlWeb3Wallet: lock", error);
     }
-    const { isLocked } = await browser.runtime.sendMessage({
-      name: LOCK_MANAGER_MESSAGES.IS_LOCKED,
-    });
+    const { isLocked } = await requestLockState();
     runInAction(() => {
       this.isLocked = isLocked;
     });
@@ -658,9 +658,7 @@ class LockStore {
 
     // Verify the SW now considers us unlocked.
     try {
-      const { isLocked } = await browser.runtime.sendMessage({
-        name: LOCK_MANAGER_MESSAGES.IS_LOCKED,
-      });
+      const { isLocked } = await requestLockState();
       runInAction(() => {
         this.isLocked = isLocked;
       });
