@@ -1,3 +1,9 @@
+## [1.1.5](https://github.com/theQRL/qrl-web3-wallet/compare/v1.1.4...v1.1.5) (2026-12-28)
+
+### Bug Fixes
+
+* show the real version in About and clear a CodeQL false positive ([#92](https://github.com/theQRL/qrl-web3-wallet/issues/92)) ([c504fd8](https://github.com/theQRL/qrl-web3-wallet/commit/c504fd8d40dfb3d390a4490caaf75855f767d7a5))
+
 ## [1.1.4](https://github.com/theQRL/qrl-web3-wallet/compare/v1.1.3...v1.1.4) (2026-12-28)
 
 ### Bug Fixes
