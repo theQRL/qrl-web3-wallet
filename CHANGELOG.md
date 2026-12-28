@@ -1,3 +1,10 @@
+## [1.1.4](https://github.com/theQRL/qrl-web3-wallet/compare/v1.1.3...v1.1.4) (2026-12-28)
+
+### Bug Fixes
+
+* build the extension in production mode ([#90](https://github.com/theQRL/qrl-web3-wallet/issues/90)) ([dce7aee](https://github.com/theQRL/qrl-web3-wallet/commit/dce7aeedf14f9856b692e607a4fa9961722077bd))
+* import confirmation layout and hex seed wording ([#91](https://github.com/theQRL/qrl-web3-wallet/issues/91)) ([ed0cb73](https://github.com/theQRL/qrl-web3-wallet/commit/ed0cb73a43e977968db69eb9098d9003c72554c4))
+
 ## [1.1.3](https://github.com/theQRL/qrl-web3-wallet/compare/v1.1.2...v1.1.3) (2026-12-28)
 
 ### Bug Fixes
