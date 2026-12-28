@@ -866,7 +866,7 @@ describe("ImportLedger", () => {
       });
 
       await waitFor(() => {
-        expect(screen.getByText("Failed to load accounts from device")).toBeInTheDocument();
+        expect(screen.getByText("Failed to load accounts from the device")).toBeInTheDocument();
       });
     });
   });

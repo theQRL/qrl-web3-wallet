@@ -59,10 +59,10 @@ describe("ImportAccount", () => {
         screen.getByRole("textbox", { name: "mnemonicPhrases" }),
       ).toBeInTheDocument();
       expect(screen.getByRole("paragraph")).toHaveTextContent(
-        "Paste the mnemonic phrases",
+        "Paste the recovery words or hex seed",
       );
       expect(
-        screen.getByPlaceholderText("Mnemonic Phrases"),
+        screen.getByPlaceholderText("Recovery words or hex seed"),
       ).toBeInTheDocument();
       expect(
         screen.getByRole("button", { name: "Import account" }),
@@ -339,6 +339,38 @@ describe("ImportAccount", () => {
       expect(encryptAccount).toHaveBeenCalledTimes(1);
       expect(encryptAccount).toHaveBeenCalledWith(derived);
       expect(setActiveAccount).toHaveBeenCalledWith(derived.address);
+    });
+
+    it("names recovery words in the confirmation when words were pasted", async () => {
+      renderWithStores();
+      await pasteMnemonic();
+      await userEvent.click(
+        screen.getByRole("button", { name: "Import account" }),
+      );
+
+      expect(
+        await screen.findByText(/^These recovery words give the account below/),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/hex seed/)).not.toBeInTheDocument();
+    });
+
+    it("names the hex seed in the confirmation when a hex seed was pasted", async () => {
+      renderWithStores();
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("textbox", { name: "mnemonicPhrases" }));
+      await user.paste("0x010000" + "cc".repeat(48));
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "Import account" }),
+        ).toBeEnabled(),
+      );
+      await user.click(screen.getByRole("button", { name: "Import account" }));
+
+      expect(
+        await screen.findByText(/^This hex seed gives the account below/),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/recovery words/)).not.toBeInTheDocument();
+      expect(shownAddress()).toBeVisible();
     });
 
     it("goes back to the phrases without storing anything", async () => {

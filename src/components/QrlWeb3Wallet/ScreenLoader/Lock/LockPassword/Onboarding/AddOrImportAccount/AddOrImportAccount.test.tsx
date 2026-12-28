@@ -57,7 +57,7 @@ describe("AddOrImportAccount", () => {
     );
 
     expect(
-      screen.getByRole("heading", { level: 3, name: "Add/Import account" }),
+      screen.getByRole("heading", { level: 3, name: "Add or import an account" }),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
@@ -162,6 +162,9 @@ describe("AddOrImportAccount", () => {
       name: "Import this account",
     });
     expect(screen.getByRole("dialog")).toHaveTextContent("MockedAddress");
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "These recovery words give the account below.",
+    );
     expect(mockedAddAnAccountToWallet).not.toHaveBeenCalled();
     await user.click(confirmButton);
     expect(mockedAddAnAccountToWallet).toHaveBeenCalledTimes(1);
@@ -169,6 +172,28 @@ describe("AddOrImportAccount", () => {
       address: "MockedAddress",
       seed: "MockedSeed",
     });
+  });
+
+  it("should name the hex seed, not recovery words, when a hex seed was pasted", async () => {
+    const user = userEvent.setup();
+    renderComponent(
+      mockedStore({ qrlStore: { activeAccount: { accountAddress: "" } } }),
+      { selectStep: vi.fn(), addAnAccountToWallet: vi.fn(async () => {}) },
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Import an existing account" }),
+    );
+    await user.click(screen.getByRole("textbox", { name: "mnemonicPhrases" }));
+    await user.paste("0x010000" + "cc".repeat(48));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Import" })).toBeEnabled(),
+    );
+    await user.click(screen.getByRole("button", { name: "Import" }));
+
+    await screen.findByRole("button", { name: "Import this account" });
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("This hex seed gives the account below.");
+    expect(dialog).not.toHaveTextContent("recovery words");
   });
 
   it("should go back to the mnemonic phrases without importing when the address is not the expected one", async () => {

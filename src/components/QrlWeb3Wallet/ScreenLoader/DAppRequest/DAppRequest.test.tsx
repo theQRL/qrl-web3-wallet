@@ -30,14 +30,14 @@ describe("DAppRequest", () => {
     renderComponent();
 
     expect(screen.getByText("Mocked ChainBadge")).toBeInTheDocument();
-    expect(screen.getByText("Your permission required")).toBeInTheDocument();
+    expect(screen.getByText("Your permission is required")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Here is a request coming in. Go through the details and decide if it needs to be allowed.",
+        "A site has sent a request. Review the details and decide whether to allow it.",
       ),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Do you trust and want to allow this?"),
+      screen.getByText("Do you trust this request and want to allow it?"),
     ).toBeInTheDocument();
     const noButton = screen.getByRole("button", { name: "No" });
     const yesButton = screen.getByRole("button", { name: "Yes" });

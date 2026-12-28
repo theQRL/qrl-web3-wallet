@@ -63,7 +63,7 @@
   "onboarding.account.createButton": "Crear una cuenta nueva",
   "onboarding.account.importButton": "Importar una cuenta existente",
   "onboarding.account.importDialogTitle": "Importar cuenta",
-  "onboarding.account.importPlaceholder": "Frases Mnemónicas",
+  "onboarding.account.importPlaceholder": "Frases mnemónicas o semilla hexadecimal",
   "onboarding.account.importDescription": "Ingresa tus frases mnemónicas o tu semilla hexadecimal",
   "onboarding.account.importCancel": "Cancelar",
   "onboarding.account.importSubmit": "Importar",
@@ -431,6 +431,7 @@
   "importAccount.button": "Importar cuenta",
   "importAccount.confirmTitle": "Compruebe la dirección de la cuenta",
   "importAccount.confirmDescription": "Estas frases mnemónicas dan la cuenta de abajo. Una sola palabra incorrecta da una cuenta distinta. Impórtela solo si esta es la dirección que espera.",
+  "importAccount.confirmDescriptionHexSeed": "Esta semilla hexadecimal da la cuenta de abajo. Un solo carácter incorrecto da una cuenta distinta. Impórtela solo si esta es la dirección que espera.",
   "importAccount.confirmButton": "Importar esta cuenta",
   "importAccount.confirmBack": "Volver",
 

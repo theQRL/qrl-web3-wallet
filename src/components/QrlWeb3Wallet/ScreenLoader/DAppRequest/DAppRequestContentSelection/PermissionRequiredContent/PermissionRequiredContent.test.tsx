@@ -51,17 +51,17 @@ describe("PermissionRequiredContent", () => {
     renderComponent();
 
     expect(screen.getByText("Mocked Chain Badge")).toBeInTheDocument();
-    expect(screen.getByText("Your permission required")).toBeInTheDocument();
+    expect(screen.getByText("Your permission is required")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Here is a request coming in. Go through the details and decide if it needs to be allowed.",
+        "A site has sent a request. Review the details and decide whether to allow it.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("Mocked DApp Request Website")).toBeInTheDocument();
     expect(
-      screen.getByText("Do you trust and want to allow this?"),
+      screen.getByText("Do you trust this request and want to allow it?"),
     ).toBeInTheDocument();
-    expect(screen.queryByText("Transaction running")).not.toBeInTheDocument();
+    expect(screen.queryByText("Transaction in progress")).not.toBeInTheDocument();
     const noButton = screen.getByRole("button", { name: "No" });
     expect(noButton).toBeInTheDocument();
     expect(noButton).toBeEnabled();
@@ -112,7 +112,7 @@ describe("PermissionRequiredContent", () => {
       }),
     );
 
-    expect(screen.getByText("Transaction running")).toBeInTheDocument();
+    expect(screen.getByText("Transaction in progress")).toBeInTheDocument();
     expect(
       screen.getByText("Please wait. This may take a while."),
     ).toBeInTheDocument();

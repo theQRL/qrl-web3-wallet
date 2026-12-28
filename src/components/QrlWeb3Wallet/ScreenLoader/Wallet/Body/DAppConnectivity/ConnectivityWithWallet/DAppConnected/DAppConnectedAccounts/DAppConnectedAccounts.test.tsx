@@ -36,7 +36,7 @@ describe("DAppConnectedAccounts", () => {
 
     expect(
       screen.getByText(
-        "The following accounts are connected, and can interact with this website.",
+        "The following accounts are connected and can interact with this website.",
       ),
     ).toBeInTheDocument();
     const editButton = screen.getByRole("button", { name: "Edit" });

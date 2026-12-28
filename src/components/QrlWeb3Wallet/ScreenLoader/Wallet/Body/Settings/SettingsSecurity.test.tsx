@@ -259,7 +259,7 @@ describe("SettingsSecurity", () => {
 
       await waitFor(() => {
         expect(changePassword).toHaveBeenCalledWith("wrongpass123", "newpass12345");
-        expect(screen.getByText("Current password is incorrect")).toBeInTheDocument();
+        expect(screen.getByText("The current password is incorrect")).toBeInTheDocument();
       });
     });
 

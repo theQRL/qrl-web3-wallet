@@ -57,7 +57,7 @@ describe("ReplacementConfirmationDialog", () => {
 
     expect(screen.getByText("Speed Up Transaction")).toBeInTheDocument();
     expect(
-      screen.getByText(/re-submit your transaction with a higher gas fee/),
+      screen.getByText(/resubmits your transaction with a higher gas fee/),
     ).toBeInTheDocument();
   });
 
@@ -79,7 +79,7 @@ describe("ReplacementConfirmationDialog", () => {
     // Title and button both say "Cancel Transaction" — verify at least 2 exist
     expect(screen.getAllByText("Cancel Transaction").length).toBeGreaterThanOrEqual(2);
     expect(
-      screen.getByText(/self-send transaction.*same nonce/),
+      screen.getByText(/0 QRL to your own address.*same nonce/),
     ).toBeInTheDocument();
   });
 

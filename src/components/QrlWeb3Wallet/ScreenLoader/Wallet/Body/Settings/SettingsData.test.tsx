@@ -111,7 +111,7 @@ describe("SettingsData", () => {
       await openAndSubmit({ getAccountSeedWithPassword: async () => "" });
 
       expect(await screen.findByRole("alert")).toHaveTextContent(
-        "Current password is incorrect",
+        "The current password is incorrect",
       );
       expect(screen.getByRole("dialog")).toBeInTheDocument();
     });

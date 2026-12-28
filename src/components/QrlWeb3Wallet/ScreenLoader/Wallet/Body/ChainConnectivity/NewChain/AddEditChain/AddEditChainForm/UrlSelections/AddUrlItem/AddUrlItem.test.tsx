@@ -29,7 +29,7 @@ describe("AddUrlItem", () => {
     renderComponent();
 
     expect(
-      screen.getByText("You may add URLs, and select one as the default URL."),
+      screen.getByText("You can add URLs and select one as the default."),
     ).toBeInTheDocument();
     const addUrlButton = screen.getByRole("button", {
       name: "Add URL",

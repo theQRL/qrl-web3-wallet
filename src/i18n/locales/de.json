@@ -63,7 +63,7 @@
   "onboarding.account.createButton": "Neues Konto erstellen",
   "onboarding.account.importButton": "Bestehendes Konto importieren",
   "onboarding.account.importDialogTitle": "Konto importieren",
-  "onboarding.account.importPlaceholder": "Mnemonische Phrasen",
+  "onboarding.account.importPlaceholder": "Mnemonische Phrasen oder Hex-Seed",
   "onboarding.account.importDescription": "Gib deine mnemonischen Phrasen oder deinen Hex-Seed ein",
   "onboarding.account.importCancel": "Abbrechen",
   "onboarding.account.importSubmit": "Importieren",
@@ -431,6 +431,7 @@
   "importAccount.button": "Konto importieren",
   "importAccount.confirmTitle": "Kontoadresse prüfen",
   "importAccount.confirmDescription": "Diese Mnemonic-Phrasen ergeben das unten stehende Konto. Ein einziges falsches Wort ergibt ein anderes Konto. Importieren Sie es nur, wenn dies die erwartete Adresse ist.",
+  "importAccount.confirmDescriptionHexSeed": "Dieser Hex-Seed ergibt das unten stehende Konto. Ein einziges falsches Zeichen ergibt ein anderes Konto. Importieren Sie es nur, wenn dies die erwartete Adresse ist.",
   "importAccount.confirmButton": "Dieses Konto importieren",
   "importAccount.confirmBack": "Zurück",
 

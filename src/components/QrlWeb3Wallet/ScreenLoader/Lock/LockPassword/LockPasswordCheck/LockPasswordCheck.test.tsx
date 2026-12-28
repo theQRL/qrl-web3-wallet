@@ -50,7 +50,7 @@ describe("LockPasswordCheck", () => {
     await userEvent.click(unlockButton);
     await waitFor(() => {
       expect(
-        screen.getByText("The entered password is incorrect"),
+        screen.getByText("The password you entered is incorrect"),
       ).toBeInTheDocument();
     });
     await userEvent.type(passwordField, "{backspace}".repeat("pass".length));
@@ -169,7 +169,7 @@ describe("LockPasswordCheck", () => {
       );
 
       await waitFor(() => {
-        expect(screen.getByText("The entered password is incorrect")).toBeInTheDocument();
+        expect(screen.getByText("The password you entered is incorrect")).toBeInTheDocument();
       });
       expect(fetchAccounts).not.toHaveBeenCalled();
     });

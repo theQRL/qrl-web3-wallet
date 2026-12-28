@@ -50,7 +50,7 @@ describe("AccountCreateImport", () => {
       "Add accounts",
     );
     expect(screen.getByRole("paragraph")).toHaveTextContent(
-      "Create a new account or import an existing account.",
+      "Create a new account or import an existing one.",
     );
     const createNewButton = screen.getByRole("button", {
       name: "Create a new account",
@@ -99,7 +99,7 @@ describe("AccountCreateImport", () => {
       "Add accounts",
     );
     expect(screen.getByRole("paragraph")).toHaveTextContent(
-      "Create a new account or import an existing account.",
+      "Create a new account or import an existing one.",
     );
     const sendQuantaButton = screen.getByRole("button", {
       name: "Send Quanta",

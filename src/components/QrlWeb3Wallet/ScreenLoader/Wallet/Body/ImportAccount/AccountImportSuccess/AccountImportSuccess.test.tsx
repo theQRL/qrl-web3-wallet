@@ -61,7 +61,7 @@ describe("AccountImportSuccess", () => {
       screen.getByText("Q 00000 00000 00000 00000 00000 00000 00000 00000 00000 00000 00000 020fb 08Ff1 f1376 a14C0 55E9F 56dF8 0563E 16722 b0000 00000 00000 00000 00000 00000 000"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Your account is successfully imported."),
+      screen.getByText("Your account was imported successfully."),
     ).toBeInTheDocument();
   });
 

@@ -39,7 +39,7 @@ describe("QrlSignTypedDataV4", () => {
 
     expect(screen.getByText("Signature Request")).toBeInTheDocument();
     expect(
-      screen.getByText("Review and sign the below message data"),
+      screen.getByText("Review and sign the message below"),
     ).toBeInTheDocument();
     expect(
       screen.getByText("Mocked Qrl Sign Typed Data V4 Content"),
@@ -60,7 +60,7 @@ describe("QrlSignTypedDataV4", () => {
 
     expect(screen.getByText("Signature Request")).toBeInTheDocument();
     expect(
-      screen.getByText("Review and sign the below message data"),
+      screen.getByText("Review and sign the message below"),
     ).toBeInTheDocument();
     expect(screen.getByText("Mocked Personal Sign")).toBeInTheDocument();
     expect(

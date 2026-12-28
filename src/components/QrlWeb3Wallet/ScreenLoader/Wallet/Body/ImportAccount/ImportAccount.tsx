@@ -1,4 +1,7 @@
-import { importRecoveryText } from "@/functions/importRecoveryText";
+import {
+  importRecoveryText,
+  isHexSeedText,
+} from "@/functions/importRecoveryText";
 import {
   WalletFileDialog,
   WalletImportError,
@@ -69,6 +72,8 @@ const ImportAccount = observer(() => {
   const [pendingAccount, setPendingAccount] =
     useState<Web3BaseWalletAccount>();
   const [saving, setSaving] = useState(false);
+  // Whether the account was entered as a hex seed, not as recovery words.
+  const [enteredHexSeed, setEnteredHexSeed] = useState(false);
   const { lockStore, qrlStore } = useStore();
   const { encryptAccount } = lockStore;
   const { qrlInstance, setActiveAccount } = qrlStore;
@@ -180,7 +185,11 @@ const ImportAccount = observer(() => {
               <CardHeader>
                 <CardTitle>{t('importAccount.confirmTitle')}</CardTitle>
                 <CardDescription>
-                  {t('importAccount.confirmDescription')}
+                  {t(
+                    enteredHexSeed
+                      ? "importAccount.confirmDescriptionHexSeed"
+                      : "importAccount.confirmDescription",
+                  )}
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -246,7 +255,13 @@ const ImportAccount = observer(() => {
                           <Input
                             {...field}
                             onChange={(event) => {
-                              field.onChange(importRecoveryText(event.target.value));
+                              // The field shows the words either way; remember
+                                  // what was entered, so the confirmation
+                                  // names it.
+                                  setEnteredHexSeed(
+                                    isHexSeedText(event.target.value),
+                                  );
+                                  field.onChange(importRecoveryText(event.target.value));
                             }}
                             aria-label={field.name}
                             autoComplete="off"
@@ -254,7 +269,7 @@ const ImportAccount = observer(() => {
                             autoCapitalize="off"
                             spellCheck={false}
                             disabled={isSubmitting}
-                            placeholder={t('mnemonic.phrases')}
+                            placeholder={t('onboarding.account.importPlaceholder')}
                           />
                         </FormControl>
                         <FormDescription>

@@ -32,7 +32,7 @@ describe("StartAccountCreation", () => {
     );
     expect(
       screen.getByText(
-        "You can add a new account to this wallet. After creating the account, ensure you keep the account recovery phrases safe.",
+        "You can add a new account to this wallet. After creating it, keep its recovery words safe.",
       ),
     ).toBeInTheDocument();
     const createAccountButton = screen.getByRole("button", {

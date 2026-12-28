@@ -68,7 +68,7 @@ describe("NFTCollectionItem", () => {
 
     expect(screen.getByTestId("path")).toHaveTextContent("/");
     const dialog = await screen.findByRole("dialog");
-    expect(dialog).toHaveTextContent("Remove 'Live' collection from the wallet?");
+    expect(dialog).toHaveTextContent("Remove the collection 'Live' from the wallet?");
 
     await userEvent.click(screen.getByRole("button", { name: "Yes" }));
     await waitFor(() => {

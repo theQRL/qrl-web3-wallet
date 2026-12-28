@@ -35,7 +35,7 @@ describe("QrlRequestAccount", () => {
       }),
     );
 
-    expect(screen.getByText("Connect with Wallet")).toBeInTheDocument();
+    expect(screen.getByText("Connect to Wallet")).toBeInTheDocument();
     const checkBox = screen.getByRole("checkbox", {
       name: "accountsCheckbox",
     });
@@ -44,7 +44,7 @@ describe("QrlRequestAccount", () => {
     );
     expect(
       screen.getByText(
-        "There are token approval scams out there. Ensure you only connect your wallet with the websites you trust.",
+        "Token approval scams exist. Only connect your wallet to websites you trust.",
       ),
     ).toBeInTheDocument();
     expect(checkBox).toBeInTheDocument();

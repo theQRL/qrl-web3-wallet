@@ -67,7 +67,7 @@ describe("CreateAccount", () => {
         "Create a new account",
       );
       expect(screen.getByRole("paragraph")).toHaveTextContent(
-        "You can add a new account to this wallet. After creating the account, ensure you keep the account recovery phrases safe.",
+        "You can add a new account to this wallet. After creating it, keep its recovery words safe.",
       );
       expect(
         screen.getByRole("button", { name: "Create account" }),
@@ -355,13 +355,13 @@ describe("CreateAccount", () => {
     expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent(
       "Account created",
     );
-    expect(screen.getByText("Account public address:")).toBeInTheDocument();
+    expect(screen.getByText("Public address of the account:")).toBeInTheDocument();
     expect(
       screen.getByText("Q 00000 00000 00000 00000 00000 00000 00000 00000 00000 00000 00000 02050 46E6A 6E159 Ed6aC EdE46 A36Ca D6D44 9C80A 10000 00000 00000 00000 00000 00000 000"),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "You can share this account public address with anyone. Others need it to interact with you.",
+        "You can share this public address with anyone. Others need it to interact with your account.",
       ),
     ).toBeInTheDocument();
     const accountCopyButton = screen.getByRole("button", { name: "Copy" });
