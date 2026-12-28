@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // ── Plain object stores (hoisting-safe) ────────────────────────────
 const localStore: Record<string, any> = {};
@@ -75,6 +75,16 @@ const MOCK_KEYS: DecryptedKeyType[] = [
 describe("LockStore – readLockState timestamp check", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.spyOn(document, "addEventListener");
+  });
+
+  afterEach(() => {
+    for (const [type, listener, options] of vi.mocked(document.addEventListener).mock.calls) {
+      document.removeEventListener(type, listener, options);
+    }
+    vi.restoreAllMocks();
+    Reflect.deleteProperty(document, "visibilityState");
+    mockSendMessage.mockReset();
     clearStore(localStore);
     mockOnChangedListeners.length = 0;
   });
@@ -103,21 +113,7 @@ describe("LockStore – readLockState timestamp check", () => {
     return store;
   }
 
-  // Runs first in this file, deliberately: registerActivityPing() adds
-  // document-level event listeners that this test file has no way to
-  // remove again (LockStore exposes no teardown), so every LockStore
-  // created anywhere in this file keeps listening for the rest of the run.
-  // Placed first, before any other describe block creates a store, so the
-  // very first dispatched event here is answered by exactly one listener.
-  // Every later dispatch in this block still only produces one call: any
-  // still-listening store from an earlier test in this block already
-  // consumed its one free ping and is now inside its own 30s throttle
-  // window (real time, since these tests do not use fake timers), so it
-  // stays silent. Stores created by the *other* describe blocks below
-  // never dispatch a DOM event at all, so they never interfere either.
   describe("registerActivityPing", () => {
-    // First in the file on purpose: a store on a wallet of an earlier build
-    // never pings, so it cannot answer an event of the tests below either.
     it("sends no ping from the screen of a wallet stored by an earlier build", async () => {
       localStore["KEYSTORES"] = JSON.stringify([{ address: "Qab" }]);
       localStore["ACCOUNTS"] = { ALL_ACCOUNTS: ["Qab"] };
@@ -161,9 +157,6 @@ describe("LockStore – readLockState timestamp check", () => {
         );
         expect(activityCalls).toHaveLength(0);
       }
-      // This store sent no ping, so its throttle is still open. Close it:
-      // its listeners stay on the document for the tests that follow.
-      (store as any).lastActivityPingAt = Date.now();
     });
 
     it("should send a USER_ACTIVITY ping on keydown and wheel", async () => {
@@ -196,8 +189,6 @@ describe("LockStore – readLockState timestamp check", () => {
 
       document.dispatchEvent(new Event("visibilitychange"));
       await Promise.resolve();
-      // Back to the document's own value for the tests that follow.
-      Reflect.deleteProperty(document, "visibilityState");
 
       const activityCalls = mockSendMessage.mock.calls.filter(
         (call: any) => call[0]?.name === "LOCK_MANAGER_USER_ACTIVITY",
@@ -613,6 +604,10 @@ describe("LockStore – readLockState timestamp check", () => {
       postMessage() {}
       terminate() {}
     }
+    afterEach(() => {
+      WorkerDouble.last = undefined;
+    });
+
     const activityPings = () =>
       mockSendMessage.mock.calls.filter(
         (call: any) => call[0]?.name === "LOCK_MANAGER_USER_ACTIVITY",
@@ -666,7 +661,6 @@ describe("LockStore – readLockState timestamp check", () => {
       const store = await createLockStore();
       const read = [{ address: "Q01" }];
       localStore["KEYSTORES"] = JSON.stringify(read);
-      WorkerDouble.last = undefined;
       vi.stubGlobal("Worker", WorkerDouble);
       try {
         mockSendMessage.mockClear();
@@ -680,7 +674,7 @@ describe("LockStore – readLockState timestamp check", () => {
 
         const changing = store.changePassword("old", "new");
         await vi.waitFor(() => { expect(WorkerDouble.last).toBeDefined(); });
-        (WorkerDouble.last as WorkerDouble | undefined)?.onmessage?.({
+        WorkerDouble.last?.onmessage?.({
           data: { success: true, newKeystores: [{ address: "Q01", v: 2 }], newKeys: MOCK_KEYS },
         });
 
@@ -695,7 +689,6 @@ describe("LockStore – readLockState timestamp check", () => {
         ).not.toContain("SET_DECRYPTED_KEYS");
       } finally {
         mockSendMessage.mockImplementation(() => Promise.resolve({} as any));
-        WorkerDouble.last = undefined;
         vi.unstubAllGlobals();
       }
     });

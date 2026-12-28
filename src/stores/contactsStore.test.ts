@@ -174,4 +174,54 @@ describe("ContactsStore", () => {
 
     expect(store.contacts).toHaveLength(1);
   });
+
+  // CIPH-QRLWEXT-28: a second wallet window holds its own copy of the list.
+  describe("two wallet windows", () => {
+    const address = (byte: string) => `Q${byte.repeat(64)}`;
+    const alice = { name: "Alice", address: address("a1") };
+    const bob = { name: "Bob", address: address("b2") };
+    const carol = { name: "Carol", address: address("c3") };
+
+    it("keeps a contact the other window added since this one loaded", async () => {
+      const other = new ContactsStore();
+      await store.loadContacts();
+      await other.loadContacts();
+
+      await other.addContact(alice);
+      await store.addContact(bob);
+
+      expect(await StorageUtil.getContacts()).toEqual([alice, bob]);
+      expect(store.contacts).toEqual([alice, bob]);
+    });
+
+    it("keeps both contacts when the two windows add at the same moment", async () => {
+      const other = new ContactsStore();
+
+      await Promise.all([store.addContact(alice), other.addContact(bob)]);
+
+      expect(await StorageUtil.getContacts()).toHaveLength(2);
+    });
+
+    it("does not bring back a contact the other window removed", async () => {
+      await StorageUtil.setContacts([alice, bob]);
+      const other = new ContactsStore();
+      await store.loadContacts();
+      await other.loadContacts();
+
+      await other.removeContact(alice.address);
+      await store.addContact(carol);
+
+      expect(await StorageUtil.getContacts()).toEqual([bob, carol]);
+    });
+
+    it("does not add an address the other window already saved", async () => {
+      const other = new ContactsStore();
+      await store.loadContacts();
+
+      await other.addContact(alice);
+      await store.addContact({ name: "Alice again", address: alice.address });
+
+      expect(await StorageUtil.getContacts()).toEqual([alice]);
+    });
+  });
 });

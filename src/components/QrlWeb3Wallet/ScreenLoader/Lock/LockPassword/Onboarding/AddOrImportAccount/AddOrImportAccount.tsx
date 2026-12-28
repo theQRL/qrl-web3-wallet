@@ -1,3 +1,4 @@
+import { importRecoveryText } from "@/functions/importRecoveryText";
 import { Button } from "@/components/UI/Button";
 import {
   Card,
@@ -286,7 +287,7 @@ const AddOrImportAccount = observer(
                       <Download className="mr-2 h-4 w-4" />
                       {t("onboarding.account.importButton")}
                     </Button>
-                    <DialogContent className="w-80 rounded-md">
+                    <DialogContent className="max-h-[90vh] w-80 overflow-y-auto rounded-md">
                       <DialogHeader className="text-left">
                         <DialogTitle>{t("onboarding.account.importDialogTitle")}</DialogTitle>
                       </DialogHeader>
@@ -334,6 +335,9 @@ const AddOrImportAccount = observer(
                             <FormControl>
                               <Input
                                 {...field}
+                                onChange={(event) => {
+                                  field.onChange(importRecoveryText(event.target.value));
+                                }}
                                 aria-label={field.name}
                                 autoComplete="off"
                                 autoCorrect="off"

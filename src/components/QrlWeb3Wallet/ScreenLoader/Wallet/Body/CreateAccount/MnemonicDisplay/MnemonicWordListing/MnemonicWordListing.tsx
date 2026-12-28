@@ -1,6 +1,6 @@
 const groupWords = (mnemonic: string) => {
   const words = mnemonic
-    .split(" ")
+    .split(/\s+/)
     .filter((word) => !!word)
     .map((word, index) => `${index + 1}. ${word}`);
   const groupedWords: string[][] = [];
@@ -34,7 +34,7 @@ const MnemonicWordListing = ({ mnemonic = "" }: MnemonicWordListingProps) => {
               {groupedWords.map((word) => (
                 <div
                   key={word}
-                  className="transition-transform hover:scale-110 hover:font-bold"
+                  className="min-w-0 [overflow-wrap:anywhere] hover:font-bold"
                 >
                   {word}
                 </div>

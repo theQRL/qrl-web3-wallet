@@ -1,3 +1,4 @@
+import { importRecoveryText } from "@/functions/importRecoveryText";
 import {
   WalletFileDialog,
   WalletImportError,
@@ -244,6 +245,9 @@ const ImportAccount = observer(() => {
                         <FormControl>
                           <Input
                             {...field}
+                            onChange={(event) => {
+                              field.onChange(importRecoveryText(event.target.value));
+                            }}
                             aria-label={field.name}
                             autoComplete="off"
                             autoCorrect="off"

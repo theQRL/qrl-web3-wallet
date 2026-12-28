@@ -1056,6 +1056,19 @@ describe("TokenTransfer", () => {
       await user.type(screen.getByRole("spinbutton", { name: "amount" }), amount);
     };
 
+    it.each([ACCOUNT, `  ${ACCOUNT}  `])("quotes the trimmed QRC-20 recipient for %s", async (input) => {
+      const getQrc20TokenGas = vi.fn<(from: string, to: string) => Promise<string>>().mockResolvedValue("0.001");
+      renderComponentWithState(tokenState, mockedStore({ qrlStore: { getQrc20TokenGas } }));
+
+      await pasteReceiver(input, "2");
+      await waitFor(() => {
+        expect(getQrc20TokenGas).toHaveBeenCalled();
+      });
+      for (const args of getQrc20TokenGas.mock.calls) {
+        expect(args[1]).toBe(ACCOUNT);
+      }
+    });
+
     it("refuses the zero address as the receiver (CIPH-QRLWEXT-29)", async () => {
       const signNativeToken = vi.fn(async () => successSignResult);
       renderComponent(mockedStore({ qrlStore: { signNativeToken } }));

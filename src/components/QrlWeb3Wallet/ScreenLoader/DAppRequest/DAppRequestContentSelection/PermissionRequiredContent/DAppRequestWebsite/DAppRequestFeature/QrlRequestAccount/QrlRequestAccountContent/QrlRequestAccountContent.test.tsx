@@ -1,3 +1,4 @@
+import DAppRequestStore from "@/stores/dAppRequestStore";
 import { mockedStore } from "@/__mocks__/mockedStore";
 import { StoreProvider } from "@/stores/store";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -74,6 +75,42 @@ describe("QrlRequestAccountContent", () => {
   });
 
   const chain = { chainId: "0x1", chainName: "Test" } as any;
+
+  it("preselects only the requesting frame's accounts and chains", async () => {
+    const other = { ...chain, chainId: "0x2" };
+    const grants = new Map([
+      ["https://frame.example", { accounts: ["QA"], blockchains: [chain] }],
+      ["https://tab.example", { accounts: ["QB"], blockchains: [other] }],
+    ]);
+    vi.spyOn(StorageUtil, "getAllBlockChains").mockResolvedValue([chain, other]);
+    vi.spyOn(StorageUtil, "getAllAccounts").mockResolvedValue(["QA", "QB"]);
+    vi.spyOn(StorageUtil, "getDAppsConnectedAccountsData")
+      .mockImplementation(async (origin = "") => {
+        const grant = grants.get(origin);
+        return grant && { ...grant, urlOrigin: origin, permissions: [] };
+      });
+    // Exercise the real origin lookup without starting the store's browser listeners.
+    const request = Object.create(DAppRequestStore.prototype) as DAppRequestStore;
+    request.dAppRequestData = {
+      requestData: { senderData: { url: "https://frame.example/connect" } },
+    } as DAppRequestStore["dAppRequestData"];
+    renderComponent(mockedStore({
+      dAppRequestStore: {
+        currentTabData: {
+          urlOrigin: "https://tab.example",
+          connectedAccounts: ["QB"],
+          connectedBlockchains: [other],
+        },
+        getRequestingOriginGrants: () => request.getRequestingOriginGrants(),
+      },
+    }));
+
+    await waitFor(() => {
+      expect(lastProps.accounts.selectedAccounts).toEqual(["QA"]);
+    });
+    await userEvent.click(screen.getByRole("tab", { name: "Blockchains" }));
+    expect(lastProps.blockchains.selectedBlockchains).toEqual([chain]);
+  });
 
   it("should stop loading and preselect nothing when the site's grants cannot be read", async () => {
     vi.spyOn(StorageUtil, "getAllBlockChains").mockResolvedValue([chain]);

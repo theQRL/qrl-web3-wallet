@@ -64,7 +64,7 @@
   "onboarding.account.importButton": "Bestehendes Konto importieren",
   "onboarding.account.importDialogTitle": "Konto importieren",
   "onboarding.account.importPlaceholder": "Mnemonische Phrasen",
-  "onboarding.account.importDescription": "Gib deine mnemonischen Phrasen ein",
+  "onboarding.account.importDescription": "Gib deine mnemonischen Phrasen oder deinen Hex-Seed ein",
   "onboarding.account.importCancel": "Abbrechen",
   "onboarding.account.importSubmit": "Importieren",
   "onboarding.account.importError": "Das Konto konnte nicht aus deinen mnemonischen Phrasen importiert werden",
@@ -424,7 +424,7 @@
   "mnemonic.phrases": "Mnemonische Phrasen",
 
   "importAccount.title": "Bestehendes Konto importieren",
-  "importAccount.pasteMnemonic": "Mnemonische Phrasen einfügen",
+  "importAccount.pasteMnemonic": "Mnemonische Phrasen oder Hex-Seed einfügen",
   "importAccount.importFailed": "Das Konto konnte nicht aus den mnemonischen Phrasen importiert werden",
   "importAccount.readError": "Beim Lesen der mnemonischen Phrasen ist ein Fehler aufgetreten.",
   "importAccount.importing": "Konto wird importiert",

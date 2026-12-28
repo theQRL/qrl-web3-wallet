@@ -64,7 +64,7 @@
   "onboarding.account.importButton": "Import an existing account",
   "onboarding.account.importDialogTitle": "Import account",
   "onboarding.account.importPlaceholder": "Mnemonic Phrases",
-  "onboarding.account.importDescription": "Enter your mnemonic phrases",
+  "onboarding.account.importDescription": "Enter your mnemonic phrases or hex seed",
   "onboarding.account.importCancel": "Cancel",
   "onboarding.account.importSubmit": "Import",
   "onboarding.account.importError": "Account could not be imported from your mnemonic phrases",
@@ -424,7 +424,7 @@
   "mnemonic.phrases": "Mnemonic Phrases",
 
   "importAccount.title": "Import an existing account",
-  "importAccount.pasteMnemonic": "Paste the mnemonic phrases",
+  "importAccount.pasteMnemonic": "Paste the mnemonic phrases or hex seed",
   "importAccount.importFailed": "Account could not be imported from the mnemonic phrases",
   "importAccount.readError": "There was an error while reading the mnemonic phrases.",
   "importAccount.importing": "Importing account",

@@ -38,47 +38,52 @@ class AccountLabelsStore {
     accounts: AccountLike[],
     isLedgerAccountFn: (address: string) => boolean,
   ) {
-    const stored = await StorageUtil.getAccountLabels();
-    let changed = false;
-
-    const usedAccountNums = new Set<number>();
-    const usedLedgerNums = new Set<number>();
-    for (const label of Object.values(stored)) {
-      const accountMatch = label.match(/^Account (\d+)$/);
-      if (accountMatch) usedAccountNums.add(Number(accountMatch[1]));
-      const ledgerMatch = label.match(/^Ledger (\d+)$/);
-      if (ledgerMatch) usedLedgerNums.add(Number(ledgerMatch[1]));
-    }
-
-    const nextAvailable = (used: Set<number>) => {
-      let n = 1;
-      while (used.has(n)) n++;
-      used.add(n);
-      return n;
-    };
-
-    for (const a of accounts) {
-      if (!stored[a.accountAddress]) {
-        const isLedger = isLedgerAccountFn(a.accountAddress);
-        const num = nextAvailable(isLedger ? usedLedgerNums : usedAccountNums);
-        stored[a.accountAddress] = isLedger
-          ? `Ledger ${num}`
-          : `Account ${num}`;
-        changed = true;
+    // Read, fill in and written under the lock of the labels record, so a
+    // label saved by another wallet window in between is kept.
+    // CIPH-QRLWEXT-28.
+    const labels = await StorageUtil.updateAccountLabels((stored) => {
+      const usedAccountNums = new Set<number>();
+      const usedLedgerNums = new Set<number>();
+      for (const label of Object.values(stored)) {
+        const accountMatch = label.match(/^Account (\d+)$/);
+        if (accountMatch) usedAccountNums.add(Number(accountMatch[1]));
+        const ledgerMatch = label.match(/^Ledger (\d+)$/);
+        if (ledgerMatch) usedLedgerNums.add(Number(ledgerMatch[1]));
       }
-    }
 
-    if (changed) {
-      await StorageUtil.setAccountLabels(stored);
-    }
+      const nextAvailable = (used: Set<number>) => {
+        let n = 1;
+        while (used.has(n)) n++;
+        used.add(n);
+        return n;
+      };
+
+      const labelled = { ...stored };
+      let changed = false;
+      for (const a of accounts) {
+        if (!labelled[a.accountAddress]) {
+          const isLedger = isLedgerAccountFn(a.accountAddress);
+          const num = nextAvailable(
+            isLedger ? usedLedgerNums : usedAccountNums,
+          );
+          labelled[a.accountAddress] = isLedger
+            ? `Ledger ${num}`
+            : `Account ${num}`;
+          changed = true;
+        }
+      }
+      return changed ? labelled : stored;
+    });
     runInAction(() => {
-      this.labels = stored;
+      this.labels = labels;
     });
   }
 
   async setLabel(address: string, label: string) {
-    const updated = { ...this.labels, [address]: label };
-    await StorageUtil.setAccountLabels(updated);
+    const updated = await StorageUtil.updateAccountLabels((labels) => ({
+      ...labels,
+      [address]: label,
+    }));
     runInAction(() => {
       this.labels = updated;
     });
