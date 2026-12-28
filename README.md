@@ -80,11 +80,11 @@ Building from source produces the same `Extension/` folder that's published on t
 ```sh
 git clone https://github.com/theQRL/qrl-web3-wallet.git
 cd qrl-web3-wallet
-npm install
+npm ci
 npm run build
 ```
 
-The build is written to the `Extension/` folder. Load it in Chrome via `chrome://extensions` → **Developer mode** → **Load unpacked**, and select the `Extension/` folder.
+Vite 8 bundles the popup and background service worker as ES modules. It builds each content script as a standalone classic script for its Chrome execution world. The build is written to the `Extension/` folder. Load it in Chrome via `chrome://extensions` → **Developer mode** → **Load unpacked**, and select the `Extension/` folder.
 
 ### Development with watch mode
 

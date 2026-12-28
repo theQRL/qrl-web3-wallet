@@ -7,10 +7,10 @@ const {
   mockClearTransactionHistory,
   mockUpdateTransactionHistoryEntry,
 } = vi.hoisted(() => ({
-  mockGetTransactionHistory: vi.fn<any>().mockResolvedValue([]),
-  mockSetTransactionHistoryEntry: vi.fn<any>().mockResolvedValue(undefined),
-  mockClearTransactionHistory: vi.fn<any>().mockResolvedValue(undefined),
-  mockUpdateTransactionHistoryEntry: vi.fn<any>().mockResolvedValue(undefined),
+  mockGetTransactionHistory: vi.fn().mockResolvedValue([]),
+  mockSetTransactionHistoryEntry: vi.fn().mockResolvedValue(undefined),
+  mockClearTransactionHistory: vi.fn().mockResolvedValue(undefined),
+  mockUpdateTransactionHistoryEntry: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("@/utilities/storageUtil", () => ({
@@ -212,7 +212,7 @@ describe("TransactionHistoryStore", () => {
     });
 
     const mockQrlInstance = {
-      getTransactionReceipt: vi.fn<any>().mockResolvedValue({
+      getTransactionReceipt: vi.fn().mockResolvedValue({
         status: BigInt(1),
         blockNumber: BigInt(200),
         gasUsed: BigInt(21000),
@@ -256,7 +256,7 @@ describe("TransactionHistoryStore", () => {
     });
 
     const mockQrlInstance = {
-      getTransactionReceipt: vi.fn<any>().mockResolvedValue({
+      getTransactionReceipt: vi.fn().mockResolvedValue({
         status: BigInt(0),
         blockNumber: BigInt(200),
         gasUsed: BigInt(21000),
@@ -295,7 +295,7 @@ describe("TransactionHistoryStore", () => {
     });
 
     const mockQrlInstance = {
-      getTransactionReceipt: vi.fn<any>().mockResolvedValue(undefined),
+      getTransactionReceipt: vi.fn().mockResolvedValue(undefined),
     };
 
     const store = new TransactionHistoryStore();
@@ -316,7 +316,7 @@ describe("TransactionHistoryStore", () => {
     const confirmedEntry = makeSampleEntry({ pendingStatus: "confirmed" });
 
     const mockQrlInstance = {
-      getTransactionReceipt: vi.fn<any>(),
+      getTransactionReceipt: vi.fn(),
     };
 
     const store = new TransactionHistoryStore();
@@ -338,7 +338,7 @@ describe("TransactionHistoryStore", () => {
     });
 
     const mockQrlInstance = {
-      getTransactionReceipt: vi.fn<any>().mockRejectedValue(new Error("Network error")),
+      getTransactionReceipt: vi.fn().mockRejectedValue(new Error("Network error")),
     };
 
     const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -362,7 +362,7 @@ describe("TransactionHistoryStore", () => {
 
   it("should stop previous polling when startPolling is called again", () => {
     const mockQrlInstance = {
-      getTransactionReceipt: vi.fn<any>(),
+      getTransactionReceipt: vi.fn(),
     };
 
     const store = new TransactionHistoryStore();
@@ -386,7 +386,7 @@ describe("TransactionHistoryStore", () => {
     mockGetTransactionHistory.mockResolvedValue([pendingEntry]);
 
     const mockQrlInstance = {
-      getTransactionReceipt: vi.fn<any>().mockResolvedValue(undefined),
+      getTransactionReceipt: vi.fn().mockResolvedValue(undefined),
     };
 
     const store = new TransactionHistoryStore();
@@ -406,7 +406,7 @@ describe("TransactionHistoryStore", () => {
     mockGetTransactionHistory.mockResolvedValue([confirmedEntry]);
 
     const mockQrlInstance = {
-      getTransactionReceipt: vi.fn<any>(),
+      getTransactionReceipt: vi.fn(),
     };
 
     const store = new TransactionHistoryStore();

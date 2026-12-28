@@ -38,7 +38,7 @@ describe("NFTGallery", () => {
   it("should render collection name as title", async () => {
     renderComponent({
       qrlStore: {
-        getOwnedNftTokenIds: vi.fn<any>().mockResolvedValue([]),
+        getOwnedNftTokenIds: vi.fn().mockResolvedValue([]),
       },
     });
 
@@ -48,7 +48,7 @@ describe("NFTGallery", () => {
   it("should show empty state when no tokens owned", async () => {
     renderComponent({
       qrlStore: {
-        getOwnedNftTokenIds: vi.fn<any>().mockResolvedValue([]),
+        getOwnedNftTokenIds: vi.fn().mockResolvedValue([]),
       },
     });
 
@@ -76,7 +76,7 @@ describe("NFTGallery", () => {
   it("should have a back button", async () => {
     renderComponent({
       qrlStore: {
-        getOwnedNftTokenIds: vi.fn<any>().mockResolvedValue([]),
+        getOwnedNftTokenIds: vi.fn().mockResolvedValue([]),
       },
     });
 

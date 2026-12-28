@@ -42,16 +42,16 @@ type AddUrlItemProps = {
 };
 
 const UrlSchema = z.object({
-  url: z.string().min(1, "URL is required").url("Invalid URL"),
+  url: z.string().min(1, "URL is required").pipe(z.url("Invalid URL")),
 });
 
 const RpcUrlSchema = z.object({
   url: z
     .string()
     .min(1, "URL is required")
-    .url("Invalid URL")
+    .pipe(z.url("Invalid URL"))
     .refine((url) => parseAcceptableUrl(url) !== undefined, {
-      message: "RPC URL must use HTTPS (HTTP only for localhost)",
+      error: "RPC URL must use HTTPS (HTTP only for localhost)",
     }),
 });
 

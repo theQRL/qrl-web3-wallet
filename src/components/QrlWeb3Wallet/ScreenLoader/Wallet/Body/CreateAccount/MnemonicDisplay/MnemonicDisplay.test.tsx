@@ -1,3 +1,4 @@
+import StringUtil from "@/utilities/stringUtil";
 import { mockedStore } from "@/__mocks__/mockedStore";
 import { StoreProvider } from "@/stores/store";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -11,13 +12,16 @@ import MnemonicDisplay from "./MnemonicDisplay";
 describe("MnemonicDisplay", () => {
   afterEach(cleanup);
 
+  const fixtureAddress = StringUtil.getDisplayAddress(
+    "Q0000000000000000000000000000000000000000000000000000000020fb08ff1f1376a14c055e9f56df80563e16722b00000000000000000000000000000000",
+  );
   const mockedOnMnemonicNoted = vi.fn();
   const renderComponent = (
     mockedStoreValues = mockedStore(),
     mockedProps: ComponentProps<typeof MnemonicDisplay> = {
       onMnemonicNoted: mockedOnMnemonicNoted,
       account: {
-        address: "Q0000000000000000000000000000000000000000000000000000000020fB08fF1f1376A14C055E9F56df80563E16722b00000000000000000000000000000000",
+        address: fixtureAddress,
         seed: "0x7819dc0205e6a5c286796886ce16e637b99e1838701cc6988c5886ddc890a7f328771d9197fd17f36faa759d9b8c4c42",
         sign: (data: string | Record<string, unknown>) => ({
           messageHash: data.toString(),
@@ -56,6 +60,10 @@ describe("MnemonicDisplay", () => {
       "Keep your recovery words private. Write them down offline or download an encrypted wallet file.",
     );
     expect(screen.getByRole("paragraph")).not.toHaveTextContent("...");
+    expect(fixtureAddress).toHaveLength(129);
+    expect(screen.getByText((_, node) =>
+      node?.tagName === "SPAN" && node.textContent === fixtureAddress,
+    )).toBeInTheDocument();
     const downloadButton = screen.getByRole("button", { name: "Download encrypted wallet" });
     expect(downloadButton).toBeInTheDocument();
     expect(downloadButton).toBeEnabled();

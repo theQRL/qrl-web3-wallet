@@ -64,7 +64,7 @@
   "onboarding.account.importButton": "Importar una cuenta existente",
   "onboarding.account.importDialogTitle": "Importar cuenta",
   "onboarding.account.importPlaceholder": "Frases Mnemónicas",
-  "onboarding.account.importDescription": "Ingresa tus frases mnemónicas",
+  "onboarding.account.importDescription": "Ingresa tus frases mnemónicas o tu semilla hexadecimal",
   "onboarding.account.importCancel": "Cancelar",
   "onboarding.account.importSubmit": "Importar",
   "onboarding.account.importError": "No se pudo importar la cuenta desde tus frases mnemónicas",
@@ -424,7 +424,7 @@
   "mnemonic.phrases": "Frases Mnemónicas",
 
   "importAccount.title": "Importar una cuenta existente",
-  "importAccount.pasteMnemonic": "Pega las frases mnemónicas",
+  "importAccount.pasteMnemonic": "Pega las frases mnemónicas o la semilla hexadecimal",
   "importAccount.importFailed": "No se pudo importar la cuenta desde las frases mnemónicas",
   "importAccount.readError": "Hubo un error al leer las frases mnemónicas.",
   "importAccount.importing": "Importando cuenta",

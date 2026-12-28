@@ -698,25 +698,25 @@ export const checkWalletSwitchQrlChainParams = async (paramObject: {
 
 const WatchAssetParamsSchema = z.object({
   type: z
-    .string({ message: "Asset type should be QRC20." })
+    .string({ error: "Asset type should be QRC20." })
     .refine((type) => type.toLowerCase() === "qrc20", {
-      message: "Asset type should be QRC20.",
+      error: "Asset type should be QRC20.",
     }),
   options: z.object(
     {
       address: z
-        .string({ message: "Invalid address: not a string." })
+        .string({ error: "Invalid address: not a string." })
         .refine((address) => AddressUtil.isQrlAddress(address), {
-          message: "Invalid address: not a QRL address.",
+          error: "Invalid address: not a QRL address.",
         })
         .transform((address) => AddressUtil.toChecksumQrlAddress(address)),
       symbol: z
-        .string({ message: "Invalid symbol: not a string." })
-        .min(1, { message: "Must specify address, symbol, and decimals." })
+        .string({ error: "Invalid symbol: not a string." })
+        .min(1, { error: "Must specify address, symbol, and decimals." })
         .superRefine((symbol, context) => {
           if (symbol.length > 11) {
             context.addIssue({
-              code: z.ZodIssueCode.custom,
+              code: "custom",
               message: `Invalid symbol '${symbol}': longer than 11 characters.`,
             });
           }
@@ -725,30 +725,30 @@ const WatchAssetParamsSchema = z.object({
       // the sites that send one, and stored as the number it stands for.
       decimals: z
         .union([z.number(), z.string().regex(/^\d{1,3}$/)], {
-          message: "Invalid decimals: not a whole number.",
+          error: "Invalid decimals: not a whole number.",
         })
         .transform((decimals) => Number(decimals))
         .superRefine((decimals, context) => {
           if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) {
             context.addIssue({
-              code: z.ZodIssueCode.custom,
+              code: "custom",
               message: `Invalid decimals '${decimals}': must be a whole number, 0 <= decimals <= 36.`,
             });
           }
         }),
       image: z
-        .string({ message: "Invalid image: not a string." })
+        .string({ error: "Invalid image: not a string." })
         .nullish()
         // The image is requested from the extension origin every time the
         // token is listed: only a public https: URL, an ipfs: reference or
         // a data:image URL is accepted. CIPH-QRLWEXT-18.
         .refine((image) => !image || isSafeImageUrl(image), {
-          message:
+          error:
             "Invalid image: expected an https: URL to a public host, an ipfs: URL or a data:image URL.",
         })
         .transform((image) => image ?? ""),
     },
-    { message: "Must specify address, symbol, and decimals." },
+    { error: "Must specify address, symbol, and decimals." },
   ),
 });
 

@@ -27,12 +27,12 @@ const {
   mockSetTransactionValues,
   mockClearTransactionValues,
 } = vi.hoisted(() => ({
-  mockGetTransactionValues: vi.fn<any>().mockResolvedValue({
+  mockGetTransactionValues: vi.fn().mockResolvedValue({
     receiverAddress: "",
     amount: 0,
   }),
-  mockSetTransactionValues: vi.fn<any>().mockResolvedValue(undefined),
-  mockClearTransactionValues: vi.fn<any>().mockResolvedValue(undefined),
+  mockSetTransactionValues: vi.fn().mockResolvedValue(undefined),
+  mockClearTransactionValues: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("@/utilities/storageUtil", async () => {
@@ -264,7 +264,7 @@ describe("TokenTransfer", () => {
   });
 
   it("should sign and add pending transaction for Ledger account", async () => {
-    const mockAddTransaction = vi.fn<any>().mockResolvedValue(undefined);
+    const mockAddTransaction = vi.fn().mockResolvedValue(undefined);
     const validRawTxHex = "0x02f8a00180843b9aca00843b9aca0082520894";
 
     renderComponent(
@@ -278,7 +278,7 @@ describe("TokenTransfer", () => {
             getTransactionCount: async () => 0,
             getChainId: async () => 1,
           } as any,
-          sendRawTransaction: vi.fn<any>().mockResolvedValue(undefined),
+          sendRawTransaction: vi.fn().mockResolvedValue(undefined),
         },
         transactionHistoryStore: {
           addTransaction: mockAddTransaction,
@@ -321,17 +321,17 @@ describe("TokenTransfer", () => {
     };
 
     it("should hand the amount to the signing as it was typed and keep the signed value for a replacement", async () => {
-      const mockSignNativeToken = vi.fn<any>().mockResolvedValue({
+      const mockSignNativeToken = vi.fn().mockResolvedValue({
         ...successSignResult,
         value: PLANCK.toString(),
       });
-      const mockAddTransaction = vi.fn<any>().mockResolvedValue(undefined);
+      const mockAddTransaction = vi.fn().mockResolvedValue(undefined);
 
       renderComponent(
         mockedStore({
           qrlStore: {
             signNativeToken: mockSignNativeToken,
-            sendRawTransaction: vi.fn<any>().mockResolvedValue(undefined),
+            sendRawTransaction: vi.fn().mockResolvedValue(undefined),
           },
           transactionHistoryStore: { addTransaction: mockAddTransaction },
         }),
@@ -355,9 +355,9 @@ describe("TokenTransfer", () => {
 
     it("should sign exactly that amount with a Ledger account", async () => {
       const mockSignAndSerializeTransaction = vi
-        .fn<any>()
+        .fn()
         .mockResolvedValue("0x02f8a00180843b9aca00843b9aca0082520894");
-      const mockAddTransaction = vi.fn<any>().mockResolvedValue(undefined);
+      const mockAddTransaction = vi.fn().mockResolvedValue(undefined);
 
       renderComponent(
         mockedStore({
@@ -370,7 +370,7 @@ describe("TokenTransfer", () => {
               getTransactionCount: async () => 0,
               getChainId: async () => 1,
             } as any,
-            sendRawTransaction: vi.fn<any>().mockResolvedValue(undefined),
+            sendRawTransaction: vi.fn().mockResolvedValue(undefined),
           },
           transactionHistoryStore: { addTransaction: mockAddTransaction },
         }),
@@ -416,12 +416,12 @@ describe("TokenTransfer", () => {
   });
 
   it("should add pending transaction and navigate home on successful sign", async () => {
-    const mockAddTransaction = vi.fn<any>().mockResolvedValue(undefined);
+    const mockAddTransaction = vi.fn().mockResolvedValue(undefined);
     renderComponent(
       mockedStore({
         qrlStore: {
           signNativeToken: async () => successSignResult,
-          sendRawTransaction: vi.fn<any>().mockResolvedValue(undefined),
+          sendRawTransaction: vi.fn().mockResolvedValue(undefined),
         },
         transactionHistoryStore: {
           addTransaction: mockAddTransaction,
@@ -441,12 +441,12 @@ describe("TokenTransfer", () => {
   });
 
   it("should call addTransaction with pending entry on successful sign", async () => {
-    const mockAddTransaction = vi.fn<any>().mockResolvedValue(undefined);
+    const mockAddTransaction = vi.fn().mockResolvedValue(undefined);
     renderComponent(
       mockedStore({
         qrlStore: {
           signNativeToken: async () => successSignResult,
-          sendRawTransaction: vi.fn<any>().mockResolvedValue(undefined),
+          sendRawTransaction: vi.fn().mockResolvedValue(undefined),
         },
         transactionHistoryStore: {
           addTransaction: mockAddTransaction,
@@ -470,13 +470,13 @@ describe("TokenTransfer", () => {
   it("should sign for and record the receiver address without the spaces around it", async () => {
     const receiver =
       "Q0000000000000000000000000000000000000000000000000000000020fb08ff1f1376a14c055e9f56df80563e16722b00000000000000000000000000000000";
-    const mockSignNativeToken = vi.fn<any>().mockResolvedValue(successSignResult);
-    const mockAddTransaction = vi.fn<any>().mockResolvedValue(undefined);
+    const mockSignNativeToken = vi.fn().mockResolvedValue(successSignResult);
+    const mockAddTransaction = vi.fn().mockResolvedValue(undefined);
     renderComponent(
       mockedStore({
         qrlStore: {
           signNativeToken: mockSignNativeToken,
-          sendRawTransaction: vi.fn<any>().mockResolvedValue(undefined),
+          sendRawTransaction: vi.fn().mockResolvedValue(undefined),
         },
         transactionHistoryStore: { addTransaction: mockAddTransaction },
       }),
@@ -510,8 +510,8 @@ describe("TokenTransfer", () => {
 
   it("should sign the amount submitted even if the field changes while signing", async () => {
     let releaseSeed!: (seed: string) => void;
-    const mockSignNativeToken = vi.fn<any>().mockResolvedValue(successSignResult);
-    const mockAddTransaction = vi.fn<any>().mockResolvedValue(undefined);
+    const mockSignNativeToken = vi.fn().mockResolvedValue(successSignResult);
+    const mockAddTransaction = vi.fn().mockResolvedValue(undefined);
     renderComponent(
       mockedStore({
         lockStore: {
@@ -522,7 +522,7 @@ describe("TokenTransfer", () => {
         },
         qrlStore: {
           signNativeToken: mockSignNativeToken,
-          sendRawTransaction: vi.fn<any>().mockResolvedValue(undefined),
+          sendRawTransaction: vi.fn().mockResolvedValue(undefined),
         },
         transactionHistoryStore: { addTransaction: mockAddTransaction },
       }),
@@ -604,11 +604,11 @@ describe("TokenTransfer", () => {
   });
 
   it("should sign QRC20 token and add pending transaction when token details are set from state", async () => {
-    const mockSignQrc20Token = vi.fn<any>().mockResolvedValue({
+    const mockSignQrc20Token = vi.fn().mockResolvedValue({
       ...successSignResult,
       data: "0xcontractdata",
     });
-    const mockAddTransaction = vi.fn<any>().mockResolvedValue(undefined);
+    const mockAddTransaction = vi.fn().mockResolvedValue(undefined);
 
     renderComponentWithState(
       {
@@ -626,7 +626,7 @@ describe("TokenTransfer", () => {
       mockedStore({
         qrlStore: {
           signQrc20Token: mockSignQrc20Token,
-          sendRawTransaction: vi.fn<any>().mockResolvedValue(undefined),
+          sendRawTransaction: vi.fn().mockResolvedValue(undefined),
         },
         transactionHistoryStore: {
           addTransaction: mockAddTransaction,
@@ -650,19 +650,21 @@ describe("TokenTransfer", () => {
   });
 
   it("should sign QRC20 token transfer with Ledger account", async () => {
-    const mockSignQrc20Token = vi.fn<any>();
+    const mockSignQrc20Token = vi.fn();
     const mockSignAndSerializeTransaction = vi
-      .fn<any>()
+      .fn()
       .mockResolvedValue("0x02f8a00180843b9aca00843b9aca0082520894");
-    const mockAddTransaction = vi.fn<any>().mockResolvedValue(undefined);
-    const mockTransfer = vi.fn<any>().mockReturnValue({
+    const mockAddTransaction = vi.fn().mockResolvedValue(undefined);
+    const mockTransfer = vi.fn().mockReturnValue({
       encodeABI: () => "0xa9059cbb",
     });
-    const MockContract = vi.fn<any>().mockImplementation(() => ({
-      methods: {
-        transfer: mockTransfer,
-      },
-    }));
+    const MockContract = vi.fn(function () {
+      return {
+        methods: {
+          transfer: mockTransfer,
+        },
+      };
+    });
 
     renderComponentWithState(
       {
@@ -694,7 +696,7 @@ describe("TokenTransfer", () => {
             maxPriorityFeePerGas: BigInt(2250000000),
           }),
           signQrc20Token: mockSignQrc20Token,
-          sendRawTransaction: vi.fn<any>().mockResolvedValue(undefined),
+          sendRawTransaction: vi.fn().mockResolvedValue(undefined),
         },
         transactionHistoryStore: {
           addTransaction: mockAddTransaction,
@@ -733,8 +735,8 @@ describe("TokenTransfer", () => {
   it("should hand a QRC20 amount to the fee estimate and to the signing as it was typed", async () => {
     const contract =
       "Q000000000000000000000000000000000000000000000000000000001234567890abcdef1234567890abcdef1234567800000000000000000000000000000000";
-    const mockGetQrc20TokenGas = vi.fn<any>(async () => "0.001");
-    const mockSignQrc20Token = vi.fn<any>().mockResolvedValue({
+    const mockGetQrc20TokenGas = vi.fn(async () => "0.001");
+    const mockSignQrc20Token = vi.fn().mockResolvedValue({
       ...successSignResult,
       data: "0xcontractdata",
     });
@@ -757,10 +759,10 @@ describe("TokenTransfer", () => {
           getAccountBalance: () => "5.0 QRL",
           getQrc20TokenGas: mockGetQrc20TokenGas,
           signQrc20Token: mockSignQrc20Token,
-          sendRawTransaction: vi.fn<any>().mockResolvedValue(undefined),
+          sendRawTransaction: vi.fn().mockResolvedValue(undefined),
         },
         transactionHistoryStore: {
-          addTransaction: vi.fn<any>().mockResolvedValue(undefined),
+          addTransaction: vi.fn().mockResolvedValue(undefined),
         },
       }),
     );
@@ -807,14 +809,16 @@ describe("TokenTransfer", () => {
   });
 
   it("should sign the typed amount exactly for a Ledger QRC20 transfer", async () => {
-    const mockTransfer = vi.fn<any>().mockReturnValue({
+    const mockTransfer = vi.fn().mockReturnValue({
       encodeABI: () => "0xa9059cbb",
     });
-    const MockContract = vi.fn<any>().mockImplementation(() => ({
-      methods: {
-        transfer: mockTransfer,
-      },
-    }));
+    const MockContract = vi.fn(function () {
+      return {
+        methods: {
+          transfer: mockTransfer,
+        },
+      };
+    });
 
     renderComponentWithState(
       {
@@ -833,7 +837,7 @@ describe("TokenTransfer", () => {
         ledgerStore: {
           isLedgerAccount: () => true,
           signAndSerializeTransaction: vi
-            .fn<any>()
+            .fn()
             .mockResolvedValue("0x02f8a00180843b9aca00843b9aca0082520894"),
         } as any,
         qrlStore: {
@@ -847,10 +851,10 @@ describe("TokenTransfer", () => {
             maxFeePerGas: BigInt(2250000007),
             maxPriorityFeePerGas: BigInt(2250000000),
           }),
-          sendRawTransaction: vi.fn<any>().mockResolvedValue(undefined),
+          sendRawTransaction: vi.fn().mockResolvedValue(undefined),
         },
         transactionHistoryStore: {
-          addTransaction: vi.fn<any>().mockResolvedValue(undefined),
+          addTransaction: vi.fn().mockResolvedValue(undefined),
         },
       }),
     );
@@ -1052,6 +1056,19 @@ describe("TokenTransfer", () => {
       await user.type(screen.getByRole("spinbutton", { name: "amount" }), amount);
     };
 
+    it.each([ACCOUNT, `  ${ACCOUNT}  `])("quotes the trimmed QRC-20 recipient for %s", async (input) => {
+      const getQrc20TokenGas = vi.fn<(from: string, to: string) => Promise<string>>().mockResolvedValue("0.001");
+      renderComponentWithState(tokenState, mockedStore({ qrlStore: { getQrc20TokenGas } }));
+
+      await pasteReceiver(input, "2");
+      await waitFor(() => {
+        expect(getQrc20TokenGas).toHaveBeenCalled();
+      });
+      for (const args of getQrc20TokenGas.mock.calls) {
+        expect(args[1]).toBe(ACCOUNT);
+      }
+    });
+
     it("refuses the zero address as the receiver (CIPH-QRLWEXT-29)", async () => {
       const signNativeToken = vi.fn(async () => successSignResult);
       renderComponent(mockedStore({ qrlStore: { signNativeToken } }));
@@ -1125,19 +1142,19 @@ describe("TokenTransfer", () => {
     it("asks for a second confirmation of a fee above the bound, and confirms only that figure (CIPH-QRLWEXT-3)", async () => {
       const refusedMaxFee = 1260000210000000000000n;
       const signNativeToken = vi
-        .fn<any>()
+        .fn()
         .mockResolvedValueOnce({
           error: "Transaction could not be signed.",
           errorCode: "FEE_ABOVE_BOUND",
           refusedMaxFee: refusedMaxFee.toString(),
         })
         .mockResolvedValueOnce(successSignResult);
-      const addTransaction = vi.fn<any>().mockResolvedValue(undefined);
+      const addTransaction = vi.fn().mockResolvedValue(undefined);
       renderComponent(
         mockedStore({
           qrlStore: {
             signNativeToken,
-            sendRawTransaction: vi.fn<any>().mockResolvedValue(undefined),
+            sendRawTransaction: vi.fn().mockResolvedValue(undefined),
           },
           transactionHistoryStore: { addTransaction },
         }),
@@ -1172,7 +1189,7 @@ describe("TokenTransfer", () => {
 
     it("can send again, without changing the form, after the fee rose at signing", async () => {
       const signNativeToken = vi
-        .fn<any>()
+        .fn()
         .mockResolvedValueOnce({
           error: "Transaction could not be signed.",
           errorCode: "FEE_CHANGED" as const,
@@ -1183,7 +1200,7 @@ describe("TokenTransfer", () => {
           rawTransaction: "0xraw",
           error: "",
         });
-      const addTransaction = vi.fn<any>().mockResolvedValue(undefined);
+      const addTransaction = vi.fn().mockResolvedValue(undefined);
       renderComponent(
         mockedStore({
           qrlStore: { signNativeToken },
@@ -1221,7 +1238,7 @@ describe("TokenTransfer", () => {
         quote: MOCKED_FEE_QUOTE,
         fee: "",
       }));
-      const addTransaction = vi.fn<any>().mockResolvedValue(undefined);
+      const addTransaction = vi.fn().mockResolvedValue(undefined);
       renderComponent(
         mockedStore({
           qrlStore: {
@@ -1258,7 +1275,7 @@ describe("TokenTransfer", () => {
     });
 
     it("records the transaction under the chain it was signed for (CIPH-QRLWEXT-20)", async () => {
-      const addTransaction = vi.fn<any>().mockResolvedValue(undefined);
+      const addTransaction = vi.fn().mockResolvedValue(undefined);
       renderComponent(
         mockedStore({
           qrlStore: {
@@ -1267,7 +1284,7 @@ describe("TokenTransfer", () => {
               ...successSignResult,
               chainId: "0x7e7e",
             }),
-            sendRawTransaction: vi.fn<any>().mockResolvedValue(undefined),
+            sendRawTransaction: vi.fn().mockResolvedValue(undefined),
           },
           transactionHistoryStore: { addTransaction },
         }),
@@ -1283,9 +1300,9 @@ describe("TokenTransfer", () => {
 
     it("signs a Ledger transfer for the wallet's chain, not the node's answer (CIPH-QRLWEXT-1)", async () => {
       const signAndSerializeTransaction = vi
-        .fn<any>()
+        .fn()
         .mockResolvedValue("0x02f8a00180843b9aca00843b9aca0082520894");
-      const addTransaction = vi.fn<any>().mockResolvedValue(undefined);
+      const addTransaction = vi.fn().mockResolvedValue(undefined);
       const getChainId = vi.fn(async () => 1);
       renderComponent(
         mockedStore({
@@ -1301,7 +1318,7 @@ describe("TokenTransfer", () => {
             } as any,
             // The wallet's stored active chain is the testnet.
             getSigningChainId: async () => "0x7e7e",
-            sendRawTransaction: vi.fn<any>().mockResolvedValue(undefined),
+            sendRawTransaction: vi.fn().mockResolvedValue(undefined),
           },
           transactionHistoryStore: { addTransaction },
         }),
@@ -1322,7 +1339,7 @@ describe("TokenTransfer", () => {
     });
 
     it("signs nothing with a Ledger when the chain check refuses (CIPH-QRLWEXT-1)", async () => {
-      const signAndSerializeTransaction = vi.fn<any>();
+      const signAndSerializeTransaction = vi.fn();
       renderComponent(
         mockedStore({
           ledgerStore: {
@@ -1350,7 +1367,7 @@ describe("TokenTransfer", () => {
 
     it("signs a Ledger transfer with the fee values the store resolved from the displayed ones (CIPH-QRLWEXT-3)", async () => {
       const signAndSerializeTransaction = vi
-        .fn<any>()
+        .fn()
         .mockResolvedValue("0x02f8a00180843b9aca00843b9aca0082520894");
       const getSigningFees = vi.fn(async () => ({
         gasLimit: 21000,
@@ -1366,7 +1383,7 @@ describe("TokenTransfer", () => {
           qrlStore: {
             qrlInstance: { getTransactionCount: async () => 0 } as any,
             getSigningFees,
-            sendRawTransaction: vi.fn<any>().mockResolvedValue(undefined),
+            sendRawTransaction: vi.fn().mockResolvedValue(undefined),
           },
         }),
       );

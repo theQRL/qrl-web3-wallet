@@ -59,7 +59,7 @@ const createFormSchema = (t: TFunction) =>
         AddressUtil.isQrlAddress(fields.receiverAddress.trim()) ||
         isQrnsName(fields.receiverAddress),
       {
-        message: t("validation.addressInvalid"),
+        error: t("validation.addressInvalid"),
         path: ["receiverAddress"],
       },
     )
@@ -67,7 +67,7 @@ const createFormSchema = (t: TFunction) =>
     .refine(
       (fields) => !AddressUtil.isZeroAddress(fields.receiverAddress),
       {
-        message: t("validation.zeroAddress"),
+        error: t("validation.zeroAddress"),
         path: ["receiverAddress"],
       },
     );

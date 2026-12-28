@@ -176,9 +176,10 @@ describe("AccountLabelsStore", () => {
 
   describe("setLabel", () => {
     it("should update a single label", async () => {
-      store.labels = {
+      localStore["ACCOUNT_LABELS"] = {
         Q0000000000000000000000000000000000000000000000000000000020B714091cF2a62DADda2847803e3f1B9D2D377900000000000000000000000000000000: "Account 1",
-      };
+      }
+      await store.loadLabels();
 
       await store.setLabel(
         "Q0000000000000000000000000000000000000000000000000000000020B714091cF2a62DADda2847803e3f1B9D2D377900000000000000000000000000000000",
@@ -191,9 +192,10 @@ describe("AccountLabelsStore", () => {
     });
 
     it("should persist the updated label to storage", async () => {
-      store.labels = {
+      localStore["ACCOUNT_LABELS"] = {
         Q0000000000000000000000000000000000000000000000000000000020B714091cF2a62DADda2847803e3f1B9D2D377900000000000000000000000000000000: "Account 1",
-      };
+      }
+      await store.loadLabels();
 
       await store.setLabel(
         "Q0000000000000000000000000000000000000000000000000000000020B714091cF2a62DADda2847803e3f1B9D2D377900000000000000000000000000000000",
@@ -206,10 +208,11 @@ describe("AccountLabelsStore", () => {
     });
 
     it("should preserve other labels when updating one", async () => {
-      store.labels = {
+      localStore["ACCOUNT_LABELS"] = {
         Q0000000000000000000000000000000000000000000000000000000020B714091cF2a62DADda2847803e3f1B9D2D377900000000000000000000000000000000: "Account 1",
         Q0000000000000000000000000000000000000000000000000000000020fB08fF1f1376A14C055E9F56df80563E16722b00000000000000000000000000000000: "Account 2",
-      };
+      }
+      await store.loadLabels();
 
       await store.setLabel(
         "Q0000000000000000000000000000000000000000000000000000000020B714091cF2a62DADda2847803e3f1B9D2D377900000000000000000000000000000000",
@@ -253,6 +256,70 @@ describe("AccountLabelsStore", () => {
 
       expect(store.labels).toEqual({});
       expect(localStore["ACCOUNT_LABELS"]).toBeUndefined();
+    });
+  });
+
+  // CIPH-QRLWEXT-28: a second wallet window holds its own copy of the labels.
+  describe("two wallet windows", () => {
+    const address = (byte: string) => `Q${byte.repeat(64)}`;
+    const first = address("a1");
+    const second = address("b2");
+
+    it("keeps a label the other window saved since this one loaded", async () => {
+      localStore["ACCOUNT_LABELS"] = {
+        [first]: "Account 1",
+        [second]: "Account 2",
+      };
+      const other = new AccountLabelsStore();
+      await store.loadLabels();
+      await other.loadLabels();
+
+      await other.setLabel(first, "Savings");
+      await store.setLabel(second, "Spending");
+
+      expect(localStore["ACCOUNT_LABELS"]).toEqual({
+        [first]: "Savings",
+        [second]: "Spending",
+      });
+      expect(store.labels).toEqual({
+        [first]: "Savings",
+        [second]: "Spending",
+      });
+    });
+
+    it("keeps both labels when the two windows rename at the same moment", async () => {
+      localStore["ACCOUNT_LABELS"] = {
+        [first]: "Account 1",
+        [second]: "Account 2",
+      };
+      const other = new AccountLabelsStore();
+
+      await Promise.all([
+        store.setLabel(first, "Savings"),
+        other.setLabel(second, "Spending"),
+      ]);
+
+      expect(localStore["ACCOUNT_LABELS"]).toEqual({
+        [first]: "Savings",
+        [second]: "Spending",
+      });
+    });
+
+    it("does not undo a rename when it fills in a missing label", async () => {
+      localStore["ACCOUNT_LABELS"] = { [first]: "Account 1" };
+      const other = new AccountLabelsStore();
+      await store.loadLabels();
+
+      await other.setLabel(first, "Savings");
+      await store.syncLabels(
+        [{ accountAddress: first }, { accountAddress: second }],
+        noLedger,
+      );
+
+      expect(localStore["ACCOUNT_LABELS"]).toEqual({
+        [first]: "Savings",
+        [second]: "Account 1",
+      });
     });
   });
 });

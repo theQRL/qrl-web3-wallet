@@ -104,7 +104,7 @@ describe("Receive", () => {
 
   // CIPH-QRLWEXT-23
   describe("a Ledger account", () => {
-    const renderLedgerAccount = (verifyAddress: any = vi.fn<any>()) =>
+    const renderLedgerAccount = (verifyAddress: any = vi.fn()) =>
       renderComponent(
         mockedStore({
           qrlStore: { activeAccount: { accountAddress: ACTIVE_ADDRESS } },
@@ -138,7 +138,7 @@ describe("Receive", () => {
     });
 
     it("should show the address on the device and report a match", async () => {
-      const verifyAddress = vi.fn<any>().mockResolvedValue(true);
+      const verifyAddress = vi.fn().mockResolvedValue(true);
       renderLedgerAccount(verifyAddress);
 
       await userEvent.click(verifyButton());
@@ -151,7 +151,7 @@ describe("Receive", () => {
 
     it("should ask to compare on the device while it waits, and send one request", async () => {
       let answer: (matches: boolean) => void = () => undefined;
-      const verifyAddress = vi.fn<any>(
+      const verifyAddress = vi.fn(
         () =>
           new Promise<boolean>((resolve) => {
             answer = resolve;
@@ -175,7 +175,7 @@ describe("Receive", () => {
     });
 
     it("should warn when the device holds another address", async () => {
-      renderLedgerAccount(vi.fn<any>().mockResolvedValue(false));
+      renderLedgerAccount(vi.fn().mockResolvedValue(false));
 
       await userEvent.click(verifyButton());
 
@@ -204,7 +204,7 @@ describe("Receive", () => {
     });
 
     it("should show a general message when the failure carries none", async () => {
-      renderLedgerAccount(vi.fn<any>().mockRejectedValue("unknown"));
+      renderLedgerAccount(vi.fn().mockRejectedValue("unknown"));
 
       await userEvent.click(verifyButton());
 

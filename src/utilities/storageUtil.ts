@@ -684,6 +684,31 @@ class StorageUtil {
   }
 
   static async setContacts(contacts: Contact[]) {
+    await withStorageLock(STORAGE_LOCK_KEYS.CONTACTS, () =>
+      this.writeContacts(contacts),
+    );
+  }
+
+  /**
+   * Replaces the contact list with what `update` makes of the stored one,
+   * under the lock of the contacts record, and returns the resulting list. A
+   * second wallet window that changed the list in between is not overwritten
+   * from this window's older copy. CIPH-QRLWEXT-28.
+   */
+  static async updateContacts(
+    update: (contacts: Contact[]) => Contact[],
+  ): Promise<Contact[]> {
+    return withStorageLock(STORAGE_LOCK_KEYS.CONTACTS, async () => {
+      const stored = await this.getContacts();
+      const updated = update(stored);
+      // The same list back means nothing to change: no write.
+      if (updated !== stored) await this.writeContacts(updated);
+      return updated;
+    });
+  }
+
+  // Unlocked: only for callers that hold the lock of the contacts record.
+  private static async writeContacts(contacts: Contact[]) {
     await browser.storage.local.set({
       [CONTACTS_IDENTIFIER]: {
         [ALL_CONTACTS_IDENTIFIER]: contacts,
@@ -699,13 +724,39 @@ class StorageUtil {
   }
 
   static async clearContacts() {
-    await browser.storage.local.remove(CONTACTS_IDENTIFIER);
+    await withStorageLock(STORAGE_LOCK_KEYS.CONTACTS, () =>
+      browser.storage.local.remove(CONTACTS_IDENTIFIER),
+    );
   }
 
   /**
    * Account labels — a map from account address to a user-defined label.
    */
   static async setAccountLabels(labels: Record<string, string>) {
+    await withStorageLock(STORAGE_LOCK_KEYS.ACCOUNT_LABELS, () =>
+      this.writeAccountLabels(labels),
+    );
+  }
+
+  /**
+   * Replaces the label map with what `update` makes of the stored one, under
+   * the lock of the labels record, and returns the resulting map.
+   * CIPH-QRLWEXT-28.
+   */
+  static async updateAccountLabels(
+    update: (labels: Record<string, string>) => Record<string, string>,
+  ): Promise<Record<string, string>> {
+    return withStorageLock(STORAGE_LOCK_KEYS.ACCOUNT_LABELS, async () => {
+      const stored = await this.getAccountLabels();
+      const updated = update(stored);
+      // The same map back means nothing to change: no write.
+      if (updated !== stored) await this.writeAccountLabels(updated);
+      return updated;
+    });
+  }
+
+  // Unlocked: only for callers that hold the lock of the labels record.
+  private static async writeAccountLabels(labels: Record<string, string>) {
     await browser.storage.local.set({
       [ACCOUNT_LABELS_IDENTIFIER]: labels,
     });
@@ -725,12 +776,14 @@ class StorageUtil {
     await withStorageLock(STORAGE_LOCK_KEYS.ACCOUNT_LABELS, async () => {
       const labels = await this.getAccountLabels();
       labels[address] = label;
-      await this.setAccountLabels(labels);
+      await this.writeAccountLabels(labels);
     });
   }
 
   static async clearAccountLabels() {
-    await browser.storage.local.remove(ACCOUNT_LABELS_IDENTIFIER);
+    await withStorageLock(STORAGE_LOCK_KEYS.ACCOUNT_LABELS, () =>
+      browser.storage.local.remove(ACCOUNT_LABELS_IDENTIFIER),
+    );
   }
 
   static async setHiddenAccounts(hidden: Record<string, boolean>) {

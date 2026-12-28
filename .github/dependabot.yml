@@ -2,9 +2,8 @@
 # repository settings and are not limited by the schedule or the cooldown.
 # CIPH-QRLWEXT-27.
 #
-# Minor and patch updates arrive as one grouped pull request per ecosystem a
-# week. A major update gets its own pull request so it can be reviewed, and
-# deferred, on its own.
+# Group routine updates weekly. Keep compatibility migrations separate so
+# they do not block unrelated updates.
 
 version: 2
 
@@ -24,6 +23,12 @@ updates:
       runtime-minor-patch:
         dependency-type: production
         update-types: [minor, patch]
+      # The runner and coverage provider require matching versions.
+      vitest:
+        patterns: ["vitest", "@vitest/*"]
+      # New storage and message types require changes at the browser boundary.
+      webextension-types:
+        patterns: ["@types/webextension-polyfill"]
       # Build, lint and test tooling.
       tooling-minor-patch:
         dependency-type: development

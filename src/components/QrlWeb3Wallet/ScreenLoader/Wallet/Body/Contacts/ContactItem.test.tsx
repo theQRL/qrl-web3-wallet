@@ -43,7 +43,7 @@ describe("ContactItem", () => {
   });
 
   it("should call onEdit when edit button is clicked", async () => {
-    const onEdit = vi.fn<any>();
+    const onEdit = vi.fn();
     render(
       <ContactItem contact={contact} onEdit={onEdit} onDelete={vi.fn()} />,
     );
@@ -53,7 +53,7 @@ describe("ContactItem", () => {
   });
 
   it("should call onDelete when delete button is clicked", async () => {
-    const onDelete = vi.fn<any>();
+    const onDelete = vi.fn();
     render(
       <ContactItem
         contact={contact}

@@ -14,10 +14,10 @@ const {
   mockGetAllAccounts,
 } = vi.hoisted(() => ({
   mockNavigate: vi.fn(),
-  mockAddLedgerAccountToAllAccounts: vi.fn<any>().mockResolvedValue(undefined),
-  mockSetLedgerAccounts: vi.fn<any>().mockResolvedValue(undefined),
-  mockGetLedgerAccounts: vi.fn<any>().mockResolvedValue([]),
-  mockGetAllAccounts: vi.fn<any>().mockResolvedValue([]),
+  mockAddLedgerAccountToAllAccounts: vi.fn().mockResolvedValue(undefined),
+  mockSetLedgerAccounts: vi.fn().mockResolvedValue(undefined),
+  mockGetLedgerAccounts: vi.fn().mockResolvedValue([]),
+  mockGetAllAccounts: vi.fn().mockResolvedValue([]),
 }));
 
 vi.mock("react-router-dom", async () => ({
@@ -56,8 +56,8 @@ describe("ImportLedger", () => {
   // What the wizard uses of the Ledger store beyond the shared mock:
   // the page of device addresses, which is not the imported list
   // (CIPH-QRLWEXT-21), and the import itself.
-  const mockImportAccounts = vi.fn<any>(async (accounts: unknown) => accounts);
-  const mockClearPageAccounts = vi.fn<any>();
+  const mockImportAccounts = vi.fn(async (accounts: unknown) => accounts);
+  const mockClearPageAccounts = vi.fn();
 
   const renderComponent = (
     storeOverrides: { ledgerStore?: any; qrlStore?: any } = {},
@@ -109,7 +109,7 @@ describe("ImportLedger", () => {
     });
 
     it("should call ledgerStore.connect when button is clicked", async () => {
-      const mockConnect = vi.fn<any>().mockResolvedValue(undefined);
+      const mockConnect = vi.fn().mockResolvedValue(undefined);
 
       renderComponent({
         ledgerStore: { connect: mockConnect } as any,
@@ -140,7 +140,7 @@ describe("ImportLedger", () => {
     });
 
     it("should display error when connect throws an Error", async () => {
-      const mockConnect = vi.fn<any>().mockRejectedValue(new Error("WebHID not supported"));
+      const mockConnect = vi.fn().mockRejectedValue(new Error("WebHID not supported"));
 
       renderComponent({
         ledgerStore: { connect: mockConnect } as any,
@@ -154,7 +154,7 @@ describe("ImportLedger", () => {
     });
 
     it("should display generic error when connect throws a non-Error", async () => {
-      const mockConnect = vi.fn<any>().mockRejectedValue("unknown error");
+      const mockConnect = vi.fn().mockRejectedValue("unknown error");
 
       renderComponent({
         ledgerStore: { connect: mockConnect } as any,
@@ -180,7 +180,7 @@ describe("ImportLedger", () => {
         ledgerStore: {
           isConnected: true,
           pageAccounts: ledgerAccounts,
-          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+          fetchPageAccounts: vi.fn().mockResolvedValue(undefined),
         } as any,
       });
 
@@ -196,7 +196,7 @@ describe("ImportLedger", () => {
           isConnected: true,
           pageAccounts: ledgerAccounts,
           deviceInfo: { model: "Nano S Plus", version: "1.2.3" },
-          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+          fetchPageAccounts: vi.fn().mockResolvedValue(undefined),
         } as any,
       });
 
@@ -211,7 +211,7 @@ describe("ImportLedger", () => {
           isConnected: true,
           pageAccounts: [],
           isLoadingAccounts: true,
-          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+          fetchPageAccounts: vi.fn().mockResolvedValue(undefined),
         } as any,
       });
 
@@ -229,7 +229,7 @@ describe("ImportLedger", () => {
         ledgerStore: {
           isConnected: true,
           pageAccounts: ledgerAccounts,
-          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+          fetchPageAccounts: vi.fn().mockResolvedValue(undefined),
         } as any,
       });
 
@@ -247,7 +247,7 @@ describe("ImportLedger", () => {
         ledgerStore: {
           isConnected: true,
           pageAccounts: ledgerAccounts,
-          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+          fetchPageAccounts: vi.fn().mockResolvedValue(undefined),
         } as any,
       });
 
@@ -275,7 +275,7 @@ describe("ImportLedger", () => {
         ledgerStore: {
           isConnected: true,
           pageAccounts: ledgerAccounts,
-          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+          fetchPageAccounts: vi.fn().mockResolvedValue(undefined),
         } as any,
       });
 
@@ -284,13 +284,13 @@ describe("ImportLedger", () => {
     });
 
     it("should hand the selected accounts to the store's import and refresh the wallet's accounts", async () => {
-      const mockFetchAccounts = vi.fn<any>().mockResolvedValue(undefined);
+      const mockFetchAccounts = vi.fn().mockResolvedValue(undefined);
 
       renderComponent({
         ledgerStore: {
           isConnected: true,
           pageAccounts: ledgerAccounts,
-          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+          fetchPageAccounts: vi.fn().mockResolvedValue(undefined),
         } as any,
         qrlStore: {
           fetchAccounts: mockFetchAccounts,
@@ -328,13 +328,13 @@ describe("ImportLedger", () => {
       mockImportAccounts.mockReset().mockRejectedValue(
         new Error("The connected Ledger does not hold this account."),
       );
-      const mockFetchAccounts = vi.fn<any>().mockResolvedValue(undefined);
+      const mockFetchAccounts = vi.fn().mockResolvedValue(undefined);
 
       renderComponent({
         ledgerStore: {
           isConnected: true,
           pageAccounts: ledgerAccounts,
-          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+          fetchPageAccounts: vi.fn().mockResolvedValue(undefined),
         } as any,
         qrlStore: { fetchAccounts: mockFetchAccounts },
       });
@@ -364,7 +364,7 @@ describe("ImportLedger", () => {
         ledgerStore: {
           isConnected: true,
           pageAccounts: ledgerAccounts,
-          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+          fetchPageAccounts: vi.fn().mockResolvedValue(undefined),
         } as any,
       });
 
@@ -385,7 +385,7 @@ describe("ImportLedger", () => {
           isConnected: true,
           accounts: [ledgerAccounts[2]],
           pageAccounts: [ledgerAccounts[0]],
-          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+          fetchPageAccounts: vi.fn().mockResolvedValue(undefined),
         } as any,
       });
 
@@ -395,13 +395,13 @@ describe("ImportLedger", () => {
     });
 
     it("should clear the page and disconnect when the wizard is left", () => {
-      const mockDisconnect = vi.fn<any>().mockResolvedValue(undefined);
+      const mockDisconnect = vi.fn().mockResolvedValue(undefined);
       const { unmount } = renderComponent({
         ledgerStore: {
           isConnected: true,
           pageAccounts: ledgerAccounts,
           disconnect: mockDisconnect,
-          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+          fetchPageAccounts: vi.fn().mockResolvedValue(undefined),
         } as any,
       });
 
@@ -424,20 +424,20 @@ describe("ImportLedger", () => {
           isConnected: true,
           pageAccounts: ledgerAccounts,
           verifyAddress,
-          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+          fetchPageAccounts: vi.fn().mockResolvedValue(undefined),
         } as any,
       });
     const verifyButtons = () =>
       screen.getAllByRole("button", { name: /Verify on device/i });
 
     it("should offer it for every listed address", () => {
-      renderSelect(vi.fn<any>());
+      renderSelect(vi.fn());
 
       expect(verifyButtons()).toHaveLength(2);
     });
 
     it("should show the address on the device and report a match, without selecting the account", async () => {
-      const verifyAddress = vi.fn<any>().mockResolvedValue(true);
+      const verifyAddress = vi.fn().mockResolvedValue(true);
       renderSelect(verifyAddress);
 
       await userEvent.click(verifyButtons()[1]);
@@ -453,7 +453,7 @@ describe("ImportLedger", () => {
 
     it("should ask to compare on the device while it waits", async () => {
       let answer: (matches: boolean) => void = () => undefined;
-      const verifyAddress = vi.fn<any>(
+      const verifyAddress = vi.fn(
         () =>
           new Promise<boolean>((resolve) => {
             answer = resolve;
@@ -477,7 +477,7 @@ describe("ImportLedger", () => {
     });
 
     it("should warn when the device reports another address", async () => {
-      renderSelect(vi.fn<any>().mockResolvedValue(false));
+      renderSelect(vi.fn().mockResolvedValue(false));
 
       await userEvent.click(verifyButtons()[0]);
 
@@ -487,7 +487,7 @@ describe("ImportLedger", () => {
     });
 
     it("should show the device's error when the check fails", async () => {
-      renderSelect(vi.fn<any>().mockRejectedValue(new Error("User rejected on device")));
+      renderSelect(vi.fn().mockRejectedValue(new Error("User rejected on device")));
 
       await userEvent.click(verifyButtons()[0]);
 
@@ -508,7 +508,7 @@ describe("ImportLedger", () => {
         ledgerStore: {
           isConnected: true,
           pageAccounts: ledgerAccounts,
-          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+          fetchPageAccounts: vi.fn().mockResolvedValue(undefined),
         } as any,
       });
 
@@ -521,7 +521,7 @@ describe("ImportLedger", () => {
         ledgerStore: {
           isConnected: true,
           pageAccounts: ledgerAccounts,
-          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+          fetchPageAccounts: vi.fn().mockResolvedValue(undefined),
         } as any,
       });
 
@@ -530,7 +530,7 @@ describe("ImportLedger", () => {
     });
 
     it("should call fetchPageAccounts with next page offset when Next is clicked", async () => {
-      const mockFetchPageAccounts = vi.fn<any>().mockResolvedValue(undefined);
+      const mockFetchPageAccounts = vi.fn().mockResolvedValue(undefined);
 
       renderComponent({
         ledgerStore: {
@@ -549,7 +549,7 @@ describe("ImportLedger", () => {
     });
 
     it("should call fetchPageAccounts with previous page offset when Previous is clicked after Next", async () => {
-      const mockFetchPageAccounts = vi.fn<any>().mockResolvedValue(undefined);
+      const mockFetchPageAccounts = vi.fn().mockResolvedValue(undefined);
 
       renderComponent({
         ledgerStore: {
@@ -578,7 +578,7 @@ describe("ImportLedger", () => {
           isConnected: true,
           pageAccounts: ledgerAccounts,
           isLoadingAccounts: true,
-          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+          fetchPageAccounts: vi.fn().mockResolvedValue(undefined),
         } as any,
       });
 
@@ -587,7 +587,7 @@ describe("ImportLedger", () => {
     });
 
     it("should show error when pagination fails", async () => {
-      const mockFetchPageAccounts = vi.fn<any>()
+      const mockFetchPageAccounts = vi.fn()
         .mockResolvedValueOnce(undefined)
         .mockRejectedValueOnce(new Error("Transport error"));
 
@@ -607,7 +607,7 @@ describe("ImportLedger", () => {
     });
 
     it("should show generic error when pagination fails with non-Error", async () => {
-      const mockFetchPageAccounts = vi.fn<any>()
+      const mockFetchPageAccounts = vi.fn()
         .mockResolvedValueOnce(undefined)
         .mockRejectedValueOnce("unknown");
 
@@ -653,7 +653,7 @@ describe("ImportLedger", () => {
         ledgerStore: {
           isConnected: true,
           pageAccounts: ledgerAccounts,
-          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+          fetchPageAccounts: vi.fn().mockResolvedValue(undefined),
         } as any,
       });
 
@@ -670,7 +670,7 @@ describe("ImportLedger", () => {
         ledgerStore: {
           isConnected: true,
           pageAccounts: ledgerAccounts,
-          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+          fetchPageAccounts: vi.fn().mockResolvedValue(undefined),
         } as any,
       });
 
@@ -692,7 +692,7 @@ describe("ImportLedger", () => {
         ledgerStore: {
           isConnected: true,
           pageAccounts: ledgerAccounts,
-          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+          fetchPageAccounts: vi.fn().mockResolvedValue(undefined),
         } as any,
       });
 
@@ -714,10 +714,10 @@ describe("ImportLedger", () => {
         ledgerStore: {
           isConnected: true,
           pageAccounts: ledgerAccounts,
-          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+          fetchPageAccounts: vi.fn().mockResolvedValue(undefined),
         } as any,
         qrlStore: {
-          fetchAccounts: vi.fn<any>().mockResolvedValue(undefined),
+          fetchAccounts: vi.fn().mockResolvedValue(undefined),
         },
       });
 
@@ -750,7 +750,7 @@ describe("ImportLedger", () => {
         ledgerStore: {
           isConnected: true,
           pageAccounts: ledgerAccounts,
-          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+          fetchPageAccounts: vi.fn().mockResolvedValue(undefined),
         } as any,
       });
 
@@ -775,10 +775,10 @@ describe("ImportLedger", () => {
         ledgerStore: {
           isConnected: true,
           pageAccounts: ledgerAccounts,
-          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+          fetchPageAccounts: vi.fn().mockResolvedValue(undefined),
         } as any,
         qrlStore: {
-          fetchAccounts: vi.fn<any>().mockResolvedValue(undefined),
+          fetchAccounts: vi.fn().mockResolvedValue(undefined),
         },
       });
 
@@ -809,10 +809,10 @@ describe("ImportLedger", () => {
         ledgerStore: {
           isConnected: true,
           pageAccounts: ledgerAccounts,
-          fetchPageAccounts: vi.fn<any>().mockResolvedValue(undefined),
+          fetchPageAccounts: vi.fn().mockResolvedValue(undefined),
         } as any,
         qrlStore: {
-          fetchAccounts: vi.fn<any>().mockResolvedValue(undefined),
+          fetchAccounts: vi.fn().mockResolvedValue(undefined),
         },
       });
 
@@ -847,7 +847,7 @@ describe("ImportLedger", () => {
         ledgerStore: {
           isConnected: true,
           pageAccounts: [],
-          fetchPageAccounts: vi.fn<any>().mockRejectedValue(new Error("App not open")),
+          fetchPageAccounts: vi.fn().mockRejectedValue(new Error("App not open")),
         } as any,
       });
 
@@ -861,7 +861,7 @@ describe("ImportLedger", () => {
         ledgerStore: {
           isConnected: true,
           pageAccounts: [],
-          fetchPageAccounts: vi.fn<any>().mockRejectedValue("unknown"),
+          fetchPageAccounts: vi.fn().mockRejectedValue("unknown"),
         } as any,
       });
 

@@ -287,6 +287,22 @@ describe("ImportAccount", () => {
           ),
       );
 
+    it.each(["0x", ""])("converts a pasted %s hex seed and confirms the same account", async (prefix) => {
+      const encryptAccount = vi.fn();
+      renderComponent(mockedStore({
+        lockStore: { encryptAccount },
+        qrlStore: { qrlInstance: { accounts: { seedToAccount } } },
+      }));
+      const user = userEvent.setup();
+      const field = screen.getByRole("textbox", { name: "mnemonicPhrases" });
+      await user.click(field);
+      await user.paste(`  ${prefix}${derived.seed.slice(2)}  `);
+      expect(field).toHaveValue(getMnemonicFromHexSeed(derived.seed));
+      await user.click(screen.getByRole("button", { name: "Import account" }));
+      expect(shownAddress()).toBeVisible();
+      expect(encryptAccount).not.toHaveBeenCalled();
+    });
+
     it("keeps the mnemonic phrases away from spell checking, autocorrection and autofill", () => {
       renderComponent();
 

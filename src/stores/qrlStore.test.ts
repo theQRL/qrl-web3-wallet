@@ -399,7 +399,10 @@ describe("QrlStore on a node that is not trusted", () => {
     baseFee?: () => bigint;
     tip?: () => bigint;
     estimateGas?: string;
-    call?: (data: string) => string;
+    head?: () => string;
+    logs?: (params: unknown) => unknown[];
+    // `block` is the block the call was made at, as the node receives it.
+    call?: (data: string, block: unknown) => string;
   }) => {
     const calls: string[] = [];
     const { qrl } = new Web3({
@@ -420,6 +423,7 @@ describe("QrlStore on a node that is not trusted", () => {
           return `0x${(answers.tip?.() ?? 2_000_000_000n).toString(16)}`;
         }
         if (method === "qrl_estimateGas") return answers.estimateGas ?? "0x5208";
+        if (method === "qrl_getLogs" && answers.logs) return answers.logs(params);
         if (method === "qrl_call") {
           const [transaction]: unknown[] = Array.isArray(params) ? params : [];
           const callData =
@@ -430,12 +434,20 @@ describe("QrlStore on a node that is not trusted", () => {
                   ? transaction.data
                   : ""
               : "";
-          if (answers.call) return answers.call(callData);
+          if (answers.call) {
+            return answers.call(
+              callData,
+              Array.isArray(params) ? params[1] : undefined,
+            );
+          }
         }
         if (method === "qrl_getBlockByNumber") {
+          const block = Array.isArray(params) && typeof params[0] === "string" && params[0] !== "latest"
+            ? params[0]
+            : answers.head?.() ?? "0x10";
           return {
-            number: "0x10",
-            hash: `0x${"11".repeat(64)}`,
+            number: block,
+            hash: `0x${block.slice(2).padStart(128, "0")}`,
             parentHash: `0x${"22".repeat(64)}`,
             baseFeePerGas: `0x${(answers.baseFee?.() ?? 10_000_000_000n).toString(16)}`,
             gasLimit: "0x1c9c380",
@@ -961,6 +973,155 @@ describe("QrlStore on a node that is not trusted", () => {
   });
 
   describe("contract answers (CIPH-QRLWEXT-18, -31)", () => {
+    it("finds non-Enumerable holdings from transfers and caches per owner", async () => {
+      const { qrl } = new Web3();
+      const collection = new qrl.Contract(QRC_721_CONTRACT_ABI, contractAddress);
+      const owner = `Q${"ab".repeat(64)}`;
+      const balance = collection.methods.balanceOf(owner).encodeABI().slice(0, 10);
+      const ownerOf = collection.methods.ownerOf(0).encodeABI().slice(0, 10);
+      const signature = qrl.abi.encodeEventSignature("Transfer(address,address,uint256)");
+      const addressWord = (address: string) => qrl.abi.encodeParameter("address", address);
+      const id = 2n ** 200n;
+      const history = [2n, 3n, id, id, id].map((tokenId, index) => ({
+        address: contractAddress,
+        topics: index === 3
+          ? [signature, addressWord(owner), addressWord(to), word(tokenId)]
+          : [signature, addressWord(to), addressWord(owner), word(tokenId)],
+        data: "0x",
+        blockNumber: "0x1",
+        logIndex: `0x${index.toString(16)}`,
+        transactionIndex: "0x0",
+        transactionHash: `0x${"33".repeat(64)}`,
+        blockHash: `0x${"44".repeat(64)}`,
+      }));
+      const logs = vi.fn((params: unknown) => {
+        const [{ topics }] = params as { topics: (string | null)[] }[];
+        return history.filter((log) =>
+          topics.every((topic, i) => !topic || topic === log.topics[i]),
+        );
+      });
+      let head = "0x10";
+      // The block of every balance read.
+      const balanceBlocks: unknown[] = [];
+      const { store } = storeOnNode({
+        head: () => head,
+        logs,
+        call: (data, block) => {
+          if (data.startsWith(balance)) {
+            balanceBlocks.push(block);
+            return word(1n);
+          }
+          if (!data.startsWith(ownerOf)) return word(0n);
+          if (data.endsWith("3")) throw new Error("burned");
+          return addressWord(data.endsWith("2") ? to : owner);
+        },
+      });
+      runInAction(() => { store.activeAccount = { accountAddress: owner }; });
+      expect(await store.getOwnedNftTokenIds(contractAddress)).toEqual([String(id)]);
+      // One read to see whether there is anything to scan for, and one at
+      // the block the scan is pinned to.
+      expect(balanceBlocks).toEqual(["latest", "0x10"]);
+      expect(await store.getOwnedNftTokenIds(contractAddress)).toEqual([String(id)]);
+      expect(logs).toHaveBeenCalledTimes(2);
+      expect(logs).toHaveBeenCalledWith([expect.objectContaining({
+        fromBlock: "0x0", toBlock: "0x10",
+        topics: [signature, null, addressWord(owner), null],
+      })]);
+
+      runInAction(() => { store.activeAccount = { accountAddress: to }; });
+      expect(await store.getOwnedNftTokenIds(contractAddress)).toEqual([]);
+      expect(logs).toHaveBeenCalledTimes(4);
+
+      // The balance is unchanged but the held ID has changed.
+      head = "0x11";
+      history.splice(0, history.length,
+        { ...history[3], blockNumber: head },
+        { ...history[4], blockNumber: head, topics: [signature, addressWord(to), addressWord(owner), word(0n)] },
+      );
+      runInAction(() => { store.activeAccount = { accountAddress: owner }; });
+      expect(await store.getOwnedNftTokenIds(contractAddress)).toEqual(["0"]);
+      expect(logs).toHaveBeenCalledWith([expect.objectContaining({
+        fromBlock: head, toBlock: head,
+      })]);
+    });
+
+    it("reads balance, transfers and owners at the block it captured first", async () => {
+      const { qrl } = new Web3();
+      const collection = new qrl.Contract(QRC_721_CONTRACT_ABI, contractAddress);
+      const owner = `Q${"ab".repeat(64)}`;
+      const balance = collection.methods.balanceOf(owner).encodeABI().slice(0, 10);
+      const ownerOf = collection.methods.ownerOf(0).encodeABI().slice(0, 10);
+      const signature = qrl.abi.encodeEventSignature("Transfer(address,address,uint256)");
+      const addressWord = (address: string) => qrl.abi.encodeParameter("address", address);
+      // Token 5 arrives in block 0x10 and leaves again in block 0x11.
+      const received = {
+        address: contractAddress,
+        topics: [signature, addressWord(to), addressWord(owner), word(5n)],
+        data: "0x",
+        blockNumber: "0x10",
+        logIndex: "0x0",
+        transactionIndex: "0x0",
+        transactionHash: `0x${"33".repeat(64)}`,
+        blockHash: `0x${"44".repeat(64)}`,
+      };
+      let head = "0x10";
+      const blocks: { balance: unknown[]; ownerOf: unknown[]; logs: unknown[] } = {
+        balance: [],
+        ownerOf: [],
+        logs: [],
+      };
+      const { store } = storeOnNode({
+        head: () => head,
+        logs: (params) => {
+          const [{ topics, toBlock }] = params as {
+            topics: (string | null)[];
+            toBlock: string;
+          }[];
+          blocks.logs.push(toBlock);
+          // The chain moves on while the scan is running.
+          head = "0x11";
+          return [received].filter((log) =>
+            topics.every((topic, i) => !topic || topic === log.topics[i]),
+          );
+        },
+        call: (data, block) => {
+          const atCapturedBlock = block === "0x10";
+          if (data.startsWith(balance)) {
+            blocks.balance.push(block);
+            // Held at 0x10, gone by 0x11 (and by "latest" after that).
+            return word(atCapturedBlock || head === "0x10" ? 1n : 0n);
+          }
+          if (!data.startsWith(ownerOf)) return word(0n);
+          blocks.ownerOf.push(block);
+          return addressWord(atCapturedBlock ? owner : to);
+        },
+      });
+      runInAction(() => { store.activeAccount = { accountAddress: owner }; });
+
+      expect(await store.getOwnedNftTokenIds(contractAddress)).toEqual(["5"]);
+      expect(blocks.balance).toEqual(["latest", "0x10"]);
+      expect(blocks.logs).toEqual(["0x10", "0x10"]);
+      expect(blocks.ownerOf).toEqual(["0x10"]);
+    });
+
+    it("returns nothing when the balance at the captured block is zero", async () => {
+      const { qrl } = new Web3();
+      const collection = new qrl.Contract(QRC_721_CONTRACT_ABI, contractAddress);
+      const owner = `Q${"ab".repeat(64)}`;
+      const balance = collection.methods.balanceOf(owner).encodeABI().slice(0, 10);
+      const logs = vi.fn(() => []);
+      const { store } = storeOnNode({
+        logs,
+        // One token at "latest" when first asked, none at the captured block.
+        call: (data, block) =>
+          word(data.startsWith(balance) && block === "latest" ? 1n : 0n),
+      });
+      runInAction(() => { store.activeAccount = { accountAddress: owner }; });
+
+      expect(await store.getOwnedNftTokenIds(contractAddress)).toEqual([]);
+      expect(logs).not.toHaveBeenCalled();
+    });
+
     it("stops enumerating an NFT collection at the cap", async () => {
       const selectors = new Web3().qrl;
       const collection = new selectors.Contract(

@@ -119,6 +119,14 @@ const isContractRevert = (error: unknown): boolean =>
   "code" in error &&
   error.code === CONTRACT_EXECUTION_REVERTED_CODE;
 
+// Scope the cache to this provider. A chain switch creates a fresh instance.
+type NftSnapshot = {
+  block: bigint;
+  hash: string;
+  ids: string[];
+};
+const nftHoldings = new WeakMap<Web3QRLInterface, Map<string, NftSnapshot>>();
+
 class QrlStore {
   qrlInstance?: Web3QRLInterface;
   qrlConnection = {
@@ -655,16 +663,18 @@ class QrlStore {
   async getOwnedNftTokenIds(contractAddress: string) {
     const tokenIds: string[] = [];
 
-    if (this.qrlInstance && this.qrlInstance.Contract) {
+    const qrl = this.qrlInstance;
+    const owner = this.activeAccount.accountAddress;
+    if (qrl && qrl.Contract) {
       try {
-        const contract = new this.qrlInstance.Contract(
+        const contract = new qrl.Contract(
           QRC_721_CONTRACT_ABI,
           contractAddress,
         );
 
-        const balance = Number(
+        let balance = Number(
           (await contract.methods
-            .balanceOf(this.activeAccount.accountAddress)
+            .balanceOf(owner)
             .call()) as bigint,
         );
 
@@ -686,29 +696,81 @@ class QrlStore {
             : MAX_NFT_TOKEN_ENUMERATION;
           for (let i = 0; i < count; i++) {
             const tokenId = (await contract.methods
-              .tokenOfOwnerByIndex(this.activeAccount.accountAddress, i)
+              .tokenOfOwnerByIndex(owner, i)
               .call()) as bigint;
             tokenIds.push(tokenId.toString());
           }
         } else if (balance > 0) {
-          // TODO: contract does not implement the optional QRC-721 Enumerable
-          // extension (supportsInterface(0xe90ed9c5) == false), so we cannot
-          // call tokenOfOwnerByIndex to enumerate the user's holdings.
-          //
-          // Implement a Transfer-event scan fallback here:
-          //   1) qrl.getPastLogs({ address: contractAddress,
-          //                        fromBlock: <contract creation block>,
-          //                        topics: [TRANSFER_TOPIC,
-          //                                 null,
-          //                                 <padded user address>] })
-          //   2) qrl.getPastLogs({ ... topics: [..., <padded user>, null] })
-          //   3) For every tokenId that appears as `to` and is still
-          //      ownerOf(tokenId) == user, push it into tokenIds. (Earlier
-          //      `from = user` events drop the token.)
-          //
-          // Until that fallback lands, leave tokenIds empty — the balance
-          // count is still shown elsewhere, but the per-token list and
-          // tokenURI lookups stay unavailable for non-Enumerable contracts.
+          // Pin the transfer scan and ownership checks to the same block.
+          const head = await qrl.getBlock("latest");
+          if (head.number == null || !head.hash) return [];
+          // The balance above was read at whatever block was latest then.
+          // Read it again at the pinned block: it decides when the snapshot
+          // is complete, so it has to belong to the block the transfers and
+          // owners are read at.
+          balance = Number(
+            (await contract.methods
+              .balanceOf(owner)
+              .call({}, head.number)) as bigint,
+          );
+          if (!(balance > 0)) return [];
+          const key = [owner, contractAddress].join(":").toLowerCase();
+          const cache = nftHoldings.get(qrl) ?? new Map<string, NftSnapshot>();
+          nftHoldings.set(qrl, cache);
+          const previous = cache.get(key);
+          if (previous?.hash === head.hash && previous.ids.length === balance) {
+            return [...previous.ids];
+          }
+
+          // Start at genesis on a cold scan (no deployment height is stored).
+          // Only advance a complete snapshot still on the canonical chain.
+          let fromBlock = 0n;
+          const candidates = new Set<string>();
+          if (
+            previous &&
+            previous.block < head.number &&
+            (await qrl.getBlock(previous.block)).hash === previous.hash
+          ) {
+            fromBlock = previous.block + 1n;
+            for (const id of previous.ids) candidates.add(id);
+          }
+          // Replay both directions before applying the display cap. Otherwise
+          // a busy account's sold tokens could crowd out older holdings.
+          const range = { fromBlock, toBlock: head.number };
+          const [incoming, outgoing] = await Promise.all([
+            contract.getPastEvents("Transfer", { ...range, filter: { to: owner } }),
+            contract.getPastEvents("Transfer", { ...range, filter: { from: owner } }),
+          ]);
+          const transfers = incoming.concat(outgoing)
+            .filter((event) => typeof event !== "string")
+            .sort((a, b) =>
+              Number(BigInt(a.blockNumber ?? 0) - BigInt(b.blockNumber ?? 0)) ||
+              Number(BigInt(a.logIndex ?? 0) - BigInt(b.logIndex ?? 0)),
+            );
+          for (const { returnValues } of transfers) {
+            const id = returnValues.tokenId;
+            if (typeof id !== "bigint") continue;
+            if (AddressUtil.isSameQrlAddress(String(returnValues.to), owner)) {
+              candidates.add(id.toString());
+            } else {
+              candidates.delete(id.toString());
+            }
+          }
+          for (const id of Array.from(candidates).slice(0, MAX_NFT_TOKEN_ENUMERATION)) {
+            try {
+              const current = await contract.methods.ownerOf(id).call({}, head.number);
+              if (AddressUtil.isSameQrlAddress(String(current), owner)) {
+                tokenIds.push(id);
+              }
+            } catch {
+              // ownerOf can revert for a burned token.
+            }
+            if (tokenIds.length >= balance) break;
+          }
+          if (tokenIds.length === balance) {
+            if (cache.size >= 100) cache.clear();
+            cache.set(key, { block: head.number, hash: head.hash, ids: [...tokenIds] });
+          }
         }
       } catch {
         // Silently fail — return empty array

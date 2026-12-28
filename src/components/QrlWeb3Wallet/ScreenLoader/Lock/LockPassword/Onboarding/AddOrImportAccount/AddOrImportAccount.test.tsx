@@ -10,20 +10,22 @@ import AddOrImportAccount from "./AddOrImportAccount";
 import { ONBOARDING_STEPS } from "../Onboarding";
 
 vi.mock("@theqrl/web3", () => ({
-  default: vi.fn().mockImplementation(() => ({
-    qrl: {
-      accounts: {
-        create: vi.fn().mockReturnValue({
-          address: "MockedNewAddress",
-          seed: "MockedNewSeed",
-        }),
-        seedToAccount: vi.fn().mockReturnValue({
-          address: "MockedAddress",
-          seed: "MockedSeed",
-        }),
+  default: vi.fn(function () {
+    return {
+      qrl: {
+        accounts: {
+          create: vi.fn().mockReturnValue({
+            address: "MockedNewAddress",
+            seed: "MockedNewSeed",
+          }),
+          seedToAccount: vi.fn().mockReturnValue({
+            address: "MockedAddress",
+            seed: "MockedSeed",
+          }),
+        },
       },
-    },
-  })),
+    };
+  }),
   Web3BaseWalletAccount: class {},
 }));
 vi.mock(
@@ -103,7 +105,7 @@ describe("AddOrImportAccount", () => {
     expect(continueButton).not.toBeInTheDocument();
     await userEvent.click(addAccountButton);
     expect(mockedAddAnAccountToWallet).toHaveBeenCalledTimes(1);
-    expect(mockedAddAnAccountToWallet).toBeCalledWith({
+    expect(mockedAddAnAccountToWallet).toHaveBeenCalledWith({
       address: "MockedNewAddress",
       seed: "MockedNewSeed",
     });
@@ -163,7 +165,7 @@ describe("AddOrImportAccount", () => {
     expect(mockedAddAnAccountToWallet).not.toHaveBeenCalled();
     await user.click(confirmButton);
     expect(mockedAddAnAccountToWallet).toHaveBeenCalledTimes(1);
-    expect(mockedAddAnAccountToWallet).toBeCalledWith({
+    expect(mockedAddAnAccountToWallet).toHaveBeenCalledWith({
       address: "MockedAddress",
       seed: "MockedSeed",
     });

@@ -34,33 +34,35 @@ class ContactsStore {
   }
 
   async addContact(contact: Contact) {
-    const exists = this.contacts.some(
-      (c) => c.address.toLowerCase() === contact.address.toLowerCase(),
+    // The stored list decides, not this window's copy: another wallet
+    // window may have changed it since it was loaded. CIPH-QRLWEXT-28.
+    const updated = await StorageUtil.updateContacts((contacts) =>
+      contacts.some(
+        (c) => c.address.toLowerCase() === contact.address.toLowerCase(),
+      )
+        ? contacts
+        : [...contacts, contact],
     );
-    if (exists) return;
-
-    const updated = [...this.contacts, contact];
-    await StorageUtil.setContacts(updated);
     runInAction(() => {
       this.contacts = updated;
     });
   }
 
   async removeContact(address: string) {
-    const updated = this.contacts.filter(
-      (c) => c.address.toLowerCase() !== address.toLowerCase(),
+    const updated = await StorageUtil.updateContacts((contacts) =>
+      contacts.filter((c) => c.address.toLowerCase() !== address.toLowerCase()),
     );
-    await StorageUtil.setContacts(updated);
     runInAction(() => {
       this.contacts = updated;
     });
   }
 
   async updateContact(originalAddress: string, updated: Contact) {
-    const updatedList = this.contacts.map((c) =>
-      c.address.toLowerCase() === originalAddress.toLowerCase() ? updated : c,
+    const updatedList = await StorageUtil.updateContacts((contacts) =>
+      contacts.map((c) =>
+        c.address.toLowerCase() === originalAddress.toLowerCase() ? updated : c,
+      ),
     );
-    await StorageUtil.setContacts(updatedList);
     runInAction(() => {
       this.contacts = updatedList;
     });

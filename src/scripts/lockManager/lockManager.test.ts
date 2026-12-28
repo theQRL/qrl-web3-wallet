@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type Mock, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // ── Plain object stores (hoisting-safe) ────────────────────────────
 const localStore: Record<string, any> = {};
@@ -94,8 +94,8 @@ type ListenerMessage = Parameters<typeof LockManager.lockManagerListener>[0];
 const fromPage = (message: ListenerMessage) =>
   LockManager.lockManagerListener(message, EXTENSION_PAGE);
 
-const mockEncrypt = encrypt as unknown as ReturnType<typeof vi.fn>;
-const mockDecrypt = decrypt as unknown as ReturnType<typeof vi.fn>;
+const mockEncrypt = encrypt as unknown as Mock;
+const mockDecrypt = decrypt as unknown as Mock;
 
 const mockAlarms = browser.alarms as any;
 
